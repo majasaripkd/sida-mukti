@@ -1,0 +1,62 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { getAnggotaKeluargaByNoKk, hitungAutoFillRelasiKeluarga } from "@/server/warga";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const runtime = "nodejs";
+
+/**
+ * Route Handler GET /api/warga/by-kk
+ *
+ * Mengambil daftar anggota keluarga aktif berdasarkan parameter no_kk (16 digit)
+ * untuk mendukung fitur Smart Pre-fill (Nama Ayah, Nama Ibu, Nama Pasangan).
+ * Memerlukan otentikasi modul aktif (§_authorization).
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const authorization = await requireAuthenticatedModule();
+    if (authorization instanceof NextResponse) {
+      return authorization;
+    }
+
+    const searchParams = request.nextUrl.searchParams;
+    const noKk = searchParams.get("no_kk");
+    const statusKeluarga = searchParams.get("status_keluarga");
+    const jenisKelamin = searchParams.get("jenis_kelamin");
+
+    if (!noKk || noKk.trim().length !== 16 || !/^\d{16}$/.test(noKk.trim())) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Nomor KK harus berjumlah tepat 16 digit angka.",
+          data: [],
+        },
+        { status: 400 },
+      );
+    }
+
+    const anggotaKeluarga = await getAnggotaKeluargaByNoKk(noKk.trim());
+    const prefill = statusKeluarga
+      ? hitungAutoFillRelasiKeluarga(anggotaKeluarga, statusKeluarga, jenisKelamin)
+      : undefined;
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: anggotaKeluarga,
+        ...(prefill ? { prefill } : {}),
+      },
+      {
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
+    );
+  } catch (error) {
+    console.error("Error looking up family members by no_kk:", error);
+    return NextResponse.json(
+      { success: false, error: "Internal Server Error", data: [] },
+      { status: 500 },
+    );
+  }
+}
+

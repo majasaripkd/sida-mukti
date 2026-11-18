@@ -1,0 +1,847 @@
+'use client';
+
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Search,
+  Filter,
+  ArrowUpDown,
+  CheckCircle2,
+  User,
+  FileDown,
+  Check,
+  Download,
+  MessageSquare,
+  ArrowLeft,
+  Lock,
+  Home,
+  ChevronDown
+} from 'lucide-react';
+import type { WargaBelumSkriningItem } from '@/server/bidan-dashboard';
+import { CardGrid } from '@/components/ui/card-grid';
+import { DataCard } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { cn, formatJenisKelamin } from '@/lib/utils';
+import {
+  generateHtmlDokumenPdf,
+  generatePdfBinary,
+  formatFilenameWargaBelumSkrining,
+  formatFilenameWargaBelumSkriningSemuaRw,
+  formatSubjudulRwWargaBelumSkrining,
+  resolveRwFromJadwalPosyandu,
+  unduhDokumenPdfLokal,
+  sanitizeNik,
+  formatJenisKelaminPdf,
+  type DokumenPdfPosyandu,
+  type UkuranKertasPdf,
+  type NilaiRwValid
+} from '@/lib/pdf';
+
+interface BidanUnscreenedCitizensProps {
+  daftarWarga: WargaBelumSkriningItem[];
+  daftarRw: string[];
+  namaBidan?: string;
+}
+
+type SortOption = 'A-Z' | 'Z-A' | 'Baru-Lama' | 'Lama-Baru';
+
+const SORT_LABELS: Record<SortOption, string> = {
+  'A-Z': 'Nama A-Z',
+  'Z-A': 'Nama Z-A',
+  'Baru-Lama': 'Terbaru Ditambahkan',
+  'Lama-Baru': 'Terlama Ditambahkan'
+};
+
+const PAGE_CHUNK_SIZE = 16;
+const CANONICAL_RW_OPTIONS = ['RW 01', 'RW 02', 'RW 03', 'RW 04', 'RW 05'] as const;
+const MODAL_DOMISILI_OPTIONS = ['Semua Domisili', 'Warga Asli', 'Warga Luar'] as const;
+const MODAL_RW_OPTIONS = ['Semua RW', 'RW 01', 'RW 02', 'RW 03', 'RW 04', 'RW 05'] as const;
+const MODAL_UKURAN_OPTIONS: UkuranKertasPdf[] = ['A4', 'A5'];
+
+export function BidanUnscreenedCitizens({
+  daftarWarga,
+  daftarRw,
+  namaBidan
+}: Readonly<BidanUnscreenedCitizensProps>) {
+  // State untuk kontrol (§11)
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedDomisili, setSelectedDomisili] = useState<string>('Semua Domisili');
+  const [selectedRw, setSelectedRw] = useState<string>('SEMUA');
+  const [selectedSort, setSelectedSort] = useState<SortOption>('A-Z');
+
+  // State untuk Modal Ekspor PDF Baru
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [selectedModalDomisili, setSelectedModalDomisili] = useState<string | null>(null);
+  const [selectedModalRw, setSelectedModalRw] = useState<string | null>(null);
+  const [selectedModalUkuran, setSelectedModalUkuran] = useState<UkuranKertasPdf | null>(null);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  // Lock body scroll saat modal ekspor terbuka
+  useEffect(() => {
+    if (isExportModalOpen) {
+      const orig = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = orig;
+      };
+    }
+  }, [isExportModalOpen]);
+
+  // State untuk Infinite Scroll (§13.1)
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_CHUNK_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+
+  // Debounce 350ms untuk kolom pencarian (§11.1)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Reset pagination saat filter / search / sort berubah
+  useEffect(() => {
+    setVisibleCount(PAGE_CHUNK_SIZE);
+  }, [debouncedSearch, selectedDomisili, selectedRw, selectedSort]);
+
+  // Daftar pilihan RW canonical (RW 01 s/d RW 05 per _Global/02.md §1.14 & _Spesifik/Bidan_Dashboard.md §11.2)
+  const rwList = useMemo(() => {
+    if (!daftarRw || daftarRw.length === 0) {
+      return [...CANONICAL_RW_OPTIONS];
+    }
+    const filtered = daftarRw.filter((rw) => (CANONICAL_RW_OPTIONS as readonly string[]).includes(rw));
+    return filtered.length > 0 ? filtered : [...CANONICAL_RW_OPTIONS];
+  }, [daftarRw]);
+
+  // Jaga selectedRw agar tidak memilih RW yang tidak valid
+  useEffect(() => {
+    if (selectedRw !== 'SEMUA' && !rwList.includes(selectedRw)) {
+      setSelectedRw('SEMUA');
+    }
+  }, [selectedRw, rwList]);
+
+  // Filtering & Sorting untuk tampilan dashboard (§11.1, §11.2, §11.3)
+  const filteredAndSortedWarga = useMemo(() => {
+    let result = [...daftarWarga];
+
+    // 1. Filter Domisili (Semua Domisili / Warga Asli / Warga Luar)
+    if (selectedDomisili && selectedDomisili !== 'Semua Domisili') {
+      result = result.filter((w) => (w.domisili || 'Warga Asli') === selectedDomisili);
+    }
+
+    // 2. Filter RW (§11.2)
+    if (selectedRw !== 'SEMUA') {
+      const targetRw = selectedRw.toUpperCase();
+      const rwDigits = targetRw.replace(/\D/g, '');
+      result = result.filter((w) => {
+        const rwNorm = w.rt_rw.toUpperCase();
+        if (rwNorm.includes(targetRw)) return true;
+        if (rwDigits && rwNorm.includes('/')) {
+          const parts = rwNorm.split('/');
+          const citizenRw = parts[1]?.replace(/\D/g, '').padStart(2, '0');
+          return citizenRw === rwDigits.padStart(2, '0');
+        }
+        return false;
+      });
+    }
+
+    // 3. Prefix Search (starts with, case-insensitive) nama / NIK / no_kk (§11.1)
+    if (debouncedSearch) {
+      const q = debouncedSearch.toLowerCase();
+      result = result.filter(
+        (w) =>
+          w.nama.toLowerCase().startsWith(q) ||
+          w.nik.toLowerCase().startsWith(q) ||
+          Boolean(w.no_kk && w.no_kk.toLowerCase().startsWith(q))
+      );
+    }
+
+    // 4. Sorting deterministik (§11.3)
+    result.sort((a, b) => {
+      if (selectedSort === 'A-Z') {
+        return a.nama.localeCompare(b.nama, 'id') || a.id - b.id;
+      }
+      if (selectedSort === 'Z-A') {
+        return b.nama.localeCompare(a.nama, 'id') || b.id - a.id;
+      }
+      if (selectedSort === 'Baru-Lama') {
+        const timeDiff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        return timeDiff !== 0 ? timeDiff : b.id - a.id;
+      }
+      if (selectedSort === 'Lama-Baru') {
+        const timeDiff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+        return timeDiff !== 0 ? timeDiff : a.id - b.id;
+      }
+      return a.id - b.id;
+    });
+
+    return result;
+  }, [daftarWarga, debouncedSearch, selectedDomisili, selectedRw, selectedSort]);
+
+  // Visible items untuk infinite scroll (§13.1)
+  const visibleWarga = useMemo(() => {
+    return filteredAndSortedWarga.slice(0, visibleCount);
+  }, [filteredAndSortedWarga, visibleCount]);
+
+  const hasMore = visibleCount < filteredAndSortedWarga.length;
+
+  const handleLoadMore = useCallback(() => {
+    if (hasMore && !isLoadingMore) {
+      setIsLoadingMore(true);
+      setTimeout(() => {
+        setVisibleCount((prev) => Math.min(prev + PAGE_CHUNK_SIZE, filteredAndSortedWarga.length));
+        setIsLoadingMore(false);
+      }, 150);
+    }
+  }, [hasMore, isLoadingMore, filteredAndSortedWarga.length]);
+
+  // ─── LOGIKA POP-UP CARD EKSPOR PDF ──────────────────────────────────────────
+
+  // Toggle pilihan Domisili (Langkah 1)
+  const handleToggleDomisili = (dom: string) => {
+    if (selectedModalDomisili === dom) {
+      // Toggle off / deselect
+      setSelectedModalDomisili(null);
+      setSelectedModalRw(null); // Opsi tahap berikutnya otomatis kembali ke nonaktif / terkunci
+      setSelectedModalUkuran(null);
+    } else {
+      setSelectedModalDomisili(dom);
+    }
+  };
+
+  // Toggle pilihan RW (Langkah 2)
+  const handleToggleRw = (rw: string) => {
+    if (!selectedModalDomisili) return; // Hanya bisa dipilih setelah domisili dipilih
+    if (selectedModalRw === rw) {
+      // Toggle off / deselect
+      setSelectedModalRw(null);
+      setSelectedModalUkuran(null); // Opsi tahap berikutnya otomatis kembali ke nonaktif / terkunci
+    } else {
+      setSelectedModalRw(rw);
+    }
+  };
+
+  // Toggle pilihan Ukuran Kertas (Langkah 3)
+  const handleToggleUkuran = (ukuran: UkuranKertasPdf) => {
+    if (!selectedModalDomisili || !selectedModalRw) return; // Hanya bisa dipilih setelah domisili dan wilayah RW dipilih
+    if (selectedModalUkuran === ukuran) {
+      // Toggle off / deselect
+      setSelectedModalUkuran(null);
+    } else {
+      setSelectedModalUkuran(ukuran);
+    }
+  };
+
+  // Tutup modal dan reset seluruh pilihan (Langkah 4 - Tombol Kembali)
+  const handleCloseModal = () => {
+    setIsExportModalOpen(false);
+    setSelectedModalDomisili(null);
+    setSelectedModalRw(null);
+    setSelectedModalUkuran(null);
+  };
+
+  // Status ketersediaan tombol aksi ekspor (Wajib pilih Domisili, RW dan ukuran kertas secara berurutan)
+  const isExportEnabled = Boolean(selectedModalDomisili && selectedModalRw && selectedModalUkuran);
+
+  // Generator Dokumen PDF Terisolasi Berdasarkan Pilihan Modal
+  const buildExportDocument = (domisili: string, rw: string, ukuran: UkuranKertasPdf) => {
+    const isSemuaRw = !rw || rw === 'SEMUA' || rw === 'Semua RW';
+    const isSemuaDomisili = !domisili || domisili === 'SEMUA' || domisili === 'Semua Domisili';
+    const currentYear = new Intl.DateTimeFormat('id-ID', {
+      year: 'numeric',
+      timeZone: 'Asia/Jakarta'
+    }).format(new Date());
+
+    let filename: string;
+    let subjudulRw: string;
+
+    if (isSemuaRw) {
+      filename = formatFilenameWargaBelumSkriningSemuaRw(currentYear);
+      subjudulRw = formatSubjudulRwWargaBelumSkrining('SEMUA');
+    } else {
+      let rwVal: NilaiRwValid = '01';
+      try {
+        const rwDigits = rw.replace(/\D/g, '').padStart(2, '0');
+        rwVal = resolveRwFromJadwalPosyandu(rwDigits);
+      } catch {
+        rwVal = '01';
+      }
+      filename = formatFilenameWargaBelumSkrining(rwVal, currentYear);
+      subjudulRw = formatSubjudulRwWargaBelumSkrining(rw);
+    }
+
+    if (!isSemuaDomisili) {
+      subjudulRw = `${subjudulRw} • ${domisili}`;
+    }
+
+    // Filter data warga khusus untuk Domisili dan RW yang dipilih di modal
+    let wargaList = [...daftarWarga];
+    if (!isSemuaDomisili) {
+      wargaList = wargaList.filter((w) => (w.domisili || 'Warga Asli') === domisili);
+    }
+    if (!isSemuaRw) {
+      const targetRw = rw.toUpperCase();
+      const rwDigits = targetRw.replace(/\D/g, '');
+      wargaList = wargaList.filter((w) => {
+        const rwNorm = w.rt_rw.toUpperCase();
+        if (rwNorm.includes(targetRw)) return true;
+        if (rwDigits && rwNorm.includes('/')) {
+          const parts = rwNorm.split('/');
+          const citizenRw = parts[1]?.replace(/\D/g, '').padStart(2, '0');
+          return citizenRw === rwDigits.padStart(2, '0');
+        }
+        return false;
+      });
+    }
+
+    // Urutkan data secara deterministik mengikuti urutan aktif
+    wargaList.sort((a, b) => {
+      if (selectedSort === 'A-Z') {
+        return a.nama.localeCompare(b.nama, 'id') || a.id - b.id;
+      }
+      if (selectedSort === 'Z-A') {
+        return b.nama.localeCompare(a.nama, 'id') || b.id - a.id;
+      }
+      if (selectedSort === 'Baru-Lama') {
+        const timeDiff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        return timeDiff !== 0 ? timeDiff : b.id - a.id;
+      }
+      if (selectedSort === 'Lama-Baru') {
+        const timeDiff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+        return timeDiff !== 0 ? timeDiff : a.id - b.id;
+      }
+      return a.id - b.id;
+    });
+
+    const doc: DokumenPdfPosyandu = {
+      ukuran_kertas: ukuran,
+      judul_dokumen: 'DAFTAR WARGA BELUM MELAKUKAN SKRINING',
+      subjudul: subjudulRw,
+      layout: 'warga_belum_skrining',
+      isi_utama: {
+        tipe: 'tabel',
+        headers: ['No', 'NIK', 'Nama', 'Jenis Kelamin', 'RT/RW', 'Domisili', 'No. KK'],
+        rows: wargaList.map((w, idx) => [
+          idx + 1,
+          sanitizeNik(w.nik),
+          w.nama,
+          formatJenisKelaminPdf(w.jenis_kelamin),
+          w.rt_rw,
+          w.domisili || 'Warga Asli',
+          w.no_kk || '-'
+        ]),
+        alignCols: ['center', 'center', 'center', 'center', 'center', 'center', 'center']
+      },
+      nama_bidan: namaBidan || 'Bidan Desa Sida Mukti',
+      waktu_ekspor: new Date()
+    };
+
+    const html = generateHtmlDokumenPdf(doc);
+    const pdfBytes = generatePdfBinary(doc);
+    return { doc, filename, html, pdfBytes };
+  };
+
+  // Eksekusi aksi Unduh PDF secara instan
+  const handleUnduhAction = () => {
+    if (!selectedModalDomisili || !selectedModalRw || !selectedModalUkuran) return;
+    const { filename, pdfBytes } = buildExportDocument(selectedModalDomisili, selectedModalRw, selectedModalUkuran);
+    unduhDokumenPdfLokal({ filename, data: pdfBytes });
+  };
+
+  // Eksekusi aksi WhatsApp secara instan dengan melampirkan berkas PDF langsung tanpa teks pesan
+  const handleWhatsAppAction = async () => {
+    if (!selectedModalDomisili || !selectedModalRw || !selectedModalUkuran) return;
+    const { filename, pdfBytes } = buildExportDocument(selectedModalDomisili, selectedModalRw, selectedModalUkuran);
+
+    try {
+      const pdfBlob = new Blob([pdfBytes as unknown as BlobPart], { type: 'application/pdf' });
+      const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+
+      // Gunakan Web Share API jika browser mendukung berbagi berkas PDF langsung ke WhatsApp
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        // Lampirkan HANYA berkas PDF tanpa teks pesan apapun
+        await navigator.share({
+          files: [pdfFile]
+        });
+        return;
+      }
+    } catch (err: unknown) {
+      // Jika pengguna membatalkan dialog share (AbortError), hentikan tanpa error
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+    }
+
+    // Fallback jika Web Share API tidak didukung pada browser:
+    // Buka aplikasi WhatsApp di perangkat tanpa menyertakan teks pesan
+    window.location.href = 'whatsapp://send';
+  };
+
+  return (
+    <section aria-label="Daftar Warga Belum Melakukan Skrining" className="space-y-4">
+      {/* ─── FITUR KONTROL DI ATAS CARD VIEW (§11 & §17.4) ─── */}
+      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs lg:flex-nowrap">
+        {/* Sisi Kiri: Badge Indikator Jumlah Warga, Judul Dokumen, dan Subteks */}
+        <div className="shrink-0 space-y-0.5">
+          <h2 className="text-sm xl:text-base font-bold text-foreground flex items-center gap-2.5">
+            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground shrink-0">
+              {filteredAndSortedWarga.length}
+            </span>
+            <span className="whitespace-normal sm:whitespace-nowrap">
+              Daftar Warga Belum Melakukan Skrining
+            </span>
+          </h2>
+          <p className="text-xs text-muted-foreground whitespace-normal sm:whitespace-nowrap">
+            Warga tanpa riwayat skrining selesai dalam 1 tahun terakhir
+          </p>
+        </div>
+
+        {/* Sisi Kanan: Kontrol Grid Terpadu (4 Kolom di Desktop/Tablet, 2 Kolom di Mobile) */}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[120px_120px_144px_116px] w-full sm:w-auto shrink-0 lg:flex-nowrap lg:justify-end">
+          {/* 1. Kolom Pencarian (Memanjang di atas, mencakup 2 kolom sejajar dengan filter/tombol di bawahnya) */}
+          <div className="col-span-2 sm:col-span-2 sm:col-start-1 sm:row-start-1 relative w-full sm:w-64 sm:w-full min-w-0">
+            <Search
+              size={16}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+            />
+            <input
+              type="text"
+              id="search-warga-input"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Cari nama, NIK, No. KK"
+              className="h-9 w-full rounded-lg border border-input bg-background pl-9 pr-3 text-xs text-foreground placeholder:text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary transition-all [&::-webkit-search-cancel-button]:hidden"
+            />
+          </div>
+
+          {/* 2. Filter Dropdown Domisili (Outline icon di dalam, ukuran seragam, teks center & simetris) */}
+          <div className="group col-span-1 sm:col-span-1 sm:col-start-3 sm:row-start-1 relative w-full sm:w-[144px] min-w-0">
+            <Home
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <div className="flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
+              <span className="truncate">{selectedDomisili}</span>
+            </div>
+            <ChevronDown
+              size={14}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <select
+              id="filter-domisili-select"
+              value={selectedDomisili}
+              aria-label="Filter berdasarkan domisili"
+              onChange={(e) => setSelectedDomisili(e.target.value)}
+              style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+              className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            >
+              <option value="Semua Domisili" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Semua Domisili</option>
+              <option value="Warga Asli" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Warga Asli</option>
+              <option value="Warga Luar" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Warga Luar</option>
+            </select>
+          </div>
+
+          {/* 3. Filter Dropdown RW (Outline icon di dalam, ukuran seragam, teks center & simetris) */}
+          <div className="group col-span-1 sm:col-span-1 sm:col-start-4 sm:row-start-1 relative w-full sm:w-[116px] min-w-0">
+            <Filter
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <div className="flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
+              <span className="truncate">{selectedRw === 'SEMUA' ? 'Semua RW' : selectedRw}</span>
+            </div>
+            <ChevronDown
+              size={14}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <select
+              id="filter-rw-select"
+              value={selectedRw}
+              aria-label="Filter berdasarkan RW"
+              onChange={(e) => setSelectedRw(e.target.value)}
+              style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+              className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            >
+              <option value="SEMUA" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Semua RW</option>
+              {rwList.map((rw) => (
+                <option key={rw} value={rw} className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>
+                  {rw}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4. Filter Urutkan (Tepat di bawah kolom pencarian sebelah kiri) */}
+          <div className="group col-span-1 sm:col-span-1 sm:col-start-1 sm:row-start-2 relative w-full sm:w-[120px] min-w-0">
+            <ArrowUpDown
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <div className="flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
+              <span className="truncate">{SORT_LABELS[selectedSort]}</span>
+            </div>
+            <ChevronDown
+              size={14}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+            />
+            <select
+              id="sort-warga-select"
+              value={selectedSort}
+              aria-label="Urutkan data warga"
+              onChange={(e) => setSelectedSort(e.target.value as SortOption)}
+              style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+              className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            >
+              <option value="A-Z" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Nama A-Z</option>
+              <option value="Z-A" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Nama Z-A</option>
+              <option value="Baru-Lama" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Terbaru Ditambahkan</option>
+              <option value="Lama-Baru" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Terlama Ditambahkan</option>
+            </select>
+          </div>
+
+          {/* 5. Tombol Ekspor PDF Utama (Tepat di bawah kolom pencarian sebelah kanan) */}
+          <div
+            id="ekspor-pdf-wrapper"
+            data-testid="pemicu-ekspor-pdf-root"
+            className="col-span-1 sm:col-span-1 sm:col-start-2 sm:row-start-2 w-full sm:w-[120px] min-w-0"
+          >
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => setIsExportModalOpen(true)}
+              className="flex items-center justify-center gap-2 font-medium shadow-sm transition-all cursor-pointer h-9 w-full rounded-lg px-3 text-xs sm:text-xs"
+              data-testid="tombol-ekspor-pdf"
+              aria-haspopup="dialog"
+              aria-expanded={isExportModalOpen}
+            >
+              <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Ekspor PDF</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* ─── MODAL POP-UP CARD EKSPOR PDF DENGAN BACKDROP BLUR ─── */}
+      {isMounted && isExportModalOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-ekspor-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          {/* Backdrop Blur */}
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-md transition-opacity duration-200"
+            aria-hidden="true"
+          />
+
+          {/* Pop-up Card */}
+          <div className="relative z-50 w-full max-w-lg rounded-2xl bg-card border border-border/80 shadow-2xl p-6 sm:p-7 space-y-6 text-card-foreground animate-in fade-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="border-b border-border pb-4">
+              <h3 id="modal-ekspor-title" className="text-base sm:text-lg font-bold text-foreground">
+                Ekspor Dokumen PDF
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Daftar Warga Belum Melakukan Skrining Kesehatan
+              </p>
+            </div>
+
+            {/* Body: Sequential Steps */}
+            <div className="space-y-5">
+              {/* Langkah 1: Pilihan Domisili */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-semibold text-foreground flex items-center gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold dark:bg-emerald-950 dark:text-emerald-300">
+                      1
+                    </span>
+                    <span>Pilih Domisili</span>
+                  </label>
+                  {selectedModalDomisili && (
+                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Terpilih: {selectedModalDomisili}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {MODAL_DOMISILI_OPTIONS.map((dom) => {
+                    const isSelected = selectedModalDomisili === dom;
+                    return (
+                      <button
+                        key={dom}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        onClick={() => handleToggleDomisili(dom)}
+                        className={cn(
+                          'inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer select-none',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1',
+                          isSelected
+                            ? 'bg-emerald-600 text-white border border-emerald-600 shadow-xs hover:bg-emerald-700 active:scale-95'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200/90 hover:bg-slate-200/80 hover:text-slate-900 active:scale-95 dark:bg-muted dark:text-slate-200 dark:border-border'
+                        )}
+                      >
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{dom}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Langkah 2: Pilihan Wilayah RW */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-semibold text-foreground flex items-center gap-2">
+                    <span
+                      className={cn(
+                        'flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold transition-colors',
+                        selectedModalDomisili
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-muted text-muted-foreground'
+                      )}
+                    >
+                      2
+                    </span>
+                    <span className={!selectedModalDomisili ? 'text-muted-foreground' : 'text-foreground'}>
+                      Pilih Wilayah RW
+                    </span>
+                  </label>
+                  {!selectedModalDomisili ? (
+                    <span className="text-[11px] text-muted-foreground italic flex items-center gap-1">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      Pilih domisili terlebih dahulu
+                    </span>
+                  ) : selectedModalRw ? (
+                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Terpilih: {selectedModalRw}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {MODAL_RW_OPTIONS.map((rw) => {
+                    const isSelected = selectedModalRw === rw;
+                    const isDisabled = !selectedModalDomisili;
+                    return (
+                      <button
+                        key={rw}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        disabled={isDisabled}
+                        onClick={() => handleToggleRw(rw)}
+                        className={cn(
+                          'inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition-all duration-200 select-none',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1',
+                          isDisabled &&
+                          'opacity-40 cursor-not-allowed bg-slate-100 dark:bg-muted/40 text-slate-400 border border-dashed border-slate-300 dark:border-border/40 pointer-events-none',
+                          !isDisabled &&
+                          isSelected &&
+                          'bg-emerald-600 text-white border border-emerald-600 shadow-xs hover:bg-emerald-700 active:scale-95 cursor-pointer',
+                          !isDisabled &&
+                          !isSelected &&
+                          'bg-slate-100 text-slate-700 border border-slate-200/90 hover:bg-slate-200/80 hover:text-slate-900 active:scale-95 cursor-pointer dark:bg-muted dark:text-slate-200 dark:border-border'
+                        )}
+                      >
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{rw}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Langkah 3: Pilihan Ukuran Kertas */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-semibold text-foreground flex items-center gap-2">
+                    <span
+                      className={cn(
+                        'flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold transition-colors',
+                        selectedModalRw
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-muted text-muted-foreground'
+                      )}
+                    >
+                      3
+                    </span>
+                    <span className={!selectedModalRw ? 'text-muted-foreground' : 'text-foreground'}>
+                      Pilih Ukuran Kertas
+                    </span>
+                  </label>
+                  {!selectedModalRw ? (
+                    <span className="text-[11px] text-muted-foreground italic flex items-center gap-1">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      Pilih RW terlebih dahulu
+                    </span>
+                  ) : selectedModalUkuran ? (
+                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Terpilih: {selectedModalUkuran}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {MODAL_UKURAN_OPTIONS.map((ukuran) => {
+                    const isSelected = selectedModalUkuran === ukuran;
+                    const isDisabled = !selectedModalRw;
+                    return (
+                      <button
+                        key={ukuran}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        disabled={isDisabled}
+                        onClick={() => handleToggleUkuran(ukuran)}
+                        className={cn(
+                          'inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs sm:text-sm font-semibold transition-all duration-200 select-none',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1',
+                          isDisabled &&
+                          'opacity-40 cursor-not-allowed bg-slate-100 dark:bg-muted/40 text-slate-400 border border-dashed border-slate-300 dark:border-border/40 pointer-events-none',
+                          !isDisabled &&
+                          isSelected &&
+                          'bg-emerald-600 text-white border border-emerald-600 shadow-xs hover:bg-emerald-700 active:scale-95 cursor-pointer',
+                          !isDisabled &&
+                          !isSelected &&
+                          'bg-slate-100 text-slate-700 border border-slate-200/90 hover:bg-slate-200/80 hover:text-slate-900 active:scale-95 cursor-pointer dark:bg-muted dark:text-slate-200 dark:border-border'
+                        )}
+                      >
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{ukuran}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Langkah 4: Pilihan Aksi (Kembali, WhatsApp, Unduh PDF bersebelahan) */}
+            <div className="pt-4 border-t border-border flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCloseModal}
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 border-input text-foreground hover:bg-muted font-medium text-xs sm:text-sm cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+                <span>Kembali</span>
+              </Button>
+
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <Button
+                  type="button"
+                  disabled={!isExportEnabled}
+                  onClick={handleWhatsAppAction}
+                  className={cn(
+                    'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold shadow-xs transition-all',
+                    'bg-[#25D366] hover:bg-[#20ba59] text-white',
+                    !isExportEnabled ? 'opacity-40 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                  )}
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp</span>
+                </Button>
+                <Button
+                  type="button"
+                  disabled={!isExportEnabled}
+                  onClick={handleUnduhAction}
+                  className={cn(
+                    'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold shadow-xs transition-all',
+                    'bg-emerald-600 hover:bg-emerald-700 text-white',
+                    !isExportEnabled ? 'opacity-40 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+                  )}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Unduh PDF</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ─── CARD VIEW / ZERO-STATE (§10, §12, §16.3, & §17.5) ─── */}
+      {daftarWarga.length === 0 ? (
+        /* ZERO-STATE: Semua Warga Telah Skrining (§12, §16.3, & §17.5) */
+        <div
+          id="zero-state-all-screened"
+          className="flex flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/50 p-12 text-center shadow-xs"
+        >
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-3">
+            <CheckCircle2 size={36} />
+          </div>
+          <h3 className="text-lg font-bold text-emerald-800">
+            Semua warga telah melakukan skrining
+          </h3>
+          <p className="text-xs text-emerald-700/80 mt-1 max-w-md">
+            Seluruh sasaran warga aktif telah menyelesaikan proses skrining kesehatan. Tidak ada warga yang belum skrining pada periode ini.
+          </p>
+        </div>
+      ) : filteredAndSortedWarga.length === 0 ? (
+        /* Zero state untuk hasil filter pencarian tidak ditemukan */
+        <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-10 text-center text-muted-foreground shadow-xs">
+          <User size={36} className="text-muted-foreground/50 mb-2" />
+          <p className="text-sm font-medium text-foreground">
+            Tidak ada data warga yang sesuai
+          </p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Coba sesuaikan kata kunci pencarian atau pilihan filter domisili dan RW Anda.
+          </p>
+        </div>
+      ) : (
+        /* Responsive Card View Grid & Infinite Scroll (_Global/03.md §13.1, §13.2, §14.1, §15.1, §15.3, §21.1) */
+        <div id="warga-card-grid">
+          <CardGrid
+            onLoadMore={handleLoadMore}
+            isLoading={isLoadingMore}
+            hasMore={hasMore}
+            className="w-full"
+          >
+            {visibleWarga.map((warga) => (
+              <DataCard
+                key={warga.id}
+                entityType="warga"
+                fields={[
+                  { key: 'id', label: 'ID', value: warga.id, slot: 'id' },
+                  { key: 'nama', label: 'Nama', value: warga.nama, slot: 'nama' },
+                  {
+                    key: 'nik',
+                    label: 'NIK',
+                    value: warga.nik,
+                    slot: 'nik',
+                    isNikSementara: warga.isNikSementara
+                  },
+                  {
+                    key: 'jenis_kelamin',
+                    label: 'Jenis Kelamin',
+                    value: formatJenisKelamin(warga.jenis_kelamin),
+                    slot: 'jenis_kelamin'
+                  },
+                  { key: 'rt_rw', label: 'RT/RW', value: warga.rt_rw, slot: 'rt_rw' }
+                ]}
+              />
+            ))}
+          </CardGrid>
+        </div>
+      )}
+    </section>
+  );
+}

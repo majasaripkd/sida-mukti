@@ -1,0 +1,605 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
+import {
+  Plus,
+  Calendar,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  FileDown,
+  Check,
+  ArrowLeft,
+  MessageSquare,
+  Download,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { CardGrid } from "@/components/ui/card-grid";
+import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
+import { JadwalPosyanduCard } from "./jadwal-posyandu-card";
+import { JadwalPosyanduForm } from "./jadwal-posyandu-form";
+import { cn } from "@/lib/utils";
+import {
+  generateHtmlDokumenPdf,
+  generatePdfBinary,
+  unduhDokumenPdfLokal,
+  type UkuranKertasPdf,
+  type DokumenPdfPosyandu,
+} from "@/lib/pdf";
+import type { JadwalPosyanduItem, RwSasaran } from "@/lib/validations/schema";
+
+const MODAL_UKURAN_OPTIONS: UkuranKertasPdf[] = ["A4", "A5"];
+
+/**
+ * Pengurutan Otomatis Canonical (§3.7):
+ * tanggal ASC -> jam_buka ASC -> created_at ASC
+ */
+function sortJadwalList(list: JadwalPosyanduItem[]): JadwalPosyanduItem[] {
+  return [...list].sort((a, b) => {
+    // 1. Urutan utama: tanggal ASC
+    if (a.tanggalRaw !== b.tanggalRaw) {
+      return a.tanggalRaw.localeCompare(b.tanggalRaw);
+    }
+    // 2. Jika tanggal sama: jam_buka ASC
+    if (a.jamBuka !== b.jamBuka) {
+      return a.jamBuka.localeCompare(b.jamBuka);
+    }
+    // 3. Jika tanggal dan jam_buka sama: created_at ASC
+    const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return dateA - dateB;
+  });
+}
+
+/**
+ * JadwalPosyanduTab — §3. TAB JADWAL POSYANDU
+ *
+ * Pusat kendali pengelolaan jadwal operasional Posyandu Sida Mukti:
+ * - §3.1: Kontrol panel jadwal aktif, terintegrasi ke Landing Page publik.
+ * - §3.2: Tampilan Card View jadwal aktif dengan tombol Edit dan Hapus.
+ * - §3.3: Tombol Tambah Jadwal di sudut kanan atas.
+ * - §3.4 & §3.5: Formulir tambah/edit dengan Datepicker, read-only Hari, Spinner Time Picker, Dropdown RW.
+ * - §3.6: Penyimpanan, persistensi draft gagal simpan, dan sinkronisasi real-time.
+ * - §3.7: Auto-sort deterministik (tanggal ASC -> jam_buka ASC -> created_at ASC).
+ * - §3.8: Auto-delete jadwal kedaluwarsa.
+ * - §3.10: Ekspor PDF tepat di sebelah Tambah Jadwal, status disabled saat tanpa jadwal aktif, pilihan A4/A5, dropdown aksi.
+ * - _Global/03.md §13.2: Grid responsif 4 kolom desktop, 2 kolom mobile/tablet.
+ */
+export function JadwalPosyanduTab() {
+  const [jadwalList, setJadwalList] = useState<JadwalPosyanduItem[]>([]);
+  const [namaBidan, setNamaBidan] = useState<string>("Bidan Desa Sida Mukti");
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // State Ekspor PDF Modal & Ukuran Kertas
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [selectedModalUkuran, setSelectedModalUkuran] = useState<UkuranKertasPdf | null>(null);
+  const [isMounted, setIsMounted] = useState<boolean>(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  // View mode: "list" | "form"
+  const [viewMode, setViewMode] = useState<"list" | "form">("list");
+  const [editingItem, setEditingItem] = useState<JadwalPosyanduItem | null>(null);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  // Delete modal state
+  const [deletingItem, setDeletingItem] = useState<JadwalPosyanduItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  // Fetch data dari API backend
+  const fetchJadwal = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      setErrorMessage(null);
+      const res = await fetch("/api/bidan/layanan/jadwal", {
+        cache: "no-store",
+      });
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.data)) {
+        const sorted = sortJadwalList(json.data);
+        setJadwalList(sorted);
+        if (json.namaBidan) {
+          setNamaBidan(json.namaBidan);
+        }
+      } else {
+        setErrorMessage(json?.error || "Gagal memuat jadwal posyandu.");
+      }
+    } catch (err) {
+      console.error("Error fetching jadwal posyandu:", err);
+      setErrorMessage("Koneksi gagal saat memuat jadwal posyandu.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchJadwal();
+  }, [fetchJadwal]);
+
+  // Trigger sinkronisasi real-time ke landing page publik (§3.6, §5.2)
+  const notifyPublicSync = () => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("sida_mukti_jadwal_updated"));
+      try {
+        localStorage.setItem("sida_mukti_jadwal_sync_ts", Date.now().toString());
+      } catch {
+        // Abaikan jika localStorage tidak tersedia
+      }
+    }
+  };
+
+  // Handler Buka Form Tambah Jadwal (§3.3)
+  const handleOpenAddForm = () => {
+    setEditingItem(null);
+    setViewMode("form");
+    setSuccessMessage(null);
+    setErrorMessage(null);
+  };
+
+  // Handler Buka Form Edit Jadwal (§3.2)
+  const handleOpenEditForm = (item: JadwalPosyanduItem) => {
+    setEditingItem(item);
+    setViewMode("form");
+    setSuccessMessage(null);
+    setErrorMessage(null);
+  };
+
+  // Handler Simpan Jadwal (Tambah / Edit) (§3.6)
+  const handleSaveJadwal = async (formData: {
+    id?: number;
+    tanggal: string;
+    jam_buka: string;
+    jam_tutup: string;
+    rw: RwSasaran;
+  }) => {
+    setIsSaving(true);
+    try {
+      const isEdit = Boolean(formData.id);
+      const url = "/api/bidan/layanan/jadwal";
+      const method = isEdit ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      });
+
+      const result = await res.json();
+
+      if (!res.ok || !result.success) {
+        throw new Error(result.error || "Penyimpanan pada backend gagal.");
+      }
+
+      // Sukses: perbarui state lokal dengan auto-sort canonical (§3.7)
+      const savedItem: JadwalPosyanduItem = result.data;
+      setJadwalList((prev) => {
+        let updated: JadwalPosyanduItem[];
+        if (isEdit) {
+          updated = prev.map((it) => (it.id === savedItem.id ? savedItem : it));
+        } else {
+          updated = [savedItem, ...prev];
+        }
+        return sortJadwalList(updated);
+      });
+
+      notifyPublicSync();
+      setViewMode("list");
+      setEditingItem(null);
+      setSuccessMessage(
+        isEdit
+          ? "Jadwal posyandu berhasil diperbarui dan disinkronkan ke Landing Page."
+          : "Jadwal posyandu baru berhasil ditambahkan dan disinkronkan ke Landing Page."
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Handler Konfirmasi Hapus Jadwal (§3.2)
+  const handleConfirmDelete = async () => {
+    if (!deletingItem) return;
+    setIsDeleting(true);
+    try {
+      const res = await fetch(`/api/bidan/layanan/jadwal?id=${deletingItem.id}`, {
+        method: "DELETE",
+      });
+      const result = await res.json();
+
+      if (!res.ok || !result.success) {
+        throw new Error(result.error || "Gagal menghapus jadwal posyandu.");
+      }
+
+      // Hapus dari state lokal
+      setJadwalList((prev) => prev.filter((it) => it.id !== deletingItem.id));
+      notifyPublicSync();
+      setDeletingItem(null);
+      setSuccessMessage("Jadwal posyandu berhasil dihapus dari sistem.");
+    } catch (err) {
+      console.error("Error deleting jadwal:", err);
+      setErrorMessage(
+        err instanceof Error ? err.message : "Terjadi kesalahan saat menghapus jadwal."
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  // ─── LOGIKA POP-UP MODAL EKSPOR PDF JADWAL POSYANDU ───────────────────────
+
+  // Toggle pilihan Ukuran Kertas (Langkah 1)
+  const handleToggleUkuran = (ukuran: UkuranKertasPdf) => {
+    if (selectedModalUkuran === ukuran) {
+      // Toggle off / deselect
+      setSelectedModalUkuran(null);
+    } else {
+      setSelectedModalUkuran(ukuran);
+    }
+  };
+
+  // Tutup modal dan reset state pilihan (Tombol Kembali / Tutup)
+  const handleCloseModal = () => {
+    setIsExportModalOpen(false);
+    setSelectedModalUkuran(null);
+  };
+
+  // Status ketersediaan tombol aksi ekspor (Wajib pilih ukuran kertas)
+  const isExportEnabled = Boolean(selectedModalUkuran);
+
+  // Helper pembentukan dokumen PDF Jadwal Posyandu (§3.10, _Global/06.md §3, §4, §5, §10)
+  const buildDocument = (ukuran: UkuranKertasPdf) => {
+    const filename = "Jadwal_Posyandu.pdf";
+
+    const doc: DokumenPdfPosyandu = {
+      ukuran_kertas: ukuran,
+      judul_dokumen: "Jadwal Posyandu", // §3.5
+      layout: "jadwal_posyandu",
+      isi_utama: {
+        tipe: "tabel", // §4.1 & §4.2
+        headers: ["No", "Hari", "Tanggal", "Jam Operasional", "Wilayah RW"],
+        rows: jadwalList.map((item, idx) => [
+          idx + 1,
+          item.hari,
+          item.tanggalFormatted || item.tanggalRaw,
+          item.jamOperasional,
+          item.rw.startsWith("RW") ? item.rw : `RW ${item.rw}`,
+        ]),
+        alignCols: ["center", "center", "center", "center", "center"],
+      },
+      nama_bidan: namaBidan || "Bidan Desa Sida Mukti", // §5.2
+      waktu_ekspor: new Date(),
+    };
+
+    const html = generateHtmlDokumenPdf(doc);
+    const pdfBytes = generatePdfBinary(doc);
+    return { doc, filename, html, pdfBytes };
+  };
+
+  // Eksekusi aksi Unduh PDF secara instan ke perangkat lokal
+  const handleUnduhAction = () => {
+    if (!selectedModalUkuran) return;
+    const { filename, pdfBytes } = buildDocument(selectedModalUkuran);
+    unduhDokumenPdfLokal({ filename, data: pdfBytes });
+  };
+
+  // Eksekusi aksi WhatsApp secara instan dengan alur yang kompatibel desktop/mobile
+  const handleWhatsAppAction = async () => {
+    if (!selectedModalUkuran) return;
+    const { filename, pdfBytes } = buildDocument(selectedModalUkuran);
+
+    try {
+      const pdfBlob = new Blob([pdfBytes as unknown as BlobPart], { type: "application/pdf" });
+      const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
+
+      // Gunakan Web Share API jika browser mendukung berbagi berkas PDF langsung ke WhatsApp
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        // Lampirkan HANYA berkas PDF tanpa teks pesan apapun
+        await navigator.share({
+          files: [pdfFile],
+        });
+        return;
+      }
+    } catch (err: unknown) {
+      // Jika pengguna membatalkan dialog share (AbortError), hentikan tanpa error
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+    }
+
+    // Fallback jika Web Share API tidak didukung pada browser:
+    // Buka aplikasi WhatsApp di perangkat tanpa menyertakan teks pesan
+    window.location.href = "whatsapp://send";
+  };
+
+  return (
+    <section
+      aria-label="Panel Jadwal Posyandu"
+      className="space-y-6 op-slide-fade"
+      id="panel-jadwal-posyandu"
+      role="tabpanel"
+      tabIndex={0}
+    >
+      {/* ─── HEADER TAB DENGAN TOMBOL TAMBAH JADWAL & EKSPOR PDF DI KANAN ATAS (§3.3, §3.10) ─── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0 shadow-xs">
+            <Calendar className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
+              Jadwal Posyandu
+            </h2>
+          </div>
+        </div>
+
+        {/* Tombol Tambah Jadwal & Ekspor PDF (§3.3, §3.10) */}
+        {viewMode === "list" && (
+          <div className="flex items-center gap-2 sm:gap-3 self-stretch sm:self-center shrink-0">
+            <Button
+              id="btn-tambah-jadwal"
+              type="button"
+              variant="default"
+              onClick={handleOpenAddForm}
+              className="h-9 sm:h-10 flex-1 sm:flex-initial sm:w-[150px] justify-center gap-1.5 sm:gap-2 shadow-sm font-medium text-xs sm:text-sm whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>Tambah Jadwal</span>
+            </Button>
+
+            {/* Tombol Ekspor PDF Utama (Kontrol yang Disederhanakan) */}
+            <div id="ekspor-pdf-jadwal-wrapper" data-testid="pemicu-ekspor-pdf-root" className="flex-1 sm:flex-initial inline-flex">
+              <Button
+                id="btn-ekspor-pdf-jadwal"
+                type="button"
+                variant="default"
+                disabled={jadwalList.length === 0 || isLoading}
+                onClick={() => setIsExportModalOpen(true)}
+                className="h-9 sm:h-10 w-full sm:w-[150px] justify-center gap-1.5 sm:gap-2 font-medium shadow-sm transition-all cursor-pointer text-xs sm:text-sm whitespace-nowrap"
+                data-testid="tombol-ekspor-pdf"
+                aria-haspopup="dialog"
+                aria-expanded={isExportModalOpen}
+              >
+                <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Ekspor PDF</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Pesan Sukses Notifikasi Sinkronisasi */}
+      {successMessage && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 text-emerald-800 text-sm animate-in fade-in duration-300">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            className="text-xs font-semibold text-emerald-700 hover:underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {/* Pesan Error */}
+      {errorMessage && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive text-sm animate-in fade-in duration-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="text-xs font-semibold text-destructive hover:underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {/* ─── KONTEN: FORMULIR TAMBAH/EDIT ATAU DAFTAR CARD VIEW ─── */}
+      {viewMode === "form" ? (
+        /* Formulir Tambah/Edit Jadwal (§3.4) */
+        <JadwalPosyanduForm
+          initialData={editingItem}
+          onSave={handleSaveJadwal}
+          onCancel={() => {
+            setViewMode("list");
+            setEditingItem(null);
+          }}
+          isSaving={isSaving}
+        />
+      ) : (
+        /* Tampilan Daftar Jadwal Aktif (§3.2) */
+        <div className="space-y-4">
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed bg-muted/20">
+              <Loader2 className="h-8 w-8 animate-spin text-primary mb-3" />
+              <p className="text-sm font-medium text-foreground">
+                Memuat data jadwal posyandu aktif...
+              </p>
+            </div>
+          ) : jadwalList.length === 0 ? (
+            /* Empty State Ramah Kanonikal */
+            <div
+              id="empty-jadwal-container"
+              className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed bg-card/60 shadow-xs"
+            >
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary mb-4">
+                <Calendar className="h-7 w-7" />
+              </div>
+              <h3 className="text-base font-bold text-foreground">
+                Belum Ada Jadwal Posyandu Aktif
+              </h3>
+              <p className="text-xs text-muted-foreground max-w-md mt-1 mb-5">
+                Saat ini belum ada jadwal pemeriksaan Posyandu aktif yang terdaftar di sistem.
+                Klik tombol di bawah untuk membuat agenda baru.
+              </p>
+              <Button
+                type="button"
+                variant="default"
+                onClick={handleOpenAddForm}
+                className="gap-1.5"
+              >
+                <Plus className="h-4 w-4" />
+                Tambah Jadwal Pertama
+              </Button>
+            </div>
+          ) : (
+            /* Card Grid 4 kolom desktop, 2 kolom mobile/tablet (_Global/03.md §13.2) */
+            <CardGrid onLoadMore={() => { }} hasMore={false}>
+              {jadwalList.map((item, idx) => (
+                <JadwalPosyanduCard
+                  key={item.id}
+                  jadwal={item}
+                  animationIndex={idx}
+                  onEdit={handleOpenEditForm}
+                  onDelete={(toDelete) => setDeletingItem(toDelete)}
+                />
+              ))}
+            </CardGrid>
+          )}
+        </div>
+      )}
+
+      {/* ─── MODAL KONFIRMASI HAPUS JADWAL (§3.2, _Global/03.md §18.5) ─── */}
+      <ActionDeleteModal
+        isOpen={Boolean(deletingItem)}
+        onClose={() => setDeletingItem(null)}
+        onConfirm={handleConfirmDelete}
+        isDeleting={isDeleting}
+      />
+
+      {/* ─── MODAL POP-UP CARD EKSPOR PDF DENGAN BACKDROP BLUR ─── */}
+      {isMounted && isExportModalOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-ekspor-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          {/* Backdrop Blur */}
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-md transition-opacity duration-200"
+            aria-hidden="true"
+          />
+
+          {/* Pop-up Card */}
+          <div className="relative z-50 w-full max-w-lg rounded-2xl bg-card border border-border/80 shadow-2xl p-5 sm:p-6 space-y-4 sm:space-y-5 text-card-foreground animate-in fade-in zoom-in-95 duration-200">
+            {/* Header Modal */}
+            <div className="border-b border-border pb-3">
+              <h3 id="modal-ekspor-title" className="text-base sm:text-lg font-bold text-foreground">
+                Ekspor Dokumen PDF
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Jadwal Kegiatan Posyandu
+              </p>
+            </div>
+
+            {/* Body: Sequential Steps */}
+            <div className="space-y-4">
+              {/* Langkah 1: Pilihan Ukuran Kertas */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-semibold text-foreground flex items-center gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold dark:bg-emerald-950 dark:text-emerald-300">
+                      1
+                    </span>
+                    <span>Pilih Ukuran Kertas</span>
+                  </label>
+                  {selectedModalUkuran && (
+                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Terpilih: {selectedModalUkuran}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {MODAL_UKURAN_OPTIONS.map((ukuran) => {
+                    const isSelected = selectedModalUkuran === ukuran;
+                    return (
+                      <button
+                        key={ukuran}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        onClick={() => handleToggleUkuran(ukuran)}
+                        className={cn(
+                          "inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer select-none",
+                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1",
+                          isSelected
+                            ? "bg-emerald-600 text-white border border-emerald-600 shadow-xs hover:bg-emerald-700 active:scale-95"
+                            : "bg-slate-100 text-slate-700 border border-slate-200/90 hover:bg-slate-200/80 hover:text-slate-900 active:scale-95 dark:bg-muted dark:text-slate-200 dark:border-border"
+                        )}
+                      >
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{ukuran}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Langkah 2: Tombol Footer & Aksi (Kembali, WhatsApp, Unduh PDF bersebelahan) */}
+            <div className="pt-3.5 border-t border-border flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCloseModal}
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 border-input text-foreground hover:bg-muted font-medium text-xs sm:text-sm cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+                <span>Kembali</span>
+              </Button>
+
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <Button
+                  type="button"
+                  disabled={!isExportEnabled}
+                  onClick={handleWhatsAppAction}
+                  className={cn(
+                    "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold shadow-xs transition-all",
+                    "bg-[#25D366] hover:bg-[#20ba59] text-white",
+                    !isExportEnabled ? "opacity-40 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                  )}
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp</span>
+                </Button>
+                <Button
+                  type="button"
+                  disabled={!isExportEnabled}
+                  onClick={handleUnduhAction}
+                  className={cn(
+                    "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold shadow-xs transition-all",
+                    "bg-emerald-600 hover:bg-emerald-700 text-white",
+                    !isExportEnabled ? "opacity-40 cursor-not-allowed pointer-events-none" : "cursor-pointer"
+                  )}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Unduh PDF</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </section>
+  );
+}

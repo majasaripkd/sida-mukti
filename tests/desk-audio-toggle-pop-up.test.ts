@@ -1,0 +1,187 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import React from "react";
+(globalThis as any).React = React;
+import { renderToStaticMarkup } from "react-dom/server";
+
+import {
+  DESK_AUDIO_STORAGE_KEY,
+  setDeskAudioEnabled,
+} from "../src/hooks/use-desk-audio";
+import { AudioConfigDialog } from "../src/components/queue/audio-config-dialog";
+import { MenuPage } from "../src/components/menu-page";
+import { DashboardSyncControl } from "../src/components/queue/dashboard-sync-control";
+
+// Mock minimal browser storage & window environments
+class MockSessionStorage {
+  private store: Record<string, string> = {};
+
+  getItem(key: string): string | null {
+    return Object.prototype.hasOwnProperty.call(this.store, key) ? (this.store[key] ?? null) : null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.store[key] = String(value);
+  }
+
+  removeItem(key: string): void {
+    delete this.store[key];
+  }
+
+  clear(): void {
+    this.store = {};
+  }
+}
+
+test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite", async (t) => {
+  await t.test("1. useDeskAudio & setDeskAudioEnabled — Persistensi dan sinkronisasi sessionStorage", () => {
+    const mockStorage = new MockSessionStorage();
+    (globalThis as any).window = {
+      sessionStorage: mockStorage,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    };
+
+    assert.strictEqual(
+      mockStorage.getItem(DESK_AUDIO_STORAGE_KEY),
+      null,
+      "Storage awal harus null (default false)",
+    );
+
+    // Aktifkan audio meja
+    setDeskAudioEnabled(true);
+    assert.strictEqual(
+      mockStorage.getItem(DESK_AUDIO_STORAGE_KEY),
+      "true",
+      "sessionStorage harus terisi 'true' setelah diaktifkan",
+    );
+
+    // Matikan audio meja
+    setDeskAudioEnabled(false);
+    assert.strictEqual(
+      mockStorage.getItem(DESK_AUDIO_STORAGE_KEY),
+      "false",
+      "sessionStorage harus terisi 'false' setelah dimatikan",
+    );
+  });
+
+  await t.test("2. AudioConfigDialog — Memuat kontrol 'Audio 2 (Meja Pendaftaran)' dengan switch toggle selaras", () => {
+    const dialogCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
+      "utf-8"
+    );
+
+    // Verifikasi judul dialog
+    assert.ok(
+      dialogCode.includes("Audio"),
+      "Pop-up card wajib memuat judul 'Audio'",
+    );
+
+    // Verifikasi kontrol 'Aktifkan Suara' tetap ada
+    assert.ok(
+      dialogCode.includes("Aktifkan Suara"),
+      "Kontrol Aktifkan Suara harus tetap ada",
+    );
+    assert.ok(
+      dialogCode.includes('id="audio-toggle-btn"'),
+      "Wajib memuat toggle id 'audio-toggle-btn'",
+    );
+
+    // Verifikasi kontrol 'Audio 2 (Meja Pendaftaran)' ada di dalam pop-up card
+    assert.ok(
+      dialogCode.includes("Audio 2 (Meja Pendaftaran)"),
+      "Kontrol 'Audio 2 (Meja Pendaftaran)' wajib berada di dalam pop-up card",
+    );
+    assert.ok(
+      dialogCode.includes('id="btn-desk-audio-toggle"'),
+      "Wajib memuat tombol toggle dengan id 'btn-desk-audio-toggle'",
+    );
+    assert.ok(
+      dialogCode.includes('role="switch"'),
+      "Tombol toggle wajib menggunakan role='switch'",
+    );
+    assert.ok(
+      dialogCode.includes("useDeskAudio"),
+      "AudioConfigDialog wajib mengimpor dan menggunakan useDeskAudio",
+    );
+
+    // Verifikasi panduan operasional pencegahan echo
+    assert.ok(
+      dialogCode.includes("mencegah suara bergema (echo)") ||
+      dialogCode.includes("mencegah suara bergema (<em>echo</em>)"),
+      "Wajib memuat deskripsi fungsi pencegahan echo atau pemutaran speaker laptop",
+    );
+  });
+
+  await t.test("3. QueueDashboardSync — Area judul Dashboard rapi dan proporsional tanpa tombol lama", () => {
+    const queueDashboardCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/queue-dashboard-sync.tsx"),
+      "utf-8"
+    );
+
+    // Pastikan tombol Audio Meja lama tidak lagi berada di titleSuffix Dashboard
+    assert.ok(
+      !queueDashboardCode.includes("btn-desk-audio-toggle"),
+      "Tombol Audio Meja tidak boleh berada di header title Dashboard queue-dashboard-sync.tsx",
+    );
+    assert.ok(
+      !queueDashboardCode.includes("Audio Meja: Aktif"),
+      "Teks inline 'Audio Meja: Aktif' tidak boleh ada di header Dashboard",
+    );
+
+    // Pastikan DashboardSyncControl dipasang langsung ke titleSuffix tanpa div pembungkus yang aneh
+    assert.ok(
+      queueDashboardCode.includes("titleSuffix={\n        <DashboardSyncControl"),
+      "titleSuffix wajib langsung merender DashboardSyncControl secara bersih dan proporsional",
+    );
+
+    // Verifikasi rendering MenuPage dengan DashboardSyncControl
+    const menuPageMarkup = renderToStaticMarkup(
+      React.createElement(
+        MenuPage,
+        {
+          title: "Dashboard",
+          titleSuffix: React.createElement(DashboardSyncControl, {
+            buttonId: "btn-manual-sync",
+            connectionText: "Tersinkron dengan state backend terbaru secara real-time.",
+            isLoading: false,
+            isOnline: true,
+            isReconnecting: false,
+            onRefresh: () => {},
+            suffixText: "• Diperbarui: 19.30.00 WIB",
+          }),
+        },
+        React.createElement("div", null, "Dashboard Content")
+      )
+    );
+
+    assert.ok(menuPageMarkup.includes("Dashboard"), "Judul Dashboard harus dirender");
+    assert.ok(menuPageMarkup.includes("bg-emerald-500"), "Titik status indikator hijau harus muncul");
+    assert.ok(menuPageMarkup.includes('id="btn-manual-sync"'), "Tombol sinkronisasi manual harus muncul");
+    assert.ok(menuPageMarkup.includes("• Diperbarui: 19.30.00 WIB"), "Waktu pembaruan harus sejajar");
+    assert.ok(
+      menuPageMarkup.includes("flex items-center gap-2.5 min-w-0"),
+      "Semua elemen header Dashboard harus berada dalam satu baris fleksibel proporsional (gap-2.5)",
+    );
+  });
+
+  await t.test("4. Panduan Operasional di AudioConfigDialog telah dimutakhirkan ke Pop-up", () => {
+    const dialogCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
+      "utf-8"
+    );
+
+    assert.ok(
+      !dialogCode.includes("di samping judul Dashboard"),
+      "Teks panduan operasional tidak boleh lagi menyebut 'di samping judul Dashboard'",
+    );
+    assert.ok(
+      dialogCode.includes("menu Audio") || dialogCode.includes("dialog Audio"),
+      "Teks panduan operasional wajib merujuk ke menu 'Audio'",
+    );
+  });
+});

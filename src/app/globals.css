@@ -2,35 +2,739 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: 0 0% 100%;
-  --foreground: 222.2 84% 4.9%;
-  --card: 0 0% 100%;
-  --card-foreground: 222.2 84% 4.9%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 222.2 84% 4.9%;
-  --primary: 222.2 47.4% 11.2%;
-  --primary-foreground: 210 40% 98%;
-  --secondary: 210 40% 96.1%;
-  --secondary-foreground: 222.2 47.4% 11.2%;
-  --muted: 210 40% 96.1%;
-  --muted-foreground: 215.4 16.3% 46.9%;
-  --accent: 210 40% 96.1%;
-  --accent-foreground: 222.2 47.4% 11.2%;
-  --destructive: 0 84.2% 60.2%;
-  --destructive-foreground: 210 40% 98%;
-  --border: 214.3 31.8% 91.4%;
-  --input: 214.3 31.8% 91.4%;
-  --ring: 222.2 84% 4.9%;
-  --radius: 0.5rem;
+@layer base {
+  :root {
+    --font-roboto: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --background: 0 0% 100%;
+    /* Force Light Mode */
+    --foreground: 0 0% 9%;
+    /* Gelap pekat */
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 9%;
+
+    /* Primary: Hijau Daun Segar */
+    --primary: 142 71% 45%;
+    --primary-foreground: 0 0% 100%;
+
+    --success: 142 71% 45%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 48 96% 53%;
+    --warning-foreground: 0 0% 100%;
+
+    --danger: 0 84% 60%;
+    --danger-foreground: 0 0% 100%;
+
+    --info: 217 91% 60%;
+    --info-foreground: 0 0% 100%;
+
+    --secondary: 142 30% 95%;
+    --secondary-foreground: 142 71% 25%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 142 30% 95%;
+    --accent-foreground: 142 71% 25%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 142 71% 45%;
+
+    --radius: 1rem;
+    /* Sudut membulat medium-besar */
+  }
+
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-roboto), sans-serif;
+  }
 }
 
-* {
-  border-color: hsl(214.3 31.8% 91.4%);
+/* ─── Reduced Motion (WCAG 2.1 AA — §2.1) ───────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-body {
-  min-height: 100vh;
-  background-color: hsl(var(--background));
-  color: hsl(var(--foreground));
+/* ─── Keyframes — §18, §19 ───────────────────────────────────────── */
+
+/* ─── Validation Error Blink/Pulse Animation ─────────────────────── */
+@keyframes errorPulseRed {
+
+  0%,
+  100% {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 1px #ef4444, 0 0 8px rgba(239, 68, 68, 0.4);
+  }
+
+  50% {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.65), 0 0 16px rgba(239, 68, 68, 0.5);
+  }
+}
+
+.field-error-pulse {
+  animation: errorPulseRed 1.2s ease-in-out infinite !important;
+  border-color: #ef4444 !important;
+  outline: none !important;
+}
+
+div.field-error-pulse,
+fieldset.field-error-pulse {
+  border: 2px solid #ef4444 !important;
+  border-radius: 0.5rem !important;
+  padding: 0.5rem !important;
+  background-color: rgba(239, 68, 68, 0.03);
+}
+
+input.field-error-pulse,
+textarea.field-error-pulse,
+select.field-error-pulse {
+  border-width: 2px !important;
+  border-style: solid !important;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* §19.1 Slide + Fade */
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* §18.5 — Spinner pulse for loading state */
+@keyframes spinnerFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* §19.1 Scroll scrubbing reveal */
+@keyframes revealScale {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* §19.1 Micro-interaction: float/pulse for hero elements */
+@keyframes floatY {
+
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+/* §18.7 Magic Bento glow pulse on hover */
+@keyframes bentoGlowPulse {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.20), 0 8px 32px rgba(34, 197, 94, 0.12);
+  }
+
+  50% {
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.35), 0 12px 40px rgba(34, 197, 94, 0.22);
+  }
+}
+
+@layer utilities {
+
+  /* ── Glassmorphism (§2.6) ─────────────────────────────────────── */
+  .glass-panel {
+    @apply bg-white/25 backdrop-blur-[20px] border border-white/40;
+  }
+
+  /* §2.6: header & footer landing page */
+  .glass-header {
+    @apply backdrop-blur-[20px] bg-white/20 border-b border-white/40;
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+  }
+
+  .glass-footer {
+    background: rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-top: 1px solid rgba(255, 255, 255, 0.30);
+  }
+
+  /* ── Shadows & Glow (§2.6) ───────────────────────────────────── */
+  .soft-shadow {
+    box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.08);
+  }
+
+  .soft-glow {
+    box-shadow: 0 0 20px 0 rgba(34, 197, 94, 0.2);
+  }
+
+  /* §18.2 — Shadow + border-radius for landing page photos */
+  .photo-landing {
+    border-radius: 1.25rem;
+    box-shadow:
+      0 8px 32px -4px rgba(0, 0, 0, 0.18),
+      0 2px 8px rgba(0, 0, 0, 0.10);
+  }
+
+  /* ── Safe area (§5.1) ────────────────────────────────────────── */
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  /* ── Scrollbar hide (§5.4) ───────────────────────────────────── */
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* ─── §19.1 Landing Page Animation Utilities ──────────────────── */
+
+  /* §19.1.1 Staggered Animation */
+  .stagger-1 {
+    animation-delay: 0ms;
+  }
+
+  .stagger-2 {
+    animation-delay: 100ms;
+  }
+
+  .stagger-3 {
+    animation-delay: 200ms;
+  }
+
+  .stagger-4 {
+    animation-delay: 300ms;
+  }
+
+  .stagger-5 {
+    animation-delay: 400ms;
+  }
+
+  .stagger-6 {
+    animation-delay: 500ms;
+  }
+
+  /* §19.1.2 Slide + Fade */
+  .animate-slide-up {
+    animation: slideInUp 0.65s ease-in-out both;
+  }
+
+  .animate-slide-down {
+    animation: slideInDown 0.65s ease-in-out both;
+  }
+
+  .animate-slide-left {
+    animation: slideInLeft 0.65s ease-in-out both;
+  }
+
+  .animate-slide-right {
+    animation: slideInRight 0.65s ease-in-out both;
+  }
+
+  .animate-fade-in {
+    animation: fadeIn 0.5s ease-in-out both;
+  }
+
+  /* §19.1.3 Scroll Reveal / Viewport Animation — applied via JS */
+  /* Initial hidden state before reveal */
+  .scroll-reveal {
+    opacity: 0;
+    transform: translateY(28px);
+    transition: opacity 0.6s ease-in-out, transform 0.6s ease-in-out;
+  }
+
+  .scroll-reveal.revealed {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  /* §19.1.5 Scroll Scrubbing — initial state, JS drives progress */
+  .scrub-reveal {
+    opacity: 0;
+    transform: scale(0.94) translateY(16px);
+    transition: opacity 0.5s ease-in-out, transform 0.5s ease-in-out;
+  }
+
+  .scrub-reveal.scrubbed {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+
+  /* §19.1.6 Micro-interactions */
+  .micro-float {
+    animation: floatY 4s ease-in-out infinite;
+  }
+
+  .micro-hover {
+    transition: transform 0.3s ease-in-out, box-shadow 0.3s ease-in-out;
+  }
+
+  .micro-hover:hover {
+    transform: translateY(-4px) scale(1.01);
+    box-shadow: 0 12px 32px rgba(34, 197, 94, 0.2);
+  }
+
+  /* §19.1.7 Re-triggering / Toggle Animation on Scroll */
+  /* Handled via JS scroll listener toggling .revealed */
+
+  /* §18.7 Magic Bento glow */
+  .magic-bento-hover:hover {
+    animation: bentoGlowPulse 2s ease-in-out infinite;
+  }
+
+  /* §19.2 Modul Operasional — Halus, Lembut, dan Responsif */
+  @keyframes smoothFadeSlide {
+    0% {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .op-slide-fade {
+    animation: smoothFadeSlide 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: opacity, transform;
+  }
+
+  /* Animasi kemunculan berurutan (sequential staggered entrance) untuk loading skeleton */
+  @keyframes staggeredFadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .skeleton-stagger {
+    animation: staggeredFadeIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: opacity, transform;
+  }
+
+  .skeleton-delay-1 {
+    animation-delay: 40ms;
+  }
+
+  .skeleton-delay-2 {
+    animation-delay: 80ms;
+  }
+
+  .skeleton-delay-3 {
+    animation-delay: 120ms;
+  }
+
+  .skeleton-delay-4 {
+    animation-delay: 160ms;
+  }
+
+  .skeleton-delay-5 {
+    animation-delay: 200ms;
+  }
+
+  .skeleton-delay-6 {
+    animation-delay: 240ms;
+  }
+
+  .skeleton-delay-7 {
+    animation-delay: 280ms;
+  }
+
+  .skeleton-delay-8 {
+    animation-delay: 320ms;
+  }
+
+  /* Efek gelombang shimmer halus dan lembut */
+  @keyframes skeletonShimmer {
+    0% {
+      background-position: -200% 0;
+    }
+
+    100% {
+      background-position: 200% 0;
+    }
+  }
+
+  .shimmer-soft {
+    background: linear-gradient(90deg,
+        hsl(var(--muted) / 0.35) 0%,
+        hsl(var(--muted) / 0.60) 35%,
+        hsl(var(--muted) / 0.80) 50%,
+        hsl(var(--muted) / 0.60) 65%,
+        hsl(var(--muted) / 0.35) 100%);
+    background-size: 200% 100%;
+    animation: skeletonShimmer 2.4s ease-in-out infinite;
+  }
+
+  /* Micro-interaction operasional */
+  .op-micro {
+    transition: transform 0.2s ease-in-out, opacity 0.2s ease-in-out;
+  }
+
+  .op-micro:hover {
+    transform: translateY(-2px);
+  }
+
+  .op-micro:active {
+    transform: scale(0.97);
+  }
+
+  /* §3.5 — Smooth 3D Page Flip Transition for Hero Photo Carousel */
+  .carousel-3d-container {
+    perspective: 1400px;
+    transform-style: preserve-3d;
+  }
+
+  .page-flip-item {
+    transform-style: preserve-3d;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform 0.85s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.85s ease-in-out;
+  }
+
+  .page-flip-active {
+    transform: rotateY(0deg);
+    opacity: 1;
+    z-index: 2;
+  }
+
+  .page-flip-prev {
+    transform: rotateY(-180deg);
+    opacity: 0;
+    z-index: 1;
+  }
+
+  .page-flip-next {
+    transform: rotateY(180deg);
+    opacity: 0;
+    z-index: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .page-flip-item {
+      transition: opacity 0.3s ease-in-out !important;
+      transform: none !important;
+    }
+  }
+}
+
+/* ─── Screening Form Visual Hierarchy Optimization ──────────────────────── */
+.screening-form-scope input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.screening-form-scope select {
+  height: 2rem !important;
+  /* 32px (h-8) */
+  min-height: 2rem !important;
+  max-height: 2rem !important;
+  font-size: 0.875rem !important;
+  /* 14px (text-sm) - seragam dengan teks pertanyaan */
+  line-height: 1.25rem !important;
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  padding-left: 0.625rem !important;
+  padding-right: 0.625rem !important;
+}
+
+/* Placeholder styling: vendor prefixes separate to avoid browser rule dropping */
+.screening-form-scope input::-webkit-input-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope input::-moz-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope input:-ms-input-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.screening-form-scope input::placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope textarea::-webkit-input-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope textarea::-moz-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope textarea:-ms-input-placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.screening-form-scope textarea::placeholder {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.8 !important;
+}
+
+.screening-form-scope textarea {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  padding: 0.375rem 0.625rem !important;
+  min-height: 4.5rem !important;
+}
+
+/* Datepicker trigger button inside screening forms */
+.screening-form-scope div[role="button"][aria-label*="Waktu"],
+.screening-form-scope div[role="button"][aria-label*="Tanggal"],
+.screening-form-scope div[role="button"][aria-haspopup="dialog"] {
+  height: 2rem !important;
+  /* 32px */
+  min-height: 2rem !important;
+  max-height: 2rem !important;
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.25rem !important;
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  padding-left: 0.625rem !important;
+  padding-right: 0.625rem !important;
+}
+
+/* Question & Field Labels: dominant over inputs and chip options */
+.screening-form-scope label:not([data-choice-chip]):not([role="checkbox"]),
+.screening-form-scope .grid>span.font-medium,
+.screening-form-scope label>span.font-medium,
+.screening-form-scope span.text-sm.font-medium.text-foreground,
+.screening-form-scope label.text-sm.font-medium.text-foreground {
+  font-size: 0.875rem !important;
+  /* 14px */
+  font-weight: 600 !important;
+  /* font-semibold */
+}
+
+/* Suffix units (kg, cm, mmHg, %, dsb) */
+.screening-form-scope .flex.items-center>span.shrink-0 {
+  font-size: 0.875rem !important;
+  /* 14px */
+}
+
+/* Helper text below inputs, choice chips, and section instructions */
+.screening-form-scope p.text-xs,
+.screening-form-scope span.text-xs:not([data-badge]):not(.shrink-0),
+.screening-form-scope .helper-text,
+.screening-form-scope p.text-muted-foreground,
+.screening-form-scope span.text-muted-foreground:not(.shrink-0),
+.screening-form-scope div.text-muted-foreground,
+.screening-form-scope div.text-muted-foreground p:not(.font-medium),
+.screening-form-scope div.text-sm.text-muted-foreground,
+.screening-form-scope p.text-sm.text-muted-foreground,
+.screening-form-scope p.text-\[11px\],
+.screening-form-scope span.text-\[11px\],
+.screening-form-scope p.text-\[10px\],
+.screening-form-scope span.text-\[10px\],
+.screening-form-scope .bg-muted p.text-muted-foreground,
+.screening-form-scope .bg-muted>p,
+.screening-form-scope [data-section-description],
+.screening-form-scope [data-helper-text] {
+  font-size: 0.625rem !important;
+  /* 10px */
+  line-height: 1.35 !important;
+}
+
+/* Status indicator outcome badges (Wajib Rujuk / Tidak Wajib Rujuk) & Auto-fill badges */
+.screening-form-scope .font-medium span.text-red-600,
+.screening-form-scope .font-medium span.text-green-600,
+.screening-form-scope .font-medium span.text-green-700,
+.screening-form-scope [data-referral-indicator] span,
+.screening-form-scope [data-badge="auto-fill"] {
+  font-size: 0.625rem !important;
+  /* 10px */
+  font-weight: 700 !important;
+  /* bold */
+}
+
+/* Choice chip group layout refinement within screening forms */
+.screening-form-scope [data-choice-chip-group] {
+  width: 100% !important;
+}
+
+/* Choice chip styling refinement within screening forms */
+.screening-form-scope [data-choice-chip] {
+  font-size: 0.875rem !important;
+  /* 14px */
+  line-height: 1.125rem !important;
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+  min-height: 2rem !important;
+  /* 32px */
+  width: 100% !important;
+  height: 100% !important;
+  text-align: center !important;
+  justify-content: center !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+/* Alert/error messages in screening forms */
+.screening-form-scope p[role="alert"] {
+  font-size: 0.75rem !important;
+  /* 12px */
+  font-weight: 500 !important;
+}
+
+/* Center alignment & font styling for filter dropdowns (§UI/UX font roboto & compact size) */
+select.filter-dropdown-select,
+.filter-dropdown-select,
+select.filter-select-options,
+.filter-select-options {
+  font-family: var(--font-roboto), 'Roboto', sans-serif !important;
+  font-size: 12px !important;
+  text-align: center !important;
+  text-align-last: center !important;
+  -webkit-text-align-last: center !important;
+  -moz-text-align-last: center !important;
+}
+
+select.filter-dropdown-select option,
+.filter-dropdown-select option,
+select.filter-select-options option,
+.filter-select-options option {
+  font-family: var(--font-roboto), 'Roboto', sans-serif !important;
+  font-size: 12px !important;
+  text-align: center !important;
+  text-align-last: center !important;
+  -webkit-text-align-last: center !important;
+  -moz-text-align-last: center !important;
+}
+
+/* Hide default arrow in Edge/IE */
+select.filter-dropdown-select::-ms-expand,
+select.filter-select-options::-ms-expand {
+  display: none;
 }

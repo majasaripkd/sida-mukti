@@ -1,0 +1,505 @@
+"use client";
+
+import React from "react";
+import { Calendar } from "lucide-react";
+import { useScrollReveal, useScrollScrub } from "@/hooks/use-scroll-reveal";
+import { PhotoFlipCarousel } from "@/components/landing/photo-flip-carousel";
+import { BerandaStatCards } from "@/components/landing/beranda-stat-cards";
+import { LandingHeader } from "@/components/landing/landing-header";
+import { LandingContainer } from "@/components/landing/landing-container";
+import { ServiceCards } from "@/components/landing/service-cards";
+import { OrganogramChart } from "@/components/landing/organogram-chart";
+import { JadwalSection } from "@/components/landing/jadwal-section";
+import { HubungiKamiSection } from "@/components/landing/hubungi-kami-section";
+import { LandingFooter } from "@/components/landing/landing-footer";
+import { LandingStickyActionBar } from "@/components/landing/landing-sticky-action-bar";
+import type { layanan_kesehatan, dokumentasi_beranda } from "@prisma/client";
+import type { BerandaStats } from "@/lib/validations/schema";
+import type { KaderOrganogramItem } from "@/server/kader";
+import type { ActiveJadwalItem, BidanKontakData } from "@/server/landing";
+import type { KelompokOrganisasiGroup } from "@/server/struktur-organisasi";
+
+interface LandingContentProps {
+  layananKesehatan: layanan_kesehatan[];
+  dokumentasiBeranda: dokumentasi_beranda[];
+  initialStats: BerandaStats;
+  kaderList: KaderOrganogramItem[];
+  pkdGroups?: KelompokOrganisasiGroup[];
+  fkdGroups?: KelompokOrganisasiGroup[];
+  activeJadwalList: ActiveJadwalItem[];
+  bidanKontak: BidanKontakData;
+}
+
+export function LandingContent({
+  layananKesehatan,
+  dokumentasiBeranda,
+  initialStats,
+  kaderList,
+  pkdGroups = [],
+  fkdGroups = [],
+  activeJadwalList,
+  bidanKontak,
+}: LandingContentProps) {
+  // §19.1.3 Scroll Reveal + §19.1.7 Re-trigger
+  useScrollReveal(".scroll-reveal", true);
+  // §19.1.5 Scroll Scrubbing
+  useScrollScrub(".scrub-reveal", 0.25);
+
+  // §3.8 Sinkronisasi Carousel (durasi siklus 5 detik)
+  // §3.9 Pause Mechanism (pause-on-hover pada Desktop & pause-on-touch/touch-and-hold pada Mobile/Tablet)
+  const [carouselIndex, setCarouselIndex] = React.useState(0);
+  const [isCarouselPaused, setIsCarouselPaused] = React.useState(false);
+
+  React.useEffect(() => {
+    if (isCarouselPaused) return;
+    const interval = setInterval(() => {
+      // 60 is the common multiple of 5 (photos), 4 (service categories), and 3
+      setCarouselIndex((prev) => (prev + 1) % 60);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isCarouselPaused]);
+
+  const handlePause = React.useCallback(() => setIsCarouselPaused(true), []);
+  const handleResume = React.useCallback(() => setIsCarouselPaused(false), []);
+
+  const [servicesList, setServicesList] = React.useState<layanan_kesehatan[]>(layananKesehatan);
+
+  React.useEffect(() => {
+    setServicesList(layananKesehatan);
+  }, [layananKesehatan]);
+
+  // Real-time synchronization & seamless refresh saat layar HP dibuka kembali (_Global/01.md §1.2, _Spesifik/Bidan_Layanan.md §2.4.6, §5.1)
+  React.useEffect(() => {
+    let isFetching = false;
+    let lastFetchTime = 0;
+
+    const fetchFreshLayanan = async () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const now = Date.now();
+      // Throttle 2 detik untuk menghindari pemanggilan ganda jika event focus dan visibilitychange terpicu bersamaan
+      if (now - lastFetchTime < 2000 || isFetching) return;
+      isFetching = true;
+      lastFetchTime = now;
+
+      try {
+        const res = await fetch("/api/bidan/layanan/kesehatan", { cache: "no-store" });
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.data)) {
+          setServicesList(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch updated layanan kesehatan on screen focus/visibility change:", err);
+      } finally {
+        isFetching = false;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshLayanan();
+      }
+    };
+
+    const handleFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshLayanan();
+      }
+    };
+
+    const handleLayananUpdate = (event: Event) => {
+      const customEvent = event as CustomEvent<layanan_kesehatan>;
+      const updated = customEvent.detail;
+      if (updated && updated.id) {
+        setServicesList((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+      } else {
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          fetchFreshLayanan();
+        }
+      }
+    };
+
+    window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
+
+    return () => {
+      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
+    };
+  }, []);
+
+  // Real-time synchronization Jadwal Posyandu (_Global/01.md §1.2, _Spesifik/Bidan_Layanan.md §3.6, §5.2)
+  const [jadwalList, setJadwalList] = React.useState<ActiveJadwalItem[]>(activeJadwalList);
+
+  React.useEffect(() => {
+    setJadwalList(activeJadwalList);
+  }, [activeJadwalList]);
+
+  React.useEffect(() => {
+    let pollInterval: NodeJS.Timeout | null = null;
+
+    const fetchFreshJadwal = async () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/v1/landing/jadwal", { cache: "no-store" });
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.data)) {
+          setJadwalList(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch updated jadwal on sync event:", err);
+      }
+    };
+
+    const startPolling = () => {
+      if (!pollInterval && typeof document !== "undefined" && document.visibilityState === "visible") {
+        pollInterval = setInterval(fetchFreshJadwal, 30000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        fetchFreshJadwal();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+
+    const handleJadwalUpdate = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshJadwal();
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "sida_mukti_jadwal_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshJadwal();
+      }
+    };
+
+    window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
+    window.addEventListener("storage", handleStorage);
+
+    // Initial start if currently visible
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      startPolling();
+    }
+
+    return () => {
+      stopPolling();
+      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  // Real-time synchronization Dokumentasi Hero Beranda (_Global/01.md §1.2, _Spesifik/Bidan_Layanan.md §4.7.1, §5.3)
+  const [dokumentasiList, setDokumentasiList] = React.useState<dokumentasi_beranda[]>(dokumentasiBeranda);
+
+  React.useEffect(() => {
+    setDokumentasiList(dokumentasiBeranda);
+  }, [dokumentasiBeranda]);
+
+  React.useEffect(() => {
+    let pollInterval: NodeJS.Timeout | null = null;
+
+    const fetchFreshDokumentasi = async () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/v1/landing/dokumentasi", { cache: "no-store" });
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.data)) {
+          setDokumentasiList(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch updated dokumentasi on sync event:", err);
+      }
+    };
+
+    const startPolling = () => {
+      if (!pollInterval && typeof document !== "undefined" && document.visibilityState === "visible") {
+        pollInterval = setInterval(fetchFreshDokumentasi, 30000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        fetchFreshDokumentasi();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+
+    const handleDokumentasiUpdate = (event: Event) => {
+      const customEvent = event as CustomEvent<dokumentasi_beranda>;
+      const updated = customEvent.detail;
+      if (updated && updated.slot_urutan) {
+        setDokumentasiList((prev) => {
+          const exists = prev.some((item) => item.slot_urutan === updated.slot_urutan);
+          if (exists) {
+            return prev.map((item) => (item.slot_urutan === updated.slot_urutan ? updated : item));
+          }
+          return [...prev, updated].sort((a, b) => a.slot_urutan - b.slot_urutan);
+        });
+      } else {
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          fetchFreshDokumentasi();
+        }
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "sida_mukti_dokumentasi_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshDokumentasi();
+      }
+    };
+
+    window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
+    window.addEventListener("storage", handleStorage);
+
+    // Initial start if currently visible
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      startPolling();
+    }
+
+    return () => {
+      stopPolling();
+      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  // Real-time synchronization Kontak & Profil Bidan (_Global/01.md §1.2, _Spesifik/Publik_Landing_Page.md §6.1)
+  const [bidanKontakData, setBidanKontakData] = React.useState<BidanKontakData>(bidanKontak);
+
+  React.useEffect(() => {
+    setBidanKontakData(bidanKontak);
+  }, [bidanKontak]);
+
+  React.useEffect(() => {
+    let pollInterval: NodeJS.Timeout | null = null;
+
+    const fetchFreshBidanKontak = async () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/v1/landing/kontak", { cache: "no-store" });
+        const json = await res.json();
+        if (json?.success && json.data) {
+          setBidanKontakData(json.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch updated bidan kontak on sync event:", err);
+      }
+    };
+
+    const startPolling = () => {
+      if (!pollInterval && typeof document !== "undefined" && document.visibilityState === "visible") {
+        pollInterval = setInterval(fetchFreshBidanKontak, 30000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        fetchFreshBidanKontak();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+
+    const handleBidanUpdate = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshBidanKontak();
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "sida_mukti_bidan_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchFreshBidanKontak();
+      }
+    };
+
+    window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
+    window.addEventListener("storage", handleStorage);
+
+    // Initial start if currently visible
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      startPolling();
+    }
+
+    return () => {
+      stopPolling();
+      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  // Sinkronisasi penghitung putaran 5 slot foto dokumentasi hero (§3.3, §3.5)
+  const TOTAL_HERO_FOTO_SLOTS = 5;
+  const photoIndex = carouselIndex % TOTAL_HERO_FOTO_SLOTS;
+
+  // §3.10 CTA Beranda: Menggulirkan layar secara INSTAN ke section Jadwal Posyandu
+  const handleInstantScrollToJadwal = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const targetElement = document.getElementById("jadwal-posyandu");
+    if (targetElement) {
+      targetElement.scrollIntoView({ behavior: "instant" as ScrollBehavior });
+    } else {
+      window.location.hash = "#jadwal-posyandu";
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-gradient-to-br from-green-50/60 via-white to-emerald-50/50 text-foreground">
+
+      {/* ── SECTION 1: HEADER — §1.1, §1.2, §2.1, §2.2 ───────────── */}
+      <LandingHeader />
+
+      <main className="w-full flex-1">
+
+        {/* ── SECTION 2: BERANDA — §1.1, §1.2, §3 ─────────────────── */}
+        <section id="beranda" className="relative overflow-hidden pt-8 md:pt-12 pb-0">
+          {/* Background glow blobs */}
+          <div
+            className="pointer-events-none absolute -top-24 -left-24 h-96 w-96 rounded-full bg-green-300/25 blur-3xl micro-float"
+            style={{ animationDelay: "0s" }}
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute -bottom-16 -right-16 h-80 w-80 rounded-full bg-emerald-200/30 blur-3xl micro-float"
+            style={{ animationDelay: "2s" }}
+            aria-hidden="true"
+          />
+
+          {/* Centered Container §1.2 — Split-Screen Hero §3.1, §3.4 */}
+          <LandingContainer className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10 items-center">
+            {/* Sisi Kiri Hero — §3.2 */}
+            <div className="flex flex-col gap-4 sm:gap-5">
+              <span className="animate-slide-up stagger-1 inline-block w-fit rounded-full bg-green-100 px-3.5 sm:px-4 py-1 text-[10.5px] sm:text-xs font-semibold uppercase tracking-widest text-primary">
+                Sistem Informasi Posyandu
+              </span>
+
+              {/* Teks Sambutan §3.2 */}
+              <h1 className="animate-slide-up stagger-2 text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black tracking-tight leading-tight text-gray-900 [-webkit-text-stroke:_0.4px_currentColor] sm:[-webkit-text-stroke:_0px_transparent]">
+                Selamat Datang di{" "}
+                <span className="text-primary font-black [-webkit-text-stroke:_0.4px_currentColor] sm:[-webkit-text-stroke:_0px_transparent]">
+                  Posyandu Sida Mukti
+                </span>
+              </h1>
+
+              {/* Deskripsi Sambutan §3.2 */}
+              <p className="animate-slide-up stagger-3 text-xs sm:text-base md:text-lg text-gray-600 leading-relaxed max-w-xl">
+                Pusat informasi dan layanan kesehatan terpadu yang dikelola oleh
+                Poliklinik Kesehatan Desa (PKD) yang cepat, responsif, dan mudah
+                diakses oleh warga Desa Majasari.
+              </p>
+
+              {/* CTA Beranda — §3.10 & §2.1 (Tombol Login secara eksklusif di Header, BUKAN di Beranda) */}
+              <div className="animate-slide-up stagger-4 flex flex-col sm:flex-row gap-3 pt-1">
+                <a
+                  href="#jadwal-posyandu"
+                  id="hero-jadwal-btn"
+                  onClick={handleInstantScrollToJadwal}
+                  className={[
+                    "inline-flex items-center justify-center gap-2 rounded-full",
+                    "bg-primary px-6 sm:px-7 py-3 sm:py-3.5 text-xs sm:text-sm font-bold text-white shadow-md",
+                    "transition-all duration-300 ease-in-out",
+                    "hover:bg-primary/90 hover:shadow-[0_0_20px_rgba(34,197,94,0.45)] hover:-translate-y-1",
+                    "active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  ].join(" ")}
+                >
+                  <Calendar className="h-4 w-4" />
+                  <span>Lihat Jadwal Posyandu</span>
+                </a>
+              </div>
+            </div>
+
+            {/* Sisi Kanan Hero — Carousel Foto Dokumentasi §3.3 & §3.5 */}
+            <div className="animate-slide-right stagger-3 relative photo-landing">
+              <PhotoFlipCarousel
+                items={dokumentasiList}
+                currentIndex={photoIndex}
+                onPause={handlePause}
+                onResume={handleResume}
+              />
+            </div>
+          </LandingContainer>
+
+          {/* Kartu Informasi Tepat di Bawah Hero — §3.6 & §3.12 */}
+          <div className="mt-8 sm:mt-10 border-t border-gray-100/80 bg-white/40 py-6 sm:py-8 backdrop-blur-sm">
+            <LandingContainer>
+              <BerandaStatCards initialStats={initialStats} />
+            </LandingContainer>
+          </div>
+
+        </section>
+
+        {/* ── SECTION 3: TENTANG KAMI — §1.1, §1.2, §4 ────────────── */}
+        <section id="tentang-kami" className="py-10 md:py-14 bg-white/50 border-t border-gray-100/70 scroll-mt-20">
+          <LandingContainer>
+            {/* 4.1. Layanan Kesehatan Anchor (§4.1) */}
+            <div id="layanan-kesehatan" className="scroll-mt-24 mb-10 md:mb-12">
+              <ServiceCards items={servicesList} />
+            </div>
+
+            {/* 4.2. Tim Kesehatan Desa / Struktur Organisasi Anchor (revisi.md Bagian A) */}
+            <div id="tim-kesehatan-desa" className="scroll-mt-24 pt-8 md:pt-10 border-t border-gray-100/80">
+              <div id="struktur-organisasi" />
+              <OrganogramChart
+                kaderList={kaderList}
+                pkdGroups={pkdGroups}
+                fkdGroups={fkdGroups}
+              />
+            </div>
+          </LandingContainer>
+        </section>
+
+        {/* ── SECTION 4: JADWAL POSYANDU — §1.1, §1.2, §5 ─────────── */}
+        <JadwalSection jadwalList={jadwalList} />
+
+        {/* ── SECTION 5: HUBUNGI KAMI — §1.1, §1.2, §6 ────────────── */}
+        <HubungiKamiSection bidanKontak={bidanKontakData} />
+      </main>
+
+      {/* ── SECTION 6: FOOTER — §1.1, §1.2, §7 ────────────────────── */}
+      <LandingFooter />
+
+      {/* ── SECTION 7: STICKY ACTION BAR (HP) — §1.1, §1.2, §8 ───── */}
+      <LandingStickyActionBar
+        hasActiveJadwal={jadwalList.length > 0}
+        bidanKontak={bidanKontakData}
+      />
+    </div>
+  );
+}

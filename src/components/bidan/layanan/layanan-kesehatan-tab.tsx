@@ -1,0 +1,323 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from "react";
+import { HeartPulse, Loader2, RefreshCw } from "lucide-react";
+import { LayananKesehatanCard } from "./layanan-kesehatan-card";
+import { LayananKesehatanEditModal } from "./layanan-kesehatan-edit-modal";
+import { UnsavedDraftModal } from "./unsaved-draft-modal";
+import { LayananNotificationModal } from "./layanan-notification-modal";
+import { useLayananDrafts, isDraftDiffers, type LayananDraftData } from "./use-layanan-drafts";
+import type { layanan_kesehatan } from "@prisma/client";
+
+// Data canonical fallback jika data DB sedang dimuat atau kosong
+const DEFAULT_SERVICES: layanan_kesehatan[] = [
+  {
+    id: 1,
+    kategori_layanan: "KESEHATAN_IBU_DAN_ANAK",
+    judul_layanan: "Kesehatan Ibu & Anak",
+    deskripsi_layanan:
+      "Layanan pemeriksaan kesehatan ibu hamil, ibu nifas, ibu menyusui, bayi, balita, dan anak prasekolah di posyandu.",
+    updated_at: null,
+  },
+  {
+    id: 2,
+    kategori_layanan: "LAYANAN_IMUNISASI_DASAR",
+    judul_layanan: "Layanan Imunisasi Dasar",
+    deskripsi_layanan:
+      "Layanan imunisasi dasar lengkap bagi bayi dan balita sesuai jadwal imunisasi nasional untuk mencegah penyakit berbahaya.",
+    updated_at: null,
+  },
+  {
+    id: 3,
+    kategori_layanan: "SKRINING_KESEHATAN_USIA_PRODUKTIF",
+    judul_layanan: "Skrining Kesehatan Usia Produktif",
+    deskripsi_layanan:
+      "Skrining kesehatan rutin bagi remaja dan dewasa usia produktif untuk deteksi dini penyakit tidak menular dan gangguan kesehatan jiwa.",
+    updated_at: null,
+  },
+  {
+    id: 4,
+    kategori_layanan: "KESEHATAN_LANSIA",
+    judul_layanan: "Kesehatan Lansia",
+    deskripsi_layanan:
+      "Pelayanan kesehatan, pemantauan kebugaran, dan pendampingan lansia untuk menjaga kesehatan di usia lanjut.",
+    updated_at: null,
+  },
+];
+
+export function LayananKesehatanTab() {
+  const [items, setItems] = useState<layanan_kesehatan[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [editingItem, setEditingItem] = useState<layanan_kesehatan | null>(null);
+  const [activeDraftValues, setActiveDraftValues] = useState<{
+    judul_layanan: string;
+    deskripsi_layanan: string;
+  } | null>(null);
+
+  // Modal States
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
+  const [pendingDraftItem, setPendingDraftItem] = useState<layanan_kesehatan | null>(null);
+  const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
+
+  const { draftsMap, getDraft, saveDraft, clearDraft, refreshDrafts } =
+    useLayananDrafts("bidan");
+
+  // Fetch data dari API
+  const fetchLayanan = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const res = await fetch("/api/bidan/layanan/kesehatan", {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
+        setItems(data.data);
+      } else {
+        setItems(DEFAULT_SERVICES);
+      }
+    } catch (e) {
+      console.warn("Failed to fetch layanan kesehatan:", e);
+      setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLayanan();
+  }, [fetchLayanan]);
+
+  // Handle Klik Edit pada Card (§2.2, §2.8)
+  const handleEditClick = (item: layanan_kesehatan) => {
+    const existingDraft = getDraft(item.id);
+    const differs = isDraftDiffers(existingDraft, item);
+
+    if (existingDraft && differs) {
+      // Ada draft belum disimpan -> Tampilkan Dialog Konfirmasi (§2.8)
+      setPendingDraftItem(item);
+      setIsDraftModalOpen(true);
+    } else {
+      // Tidak ada draft -> Buka modal edit dengan data database asli
+      setEditingItem(item);
+      setActiveDraftValues(null);
+      setIsEditModalOpen(true);
+    }
+  };
+
+  // Pilihan "Lanjutkan" pada dialog perubahan belum disimpan (§2.8.2)
+  const handleDraftLanjutkan = () => {
+    if (!pendingDraftItem) return;
+    const existingDraft = getDraft(pendingDraftItem.id);
+    setIsDraftModalOpen(false);
+    setEditingItem(pendingDraftItem);
+    setActiveDraftValues(
+      existingDraft
+        ? {
+            judul_layanan: existingDraft.judul_layanan,
+            deskripsi_layanan: existingDraft.deskripsi_layanan,
+          }
+        : null
+    );
+    setIsEditModalOpen(true);
+    setPendingDraftItem(null);
+  };
+
+  // Pilihan "Tidak" pada dialog perubahan belum disimpan (§2.8.1)
+  const handleDraftTidak = () => {
+    if (!pendingDraftItem) return;
+    // Hapus draft sebelumnya (§2.8.1)
+    clearDraft(pendingDraftItem.id);
+    setIsDraftModalOpen(false);
+    // Buka modal edit dengan data DB asli (mengetik ulang dari awal)
+    setEditingItem(pendingDraftItem);
+    setActiveDraftValues(null);
+    setIsEditModalOpen(true);
+    setPendingDraftItem(null);
+  };
+
+  // Simpan perubahan ke Backend (§2.4)
+  const handleSaveEdit = async (
+    id: number,
+    formData: { judul_layanan: string; deskripsi_layanan: string }
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/bidan/layanan/kesehatan", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          judul_layanan: formData.judul_layanan,
+          deskripsi_layanan: formData.deskripsi_layanan,
+        }),
+      });
+
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Gagal menyimpan perubahan.");
+      }
+
+      // 1. Bersihkan draft yang tersimpan di storage (§2.4 point 3)
+      clearDraft(id);
+
+      // 2. Perbarui state lokal
+      setItems((prev) =>
+        prev.map((it) => (it.id === id ? json.data : it))
+      );
+
+      // 3. Tutup modal edit
+      setIsEditModalOpen(false);
+      setEditingItem(null);
+      setActiveDraftValues(null);
+
+      // 4. Tampilkan pop-up notifikasi (§2.4 point 5)
+      setIsSuccessModalOpen(true);
+
+      // 5. Trigger event sinkronisasi real-time lintas-tab/landing page (§1.2, §5.1)
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("sida_mukti_layanan_updated", {
+            detail: json.data,
+          })
+        );
+      }
+
+      return true;
+    } catch (error) {
+      console.error("Save failed:", error);
+      throw error;
+    }
+  };
+
+  // Bidan meninggalkan penyuntingan via Kembali atau Tutup (§2.7)
+  const handleCloseEdit = (currentValues?: {
+    judul_layanan: string;
+    deskripsi_layanan: string;
+  }) => {
+    if (editingItem && currentValues) {
+      // Simpan perubahan sebagai draft jika berbeda dari nilai tersimpan (§2.7)
+      const hasDiff =
+        currentValues.judul_layanan !== editingItem.judul_layanan ||
+        currentValues.deskripsi_layanan !== editingItem.deskripsi_layanan;
+
+      if (hasDiff) {
+        saveDraft(editingItem.id, currentValues);
+      }
+    }
+    setIsEditModalOpen(false);
+    setEditingItem(null);
+    setActiveDraftValues(null);
+  };
+
+  return (
+    <section
+      aria-label="Panel Layanan Kesehatan"
+      className="space-y-6 op-slide-fade"
+      id="panel-layanan-kesehatan"
+      role="tabpanel"
+      tabIndex={0}
+    >
+      {/* Top Banner Info Layanan Kesehatan */}
+      <div className="flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <HeartPulse className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
+              Layanan Kesehatan Posyandu
+            </h2>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={fetchLayanan}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground transition-all duration-200 cursor-pointer shrink-0"
+            disabled={isLoading}
+            aria-label="Segarkan data layanan"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`}
+            />
+            <span className="whitespace-nowrap">Segarkan</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Grid Card View — §2.2, _Global/03.md §13.2
+          Desktop: 4 kolom horizontal (lg:grid-cols-4)
+          Tablet/Mobile: 2 kolom (sm:grid-cols-2)
+          Fluid scale & uniform height per row (items-stretch) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 items-stretch">
+        {isLoading && items.length === 0
+          ? Array.from({ length: 4 }).map((_, index) => (
+              <div
+                key={index}
+                className="flex flex-col justify-between h-[230px] rounded-2xl bg-card p-5 sm:p-6 border border-border/80 shadow-xs animate-pulse"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="h-12 w-12 rounded-xl bg-muted" />
+                    <div className="h-5 w-24 rounded-full bg-muted" />
+                  </div>
+                  <div className="h-5 w-3/4 rounded bg-muted" />
+                  <div className="space-y-2">
+                    <div className="h-3.5 w-full rounded bg-muted" />
+                    <div className="h-3.5 w-4/5 rounded bg-muted" />
+                  </div>
+                </div>
+                <div className="mt-5 pt-3 border-t border-border/50 flex items-center justify-between">
+                  <div className="h-3 w-24 rounded bg-muted" />
+                  <div className="h-8 w-8 rounded-full bg-muted" />
+                </div>
+              </div>
+            ))
+          : items.map((item, index) => {
+              const draft = draftsMap[item.id] || getDraft(item.id);
+              const hasUnsaved = isDraftDiffers(draft, item);
+
+              return (
+                <LayananKesehatanCard
+                  key={item.id}
+                  item={item}
+                  focusIndex={index + 1}
+                  hasUnsavedDraft={hasUnsaved}
+                  onEdit={handleEditClick}
+                />
+              );
+            })}
+      </div>
+
+      {/* Modal Penyuntingan (§2.3, §2.5, §2.6) */}
+      <LayananKesehatanEditModal
+        isOpen={isEditModalOpen}
+        item={editingItem}
+        initialValues={activeDraftValues}
+        onClose={handleCloseEdit}
+        onSave={handleSaveEdit}
+        onDraftChange={(id, data) => saveDraft(id, data)}
+      />
+
+      {/* Modal Konfirmasi Perubahan Belum Disimpan (§2.8) */}
+      <UnsavedDraftModal
+        isOpen={isDraftModalOpen}
+        onClose={() => {
+          setIsDraftModalOpen(false);
+          setPendingDraftItem(null);
+        }}
+        onLanjutkan={handleDraftLanjutkan}
+        onTidak={handleDraftTidak}
+      />
+
+      {/* Pop-up Notifikasi Sukses Simpan (§2.4 point 5) */}
+      <LayananNotificationModal
+        isOpen={isSuccessModalOpen}
+        onClose={() => setIsSuccessModalOpen(false)}
+        message="Halaman landing page diperbarui."
+      />
+    </section>
+  );
+}

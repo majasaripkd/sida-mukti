@@ -1,0 +1,9 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/queue-reset?action=all",
+      "schedule": "0 17 * * *"
+    }
+  ]
+}
+

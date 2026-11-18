@@ -8,6 +8,7 @@
 # generated PWA service worker
 /public/sw.js
 /public/workbox-*.js
+/public/worker-*.js
 
 # local environment files
 .env*.local

@@ -3,6 +3,702 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── akun_modul ───────────────────────────────────────────────────────────────
+//
+// Tabel sumber canonical credential login modul.
+// Tidak boleh digantikan oleh credential pada tabel kader.
+// Password wajib di-hash menggunakan bcryptjs (non-reversible).
+// updated_at menyimpan waktu terakhir sandi di-reset; berguna untuk pelacakan keamanan.
+//
+// Khusus akun "Bidan": email_modul wajib disinkronisasi dua arah dengan bidan.email
+// menggunakan PostgreSQL Trigger yang dipasang via custom migration SQL.
+model akun_modul {
+  id                Int                 @id @default(autoincrement())
+  nama_modul        String              @unique @db.VarChar(100)
+  email_modul       String              @unique @db.VarChar(150)
+  password          String              @db.VarChar(255)
+  updated_at        DateTime?           @updatedAt
+  notifikasi        notifikasi[]
+  push_subscription push_subscription[]
+
+  @@map("akun_modul")
+}
+
+// ─── notifikasi ───────────────────────────────────────────────────────────────
+//
+// §5. TABEL notifikasi (_Global/02.md)
+//
+// §5.1 id: INT, Auto Increment, NOT NULL, Primary Key.
+// §5.2 isi_notifikasi: TEXT, NOT NULL.
+// §5.3 akun_modul_id: INT, NOT NULL, Foreign Key ke akun_modul.
+// §5.4 status_baca: BOOLEAN, NOT NULL, Default: FALSE.
+// §5.5 created_at: TIMESTAMP, Default: CURRENT_TIMESTAMP.
+model notifikasi {
+  id             Int        @id @default(autoincrement())
+  isi_notifikasi String     @db.Text
+  akun_modul_id  Int
+  status_baca    Boolean    @default(false)
+  created_at     DateTime   @default(now())
+
+  akun_modul     akun_modul @relation(fields: [akun_modul_id], references: [id])
+
+  @@map("notifikasi")
+}
+
+// ─── push_subscription ────────────────────────────────────────────────────────
+//
+// Menyimpan data langganan Web Push Notification (W3C Push API) per perangkat
+// untuk modul Bidan.
+model push_subscription {
+  id            String      @id @default(uuid())
+  akun_modul_id Int
+  endpoint      String      @unique
+  p256dh        String
+  auth          String
+  user_agent    String?
+  created_at    DateTime    @default(now())
+  updated_at    DateTime    @updatedAt
+  akun_modul    akun_modul  @relation(fields: [akun_modul_id], references: [id], onDelete: Cascade)
+
+  @@map("push_subscription")
+}
+
+
+// ─── bidan ───────────────────────────────────────────────────────────────────
+//
+// Kolom `usia` tidak disertakan karena merupakan Derived Attribute.
+// Dihitung virtual oleh backend berdasarkan tanggal_lahir dan current date.
+//
+// Wajib memiliki tepat SATU record canonical Bidan (pasangan sinkronisasi
+// dengan akun_modul bernama "Bidan"). Sinkronisasi email dua arah dijamin
+// oleh trigger pada layer database.
+//
+// foto_profil: format .jpg/.png, maks 1 MB (validasi frontend Zod + backend).
+model bidan {
+  id            Int       @id @default(autoincrement())
+  nik           String    @unique @db.VarChar(16)
+  nama_bidan    String    @db.VarChar(100)
+  tanggal_lahir DateTime  @db.Date
+  alamat        String    @db.VarChar(255)
+  rt_rw         String    @db.VarChar(10)
+  no_hp         String    @db.VarChar(15)
+  email         String    @unique @db.VarChar(150)
+  foto_profil   String?   @db.VarChar(255)
+  created_at    DateTime  @default(now())
+  updated_at    DateTime? @updatedAt
+
+  @@map("bidan")
+}
+
+enum kategori_pelayanan_skrining {
+  KLUSTER_2
+  KLUSTER_3
+}
+
+enum status_antrean {
+  MENUNGGU         @map("Menunggu")
+  DIPANGGIL        @map("Dipanggil")
+  SEDANG_DIPERIKSA @map("Sedang Diperiksa")
+  SELESAI          @map("Selesai")
+  DILEWATI         @map("Dilewati")
+}
+
+enum jenis_event_antrean {
+  DIBUAT
+  DIPANGGIL
+  DIPANGGIL_ULANG
+  STATUS_BERUBAH
+  SELESAI
+  DILEWATI
+  RESET_HARIAN
+}
+
+enum display_scope {
+  KLUSTER_2
+  KLUSTER_3
+  KLUSTER_2_AND_3
+}
+
+enum status_display {
+  PAIRING
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+}
+
+// §11.4 — Status izin/konfigurasi Public Queue Display.
+// Terpisah dari status_display (state koneksi/session) pada sesi_public_display.
+enum status_izin_display {
+  AKTIF       @map("Aktif")
+  TIDAK_AKTIF @map("Tidak Aktif")
+}
+
+// ─── master_warga enums ───────────────────────────────────────────────────────
+
+enum jenis_kelamin {
+  LAKI_LAKI @map("Laki-laki")
+  PEREMPUAN @map("Perempuan")
+}
+
+enum status_keluarga {
+  KEPALA_KELUARGA @map("Kepala Keluarga")
+  ISTRI           @map("Istri")
+  ANAK            @map("Anak")
+  LAINNYA         @map("Lainnya")
+}
+
+enum status_pernikahan {
+  BELUM_KAWIN @map("Belum Kawin")
+  KAWIN       @map("Kawin")
+  CERAI_HIDUP @map("Cerai Hidup")
+  CERAI_MATI  @map("Cerai Mati")
+}
+
+/// Status medis khusus; hanya berlaku untuk warga Perempuan usia < 60 tahun.
+/// Ketika usia mencapai 60+, nilai tersimpan TIDAK digunakan untuk
+/// sasaran_individu/eligibility; ia diperlakukan sebagai existing data
+/// non-aktif tanpa mengubah snapshot historis.
+enum status_medis {
+  IBU_HAMIL    @map("Ibu Hamil")
+  IBU_NIFAS    @map("Ibu Nifas")
+  IBU_MENYUSUI @map("Ibu Menyusui")
+}
+
+enum status_keaktifan_warga {
+  AKTIF     @map("Aktif")
+  PINDAH    @map("Pindah")
+  MENINGGAL @map("Meninggal")
+}
+
+enum domisili {
+  WARGA_ASLI @map("Warga Asli")
+  WARGA_LUAR @map("Warga Luar")
+}
+
+// ─── master_warga ─────────────────────────────────────────────────────────────
+//
+// Kolom fisik TIDAK mencakup: usia, usia_bulan, sasaran_individu.
+// Ketiga atribut tersebut adalah Derived Attributes yang dihitung secara
+// virtual oleh backend menggunakan Canonical Calendar Rule (§1.6.1).
+//
+// Relasi antar-tabel WAJIB menggunakan field `id` (Int) sebagai Foreign Key.
+// Field `nik` TIDAK boleh digunakan sebagai kunci relasional.
+//
+// no_kk TIDAK memiliki constraint UNIQUE karena satu KK dipakai banyak warga.
+//
+// tanggal_meninggal bertipe TIMESTAMP (bukan DATE) karena ia adalah
+// snapshot pengunci usia; diisi atomik saat status → Meninggal dan
+// di-reset ke NULL saat status kembali → Aktif.
+model master_warga {
+  id                     Int                    @id @default(autoincrement())
+  nik                    String                 @unique @db.VarChar(16)
+  nama                   String                 @db.VarChar(100)
+  jenis_kelamin          jenis_kelamin
+  tanggal_lahir          DateTime               @db.Date
+  no_kk                  String                 @db.VarChar(16)
+  status_keluarga        status_keluarga
+  status_pernikahan      status_pernikahan
+  nama_pasangan          String?                @db.VarChar(100)
+  nama_ayah              String?                @db.VarChar(100)
+  nama_ibu               String?                @db.VarChar(100)
+  rt_rw                  String                 @db.VarChar(10)
+  alamat                 String?                @db.VarChar(255)
+  no_hp                  String?                @db.VarChar(15)
+  domisili               domisili               @default(WARGA_ASLI)
+  /// Hanya berlaku untuk warga Perempuan usia < 60 tahun.
+  /// Di-reset ke NULL secara atomik saat status_keaktifan_warga → Meninggal.
+  status_medis           status_medis?
+  status_keaktifan_warga status_keaktifan_warga @default(AKTIF)
+  /// Timestamp pengunci usia. Diisi atomik saat status → Meninggal.
+  /// Di-reset ke NULL saat status kembali → Aktif.
+  /// TIDAK BOLEH digunakan sebagai sumber waktu untuk kalkulasi usia selain
+  /// sebagai freeze reference date.
+  tanggal_meninggal      DateTime?
+  created_at             DateTime               @default(now())
+  updated_at             DateTime?              @updatedAt
+
+  siklus_reproduksi        siklus_reproduksi[]
+  hasil_skrining           hasil_skrining[]
+  riwayat_pendaftaran      riwayat_pendaftaran[]
+  alokasi_nomor_antrean    alokasi_nomor_antrean[]
+  snapshot_sasaran_bulanan snapshot_sasaran_bulanan[]
+
+  @@map("master_warga")
+}
+
+// Current operational queue state. Historical/report snapshots deliberately
+// do not reference this table, so synchronisation cannot rewrite a period
+// snapshot after it has been established.
+model antrean {
+  id                  String                       @id @default(cuid())
+  /// Diisi hanya setelah struk dikonfirmasi (Cetak atau Lanjut tanpa Cetak).
+  /// Row tanpa riwayat adalah data lama sebelum integrasi ini dan tidak boleh
+  /// dibuat oleh alur pendaftaran baru.
+  riwayat_pendaftaran_id Int?                      @unique
+  nomor_antrean       Int
+  kategori            kategori_pelayanan_skrining
+  status              status_antrean               @default(MENUNGGU)
+  tanggal_operasional DateTime                     @db.Date
+  dipanggil_pada      DateTime?
+  versi_sinkronisasi  BigInt                       @default(0)
+  dibuat_pada         DateTime                     @default(now())
+  diperbarui_pada     DateTime                     @updatedAt
+  riwayat_pendaftaran riwayat_pendaftaran?         @relation(fields: [riwayat_pendaftaran_id], references: [id])
+  event_sinkronisasi  event_sinkronisasi_antrean[]
+
+  @@unique([tanggal_operasional, kategori, nomor_antrean])
+  @@index([tanggal_operasional, kategori, status])
+}
+
+/// Counter atomik untuk nomor antrean per kategori dan tanggal operasional.
+/// Counter dipisahkan dari data antrean yang sudah dikonfirmasi agar nomor
+/// yang sudah dialokasikan tidak pernah dipakai ulang saat popup ditutup.
+model counter_nomor_antrean {
+  tanggal_operasional DateTime                     @db.Date
+  kategori            kategori_pelayanan_skrining
+  nomor_terakhir      Int
+  diperbarui_pada     DateTime                     @updatedAt
+
+  @@id([tanggal_operasional, kategori])
+}
+
+/// Alokasi dibuat saat popup struk dibuka. Ia bukan antrean permanen dan
+/// baru memiliki riwayat_pendaftaran setelah kader mengonfirmasinya.
+model alokasi_nomor_antrean {
+  id                     String                       @id @default(cuid())
+  warga_id               Int
+  kategori               kategori_pelayanan_skrining
+  tanggal_operasional    DateTime                     @db.Date
+  nomor_antrean          Int
+  idempotency_key        String                       @unique @db.VarChar(100)
+  riwayat_pendaftaran_id Int?                         @unique
+  dibuat_pada            DateTime                     @default(now())
+  dikonfirmasi_pada      DateTime?
+
+  master_warga        master_warga         @relation(fields: [warga_id], references: [id])
+  riwayat_pendaftaran riwayat_pendaftaran? @relation(fields: [riwayat_pendaftaran_id], references: [id])
+
+  @@unique([tanggal_operasional, kategori, nomor_antrean])
+  @@index([warga_id, tanggal_operasional])
+}
+
+// A single, monotonically increasing source-of-truth version. Every queue
+// mutation advances this row in the same database transaction as its event.
+model status_sinkronisasi_antrean {
+  id                  String    @id
+  tanggal_operasional DateTime? @db.Date
+  versi               BigInt    @default(0)
+  diperbarui_pada     DateTime  @updatedAt
+}
+
+model event_sinkronisasi_antrean {
+  id           String                       @id @default(cuid())
+  antrean_id   String?
+  kategori     kategori_pelayanan_skrining?
+  jenis        jenis_event_antrean
+  versi        BigInt                       @unique
+  terjadi_pada DateTime                     @default(now())
+  antrean      antrean?                     @relation(fields: [antrean_id], references: [id], onDelete: SetNull)
+
+  @@index([terjadi_pada])
+}
+
+// Credential material is never persisted in clear text. The credential is
+// returned once at pairing time and verified by the display API only.
+model sesi_public_display {
+  id               String         @id @default(cuid())
+  credential_hash  String?
+  scope            display_scope
+  status           status_display @default(PAIRING)
+  dibuat_pada      DateTime       @default(now())
+  // The 24-hour session does not begin until the display proves possession
+  // of its credential and pairing transitions to Connected.
+  dipasangkan_pada DateTime?
+  berakhir_pada    DateTime?
+  dicabut_pada     DateTime?
+  diperbarui_pada  DateTime       @updatedAt
+
+  @@index([status, berakhir_pada])
+}
+
+// ─── public_display ───────────────────────────────────────────────────────────
+//
+// §11 — Tabel identitas, konfigurasi, status izin, dan credential/session
+// Public Queue Display.
+//
+// Tabel ini TIDAK menyimpan salinan nomor antrean atau state antrean.
+// Data antrean tetap bersumber dari riwayat_pendaftaran (§11.11).
+//
+// status_display (Aktif/Tidak Aktif) = status izin/konfigurasi.
+// State koneksi/session (PAIRING, CONNECTED, dll.) adalah hal berbeda (§11.4).
+//
+// session_paired_at = satu-satunya acuan masa berlaku session 24 jam (§11.7.1).
+// Pairing ulang sebelum session habis menggantikan session_token_hash dan
+// session_paired_at existing (§11.7).
+//
+// credential_hash: hash credential display; plaintext dilarang (§11.6).
+// session_token_hash: hash token session aktif; plaintext dilarang (§11.7).
+// last_seen_at: BUKAN sumber kebenaran state antrean (§11.9).
+// updated_at: mencakup perubahan nama_display, status_display,
+//             display_scope, credential/session (§11.10).
+model public_display {
+  // §11.1 — UUID, PK, di-generate sistem, bukan dari akun kader/modul.
+  id String @id @default(uuid()) @db.Uuid
+
+  // §11.2 — Identitas publik/teknis perangkat; UNIQUE.
+  display_id String @unique @db.VarChar(50)
+
+  // §11.3 — Label perangkat; NOT NULL.
+  nama_display String @db.VarChar(100)
+
+  // §11.4 — Status izin/konfigurasi; default Aktif.
+  status_display status_izin_display @default(AKTIF)
+
+  // §11.5 — Cakupan Kartu Rincian Antrean yang boleh diterima display.
+  display_scope display_scope
+
+  // §11.6 — Hash credential display; NOT NULL; plaintext dilarang.
+  credential_hash String @db.VarChar(255)
+
+  // §11.7 — Hash token session aktif; NULL bila tidak ada session aktif.
+  session_token_hash String? @db.VarChar(255)
+
+  // §11.7.1 — Acuan SATU-SATUNYA masa berlaku session 24 jam.
+  //           NULL bila tidak ada session aktif.
+  session_paired_at DateTime?
+
+  // §11.8 — Waktu pertama kali Public Queue Display didaftarkan ke sistem.
+  created_at DateTime @default(now())
+
+  // §11.9 — Waktu terakhir display berhasil berkomunikasi dengan backend.
+  //         BUKAN sumber kebenaran state antrean.
+  last_seen_at DateTime?
+
+  // §11.10 — Waktu terakhir konfigurasi display diperbarui.
+  updated_at DateTime? @updatedAt
+
+  @@map("public_display")
+}
+
+// ─── riwayat_pendaftaran ───────────────────────────────────────
+model riwayat_pendaftaran {
+  id                  Int            @id @default(autoincrement())
+  warga_id            Int
+  rt_rw_saat_daftar   String         @db.VarChar(10)
+  nomor_antrean       String         @db.VarChar(10)
+  sasaran_saat_daftar String         @db.VarChar(20)
+  status_antrean      status_antrean @default(MENUNGGU)
+  tanggal_pendaftaran DateTime       @db.Date
+  waktu_daftar        DateTime       @default(now())
+  waktu_dilewati      DateTime?
+  waktu_selesai       DateTime?
+  waktu_panggil_ulang DateTime?
+  waktu_dipanggil     DateTime?
+  waktu_diperiksa     DateTime?
+
+  master_warga   master_warga     @relation(fields: [warga_id], references: [id])
+  hasil_skrining hasil_skrining[]
+  antrean        antrean?
+  alokasi_nomor_antrean alokasi_nomor_antrean?
+
+  @@map("riwayat_pendaftaran")
+}
+
+// ─── siklus_reproduksi ────────────────────────────────────────────────────────
+model siklus_reproduksi {
+  id_sesi_kehamilan         String    @id @default(uuid()) @db.Uuid
+  warga_id                  Int
+  is_active                 Boolean   @default(true)
+  tanggal_kunjungan_pertama DateTime? @db.Date
+  usia_kehamilan_awal       Int?      @db.SmallInt
+  created_at                DateTime  @default(now())
+
+  master_warga   master_warga     @relation(fields: [warga_id], references: [id])
+  hasil_skrining hasil_skrining[]
+
+  @@map("siklus_reproduksi")
+}
+
+// ─── hasil_skrining ───────────────────────────────────────────────────────────
+model hasil_skrining {
+  id                     Int      @id @default(autoincrement())
+  riwayat_pendaftaran_id Int
+  warga_id               Int
+  tanggal_kunjungan      DateTime @db.Date
+  sesi_kehamilan_id      String?  @db.Uuid
+  kategori_form_skrining String   @db.VarChar(50)
+  payload_jawaban        Json     @db.JsonB
+  kesimpulan_rujukan     Boolean
+  indikator_tbc_positif  Boolean  @default(false)
+  created_at             DateTime @default(now())
+
+  riwayat_pendaftaran riwayat_pendaftaran @relation(fields: [riwayat_pendaftaran_id], references: [id])
+  master_warga        master_warga        @relation(fields: [warga_id], references: [id])
+  siklus_reproduksi   siklus_reproduksi?  @relation(fields: [sesi_kehamilan_id], references: [id_sesi_kehamilan])
+
+  // Compound Unique Constraint untuk mencegah duplikasi form yang sama pada tanggal yang sama.
+  @@unique([warga_id, tanggal_kunjungan, kategori_form_skrining])
+  @@map("hasil_skrining")
+}
+
+// ─── snapshot_sasaran_bulanan ────────────────────────────────────────────────
+model snapshot_sasaran_bulanan {
+  id                        Int                    @id @default(autoincrement())
+  warga_id                  Int
+  bulan_tahun               DateTime               @db.Date
+  status_keaktifan_snapshot status_keaktifan_warga
+  sasaran_individu_snapshot String                 @db.VarChar(20)
+  status_medis_snapshot     status_medis?
+  rt_rw_snapshot            String                 @db.VarChar(10)
+
+  // Immutable historical identity fields
+  nama_snapshot          String        @db.VarChar(100)
+  jenis_kelamin_snapshot jenis_kelamin
+  tanggal_lahir_snapshot DateTime      @db.Date
+  no_kk_snapshot         String        @db.VarChar(16)
+  nama_pasangan_snapshot String?       @db.VarChar(100)
+  nama_ayah_snapshot     String?       @db.VarChar(100)
+  nama_ibu_snapshot      String?       @db.VarChar(100)
+
+  created_at DateTime @default(now())
+
+  master_warga master_warga @relation(fields: [warga_id], references: [id])
+
+  // Integritas dan Idempotensi Snapshot (§4.9)
+  @@unique([warga_id, bulan_tahun])
+  @@map("snapshot_sasaran_bulanan")
+}
+
+// ─── kader enums ─────────────────────────────────────────────────────────────
+
+enum status_keaktifan_kader {
+  AKTIF    @map("Aktif")
+  NONAKTIF @map("Nonaktif")
+}
+
+enum tugas_kader {
+  MEJA_PENDAFTARAN @map("Meja Pendaftaran")
+  MEJA_KLUSTER_2   @map("Meja Kluster 2")
+  MEJA_KLUSTER_3   @map("Meja Kluster 3")
+  PEMERIKSAAN_1    @map("Pemeriksaan 1")
+  PEMERIKSAAN_2    @map("Pemeriksaan 2")
+  STATUS_CADANGAN  @map("Status Cadangan")
+}
+
+// ─── kader ───────────────────────────────────────────────────────────────────
+//
+// Kolom `usia` tidak disertakan karena merupakan Derived Attribute.
+model kader {
+  id                     Int                    @id @default(autoincrement())
+  nik                    String?                @unique @db.VarChar(16)
+  nama_kader             String                 @db.VarChar(100)
+  tanggal_lahir          DateTime               @db.Date
+  rt_rw                  String                 @db.VarChar(10)
+  no_hp                  String?                @db.VarChar(15)
+  jabatan                String                 @default("Kader") @db.VarChar(50)
+  foto_profil            String?                @db.VarChar(255)
+  status_keaktifan_kader status_keaktifan_kader @default(AKTIF)
+  created_at             DateTime               @default(now())
+  updated_at             DateTime?              @updatedAt
+
+  riwayat_penugasan riwayat_penugasan[]
+
+  @@map("kader")
+}
+
+// ─── struktur_organisasi ─────────────────────────────────────────────────────
+//
+// Tabel mandiri untuk menampung data kepengurusan PKD dan FKD (revisi.md Bagian E)
+model struktur_organisasi {
+  id                  Int       @id @default(autoincrement())
+  kategori_organisasi String    @db.VarChar(20)
+  kelompok_pokja      String    @db.VarChar(100)
+  nama_anggota        String    @db.VarChar(100)
+  jabatan             String    @db.VarChar(50)
+  is_bidan            Boolean   @default(false)
+  urutan_tampil       Int       @default(1)
+  foto_profil         String?   @db.VarChar(255)
+  nik                 String?   @db.VarChar(16)
+  no_hp               String?   @db.VarChar(15)
+  created_at          DateTime  @default(now())
+  updated_at          DateTime? @updatedAt
+
+  @@map("struktur_organisasi")
+}
+
+// ─── riwayat_penugasan ───────────────────────────────────────────────────────
+//
+// `created_at` berfungsi ganda sebagai penanda waktu dan identitas formasi.
+model riwayat_penugasan {
+  id                  Int         @id @default(autoincrement())
+  kader_id            Int?
+  nama_kader_snapshot String      @db.VarChar(100)
+  tugas               tugas_kader
+  created_at          DateTime    @default(now())
+
+  kader kader? @relation(fields: [kader_id], references: [id], onDelete: SetNull)
+
+  @@map("riwayat_penugasan")
+}
+
+// ─── jadwal_posyandu ─────────────────────────────────────────────────────────
+
+enum hari_operasional {
+  SENIN  @map("Senin")
+  SELASA @map("Selasa")
+  RABU   @map("Rabu")
+  KAMIS  @map("Kamis")
+  JUMAT  @map("Jumat")
+  SABTU  @map("Sabtu")
+  MINGGU @map("Minggu")
+}
+
+model jadwal_posyandu {
+  id         Int              @id @default(autoincrement())
+  hari       hari_operasional
+  tanggal    DateTime         @db.Date
+  jam_buka   DateTime         @db.Time
+  jam_tutup  DateTime         @db.Time
+  rw         String           @db.VarChar(10)
+  created_at DateTime         @default(now())
+
+  @@map("jadwal_posyandu")
+}
+
+// ─── log_aktivitas enums ──────────────────────────────────────────────────────
+
+/// §13.2 — Kategori aktivitas; kunci utama filter Choice Chips pada frontend.
+enum kategori_aktivitas {
+  AUTENTIKASI @map("Autentikasi")
+  DATA_WARGA  @map("Data Warga")
+  SISTEM      @map("Sistem")
+}
+
+/// §13.3 — Menentukan warna outline icon pada antarmuka:
+/// Success = Hijau Daun Segar, Info = Biru, Warning = Kuning, Danger = Merah.
+enum jenis_ikon_status {
+  SUCCESS @map("Success")
+  INFO    @map("Info")
+  WARNING @map("Warning")
+  DANGER  @map("Danger")
+}
+
+// ─── log_aktivitas ────────────────────────────────────────────────────────────
+//
+// §13 — Rekam jejak seluruh aktivitas pada sistem.
+//
+// §13.1  — id bertipe BIGINT untuk mengantisipasi penumpukan puluhan ribu baris
+//           log sebelum siklus pembersihan.
+//
+// §13.4  — nama_aktor_snapshot: snapshot/salinan mati nama kader atau Bidan.
+//           Identitas aktor WAJIB berasal dari referensi kader.id atau bidan.id
+//           yang ditetapkan pada sesi kerja dan diverifikasi backend (bukan input
+//           bebas pengguna). Untuk akun shared (kader), apabila identitas individu
+//           tidak tersedia, log merepresentasikan aktor sebagai akun/modul shared.
+//
+// §13.5  — jabatan_aktor_snapshot: snapshot jabatan/modul aktor saat aktivitas.
+//           Contoh: "Meja Pendaftaran", "Bidan".
+//
+// §13.7  — waktu_aktivitas: dasar pengurutan infinite scroll (DESC) dan acuan
+//           utama retensi otomatis 2 tahun.
+//
+// §16.4  — nama_aktor_snapshot dan jabatan_aktor_snapshot adalah snapshot/
+//           salinan mati; tidak mengikuti perubahan data kader/bidan setelahnya.
+// §16.5  — Pembersihan otomatis dengan retensi 2 tahun mengacu waktu_aktivitas.
+model log_aktivitas {
+  // §13.1 — BIGINT, Auto Increment, NOT NULL, Primary Key.
+  id BigInt @id @default(autoincrement())
+
+  // §13.2 — Kategori aktivitas; NOT NULL.
+  kategori_aktivitas kategori_aktivitas
+
+  // §13.3 — Jenis ikon/warna status; NOT NULL.
+  jenis_ikon_status jenis_ikon_status
+
+  // §13.4 — Snapshot nama aktor (kader/Bidan); NOT NULL.
+  //         Sumber: sesi kerja yang menyimpan referensi kader.id atau bidan.id
+  //         yang telah diverifikasi backend.
+  nama_aktor_snapshot String @db.VarChar(100)
+
+  // §13.5 — Snapshot jabatan/modul aktor; NOT NULL.
+  jabatan_aktor_snapshot String @db.VarChar(50)
+
+  // §13.6 — Deskripsi/narasi singkat aktivitas; NOT NULL.
+  deskripsi_aktivitas String @db.Text
+
+  // §13.7 — Timestamp eksak aktivitas; default CURRENT_TIMESTAMP.
+  //         Dasar pengurutan infinite scroll (terbaru → terlama).
+  //         Acuan utama pembersihan otomatis retensi 2 tahun.
+  waktu_aktivitas DateTime @default(now())
+
+  @@index([waktu_aktivitas(sort: Desc)])
+  @@index([kategori_aktivitas, waktu_aktivitas(sort: Desc)])
+  @@map("log_aktivitas")
+}
+
+// ─── layanan_kesehatan enums ──────────────────────────────────────────────────
+
+/// §14.2 — Menjadi pengunci baris khusus untuk 4 fokus utama Posyandu.
+enum kategori_layanan {
+  KESEHATAN_IBU_DAN_ANAK            @map("Kesehatan Ibu & Anak")
+  LAYANAN_IMUNISASI_DASAR           @map("Layanan Imunisasi Dasar")
+  SKRINING_KESEHATAN_USIA_PRODUKTIF @map("Skrining Kesehatan Usia Produktif")
+  KESEHATAN_LANSIA                  @map("Kesehatan Lansia")
+}
+
+// ─── layanan_kesehatan ────────────────────────────────────────────────────────
+//
+// §14. TABEL layanan_kesehatan
+//
+// §14.1 id: INT, Auto Increment, NOT NULL, Primary Key.
+// §14.2 kategori_layanan: ENUM, NOT NULL, UNIQUE. Pengunci baris untuk 4 fokus utama.
+// §14.3 judul_layanan: VARCHAR(50), NOT NULL.
+// §14.4 deskripsi_layanan: VARCHAR(500), NOT NULL.
+// §14.5 updated_at: TIMESTAMP, NULL. Melacak kapan teks disunting.
+model layanan_kesehatan {
+  // §14.1 — INT, Auto Increment, NOT NULL, Primary Key.
+  id Int @id @default(autoincrement())
+
+  // §14.2 — ENUM, NOT NULL, UNIQUE.
+  kategori_layanan kategori_layanan @unique
+
+  // §14.3 — Batas maksimal 50 karakter.
+  judul_layanan String @db.VarChar(50)
+
+  // §14.4 — Batas maksimal 500 karakter.
+  deskripsi_layanan String @db.VarChar(500)
+
+  // §14.5 — Melacak kapan terakhir kali teks layanan disunting oleh Bidan.
+  updated_at DateTime? @updatedAt
+
+  @@map("layanan_kesehatan")
+}
+
+// ─── dokumentasi_beranda ──────────────────────────────────────────────────────
+//
+// §15. TABEL dokumentasi_beranda
+//
+// §15.1 id: INT, Auto Increment, NOT NULL, Primary Key.
+// §15.2 slot_urutan: SMALLINT, NOT NULL, UNIQUE. Menyimpan identitas posisi (1, 2, 3).
+// §15.3 foto_path: VARCHAR(255), NOT NULL.
+// §15.4 updated_at: TIMESTAMP, NULL. Melacak kapan slot foto diperbarui.
+model dokumentasi_beranda {
+  // §15.1 — INT, Auto Increment, NOT NULL, Primary Key.
+  id Int @id @default(autoincrement())
+
+  // §15.2 — SMALLINT, NOT NULL, UNIQUE. Nilai hanya 1, 2, 3.
+  slot_urutan Int @unique @db.SmallInt
+
+  // §15.3 — Menyimpan path direktori file unggahan, atau tautan foto.
+  foto_path String @db.VarChar(255)
+
+  // §15.4 — Melacak kapan terakhir kali slot foto diperbarui.
+  updated_at DateTime? @updatedAt
+
+  @@map("dokumentasi_beranda")
 }

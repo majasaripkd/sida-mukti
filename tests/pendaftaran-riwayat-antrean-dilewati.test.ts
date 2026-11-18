@@ -3,6 +3,24 @@ import Module from "node:module";
 const origLoad = (Module as any)._load;
 (Module as any)._load = function (request: string, ...args: any[]) {
   if (request === "server-only") return {};
+  if (
+    request.includes("lib/auth") ||
+    request === "@/lib/auth" ||
+    request === "../lib/auth"
+  ) {
+    return {
+      auth: async () => ({
+        user: {
+          id: "test-user-id",
+          name: "Petugas Pendaftaran",
+          module: "Meja Pendaftaran",
+        },
+      }),
+      authModuleStorage: {
+        getStore: () => "Meja Pendaftaran",
+      },
+    };
+  }
   return origLoad.call(this, request, ...args);
 };
 
@@ -52,7 +70,7 @@ test("Tab Antrean Dilewati & Function Panggil Ulang (§3, §4, §5) Test Suite",
     getDeskQueues,
   } = await import("../src/server/queue");
   const { panggilUlangAntreanAction } = await import("../src/server/actions");
-  const { isNikSementara } = await import(
+  const { isNikSementara, sortOperationalQueues } = await import(
     "../src/components/pendaftaran/riwayat-pendaftaran-container"
   );
 
@@ -384,6 +402,92 @@ test("Tab Antrean Dilewati & Function Panggil Ulang (§3, §4, §5) Test Suite",
       const badInputResult = await panggilUlangAntreanAction({});
       assert.equal(badInputResult.success, false);
       assert.ok(badInputResult.error);
+    }
+  );
+
+  await t.test(
+    "Pengurutan Data Tab Antrean Dilewati: Nomor Antrean, Terlama ke Terbaru, Terbaru ke Terlama",
+    async () => {
+      // Siapkan sampel data antrean dilewati untuk pengujian pengurutan
+      const sampleSkippedQueues: any[] = [
+        {
+          id: "queue-c",
+          receiptNumber: "A-003",
+          queueNumber: 3,
+          residentName: "Warga C",
+          status: "DILEWATI",
+          waktuDaftar: "2026-11-18T09:30:00.000Z",
+          recalledAt: null,
+        },
+        {
+          id: "queue-a",
+          receiptNumber: "A-001",
+          queueNumber: 1,
+          residentName: "Warga A",
+          status: "DILEWATI",
+          waktuDaftar: "2026-11-18T08:00:00.000Z",
+          recalledAt: null,
+        },
+        {
+          id: "queue-b",
+          receiptNumber: "A-002",
+          queueNumber: 2,
+          residentName: "Warga B",
+          status: "DILEWATI",
+          waktuDaftar: "2026-11-18T10:15:00.000Z",
+          recalledAt: null,
+        },
+      ];
+
+      // 1. Pengurutan Bawaan: Nomor Antrean (ASC)
+      const sortedByNomor = sortOperationalQueues(sampleSkippedQueues, "nomor");
+      assert.deepEqual(
+        sortedByNomor.map((q) => q.queueNumber),
+        [1, 2, 3],
+        "Pengurutan berdasarkan Nomor Antrean harus mengurutkan nomor dari kecil ke besar (ASC)"
+      );
+
+      // 2. Pengurutan: Terlama ke Terbaru (waktu-asc)
+      const sortedByWaktuAsc = sortOperationalQueues(sampleSkippedQueues, "waktu-asc");
+      assert.deepEqual(
+        sortedByWaktuAsc.map((q) => q.queueNumber),
+        [1, 3, 2], // 08:00 (A-001) -> 09:30 (A-003) -> 10:15 (A-002)
+        "Pengurutan 'Terlama ke Terbaru' harus mengurutkan waktu daftar dari paling awal ke paling akhir"
+      );
+
+      // 3. Pengurutan: Terbaru ke Terlama (waktu-desc)
+      const sortedByWaktuDesc = sortOperationalQueues(sampleSkippedQueues, "waktu-desc");
+      assert.deepEqual(
+        sortedByWaktuDesc.map((q) => q.queueNumber),
+        [2, 3, 1], // 10:15 (A-002) -> 09:30 (A-003) -> 08:00 (A-001)
+        "Pengurutan 'Terbaru ke Terlama' harus mengurutkan waktu daftar dari paling baru ke paling lama"
+      );
+
+      // 4. Verifikasi deterministik prioritas Panggil Ulang (recalledAt)
+      const sampleWithRecall: any[] = [
+        {
+          id: "queue-normal",
+          receiptNumber: "A-001",
+          queueNumber: 1,
+          status: "DILEWATI",
+          waktuDaftar: "2026-11-18T07:00:00.000Z",
+          recalledAt: null,
+        },
+        {
+          id: "queue-recalled",
+          receiptNumber: "A-010",
+          queueNumber: 10,
+          status: "DILEWATI",
+          waktuDaftar: "2026-11-18T11:00:00.000Z",
+          recalledAt: new Date("2026-11-18T11:05:00.000Z"),
+        },
+      ];
+      const sortedRecallNomor = sortOperationalQueues(sampleWithRecall, "nomor");
+      assert.equal(
+        sortedRecallNomor[0].queueNumber,
+        10,
+        "Antrean yang memiliki recalledAt wajib mendapat prioritas teratas"
+      );
     }
   );
 

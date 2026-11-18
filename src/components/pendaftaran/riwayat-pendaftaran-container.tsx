@@ -290,6 +290,57 @@ export function filterArsipClientSafeguard(
   });
 }
 
+export type RiwayatSortOrder = "nomor" | "waktu-asc" | "waktu-desc";
+
+/**
+ * Logika pengurutan data operasional (Antrean Hari Ini & Antrean Dilewati).
+ * Memiliki urutan deterministik:
+ * 1. Prioritas antrean panggil ulang (recalledAt ASC).
+ * 2. Kriteria pengurutan terpilih:
+ *    - "nomor": Nomor antrean kecil ke besar (ASC).
+ *    - "waktu-asc": Waktu pendaftaran terlama ke terbaru (ASC).
+ *    - "waktu-desc": Waktu pendaftaran terbaru ke terlama (DESC).
+ */
+export function sortOperationalQueues(
+  items: QueueDeskEntry[],
+  sortOrder: RiwayatSortOrder
+): QueueDeskEntry[] {
+  return [...items].sort((left, right) => {
+    // Prioritas antrean panggil ulang (§4.1)
+    if (left.recalledAt && !right.recalledAt) return -1;
+    if (!left.recalledAt && right.recalledAt) return 1;
+    if (left.recalledAt && right.recalledAt) {
+      const leftRecallTime = new Date(left.recalledAt).getTime();
+      const rightRecallTime = new Date(right.recalledAt).getTime();
+      const safeLeft = Number.isNaN(leftRecallTime) ? 0 : leftRecallTime;
+      const safeRight = Number.isNaN(rightRecallTime) ? 0 : rightRecallTime;
+      const diff = safeLeft - safeRight;
+      if (diff !== 0) return diff;
+    }
+
+    if (sortOrder === "waktu-asc") {
+      const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
+      const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
+      const diff = leftTime - rightTime;
+      if (diff !== 0) return diff;
+      return left.queueNumber - right.queueNumber;
+    }
+
+    if (sortOrder === "waktu-desc") {
+      const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
+      const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
+      const diff = rightTime - leftTime;
+      if (diff !== 0) return diff;
+      return right.queueNumber - left.queueNumber;
+    }
+
+    // Bawaan: Urut Nomor Antrean secara deterministik ASC
+    const numDiff = left.queueNumber - right.queueNumber;
+    if (numDiff !== 0) return numDiff;
+    return left.id.localeCompare(right.id);
+  });
+}
+
 const STATUS_LABELS: Record<QueueStatus, string> = {
   MENUNGGU: "Menunggu",
   DIPANGGIL: "Dipanggil",
@@ -345,8 +396,8 @@ export function RiwayatPendaftaranContainer() {
   const [arsipSasaran, setArsipSasaran] = useState<string>("");
   const [arsipStatusFilter, setArsipStatusFilter] = useState<string>("ALL");
 
-  // Kontrol Pilihan Pengurutan Tab Antrean Hari Ini (§Poin 7)
-  const [sortOrder, setSortOrder] = useState<"nomor" | "waktu-asc" | "waktu-desc">("nomor");
+  // Kontrol Pilihan Pengurutan Tab Antrean Hari Ini & Antrean Dilewati (§Poin 7)
+  const [sortOrder, setSortOrder] = useState<RiwayatSortOrder>("nomor");
 
   const activePeriodeLabel =
     PERIODE_PENDAFTARAN_OPTIONS.find((opt) => opt.value === arsipPeriodeFilter)
@@ -654,42 +705,9 @@ export function RiwayatPendaftaranContainer() {
       return true;
     });
 
-    // Kontrol Pengurutan Antrean Hari Ini (§Poin 7)
-    if (activeTab === "antrean-hari-ini") {
-      return [...filtered].sort((left, right) => {
-        // Prioritas antrean panggil ulang (§4.1)
-        if (left.recalledAt && !right.recalledAt) return -1;
-        if (!left.recalledAt && right.recalledAt) return 1;
-        if (left.recalledAt && right.recalledAt) {
-          const leftRecallTime = new Date(left.recalledAt).getTime();
-          const rightRecallTime = new Date(right.recalledAt).getTime();
-          const safeLeft = Number.isNaN(leftRecallTime) ? 0 : leftRecallTime;
-          const safeRight = Number.isNaN(rightRecallTime) ? 0 : rightRecallTime;
-          const diff = safeLeft - safeRight;
-          if (diff !== 0) return diff;
-        }
-
-        if (sortOrder === "waktu-asc") {
-          const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
-          const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
-          const diff = leftTime - rightTime;
-          if (diff !== 0) return diff;
-          return left.queueNumber - right.queueNumber;
-        }
-
-        if (sortOrder === "waktu-desc") {
-          const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
-          const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
-          const diff = rightTime - leftTime;
-          if (diff !== 0) return diff;
-          return right.queueNumber - left.queueNumber;
-        }
-
-        // Bawaan: Urut Nomor Antrean secara deterministik ASC
-        const numDiff = left.queueNumber - right.queueNumber;
-        if (numDiff !== 0) return numDiff;
-        return left.id.localeCompare(right.id);
-      });
+    // Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7)
+    if (activeTab === "antrean-hari-ini" || activeTab === "antrean-dilewati") {
+      return sortOperationalQueues(filtered, sortOrder);
     }
 
     return filtered;
@@ -858,6 +876,7 @@ export function RiwayatPendaftaranContainer() {
         onTabChange={(id) => {
           setActiveTab(id as RiwayatPendaftaranTabId);
           setStatusFilter("ALL");
+          setSortOrder("nomor");
         }}
         tabs={tabsWithBadges}
       />
@@ -1064,8 +1083,8 @@ export function RiwayatPendaftaranContainer() {
                   />
                 </Button>
 
-                {/* Kontrol Pengurutan Antrean Hari Ini (§Poin 7) - Di sebelah kanan tombol Muat Ulang */}
-                {activeTab === "antrean-hari-ini" && (
+                {/* Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7) - Di sebelah kanan tombol Muat Ulang */}
+                {(activeTab === "antrean-hari-ini" || activeTab === "antrean-dilewati") && (
                   <div className="group relative w-36 sm:w-44 min-w-0 shrink-0">
                     <ArrowUpDown
                       size={14}
@@ -1085,10 +1104,18 @@ export function RiwayatPendaftaranContainer() {
                       className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
                     />
                     <select
-                      id="sort-antrean-hari-ini-select"
+                      id={
+                        activeTab === "antrean-hari-ini"
+                          ? "sort-antrean-hari-ini-select"
+                          : "sort-antrean-dilewati-select"
+                      }
                       value={sortOrder}
-                      onChange={(e) => setSortOrder(e.target.value as "nomor" | "waktu-asc" | "waktu-desc")}
-                      aria-label="Pilihan urutan antrean hari ini"
+                      onChange={(e) => setSortOrder(e.target.value as RiwayatSortOrder)}
+                      aria-label={
+                        activeTab === "antrean-hari-ini"
+                          ? "Pilihan urutan antrean hari ini"
+                          : "Pilihan urutan antrean dilewati"
+                      }
                       style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
                       className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
                     >

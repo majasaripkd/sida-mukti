@@ -484,24 +484,24 @@ export async function getQueueSynchronizationSnapshotInTransaction(
         activeQueue ??
         (options?.retainLastCalledForDisplay
           ? categoryQueues
-              .filter(
-                (queue) =>
-                  (queue.status === status_antrean.SELESAI || queue.status === status_antrean.DILEWATI) &&
-                  queue.dipanggil_pada !== null,
-              )
-              .sort(
-                (left, right) =>
-                  (right.dipanggil_pada?.getTime() ?? 0) - (left.dipanggil_pada?.getTime() ?? 0) ||
-                  Number(right.versi_sinkronisasi - left.versi_sinkronisasi) ||
-                  right.nomor_antrean - left.nomor_antrean,
-              )[0] ??
-            categoryQueues
-              .filter((queue) => queue.status === status_antrean.SELESAI || queue.status === status_antrean.DILEWATI)
-              .sort(
-                (left, right) =>
-                  Number(right.versi_sinkronisasi - left.versi_sinkronisasi) ||
-                  right.nomor_antrean - left.nomor_antrean,
-              )[0]
+            .filter(
+              (queue) =>
+                (queue.status === status_antrean.SELESAI || queue.status === status_antrean.DILEWATI) &&
+                queue.dipanggil_pada !== null,
+            )
+            .sort(
+              (left, right) =>
+                (right.dipanggil_pada?.getTime() ?? 0) - (left.dipanggil_pada?.getTime() ?? 0) ||
+                Number(right.versi_sinkronisasi - left.versi_sinkronisasi) ||
+                right.nomor_antrean - left.nomor_antrean,
+            )[0] ??
+          categoryQueues
+            .filter((queue) => queue.status === status_antrean.SELESAI || queue.status === status_antrean.DILEWATI)
+            .sort(
+              (left, right) =>
+                Number(right.versi_sinkronisasi - left.versi_sinkronisasi) ||
+                right.nomor_antrean - left.nomor_antrean,
+            )[0]
           : undefined);
 
       const activeNumber = displayedQueue?.nomor_antrean ?? null;
@@ -569,208 +569,208 @@ export async function getQueueSynchronizationSnapshot(
 
 export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueDashboardSynchronizationSnapshot> {
   const snapshot = await getQueueSynchronizationSnapshotInTransaction(prisma);
-    const operationalDate = getOperationalDate();
+  const operationalDate = getOperationalDate();
 
-    const [
-      recentCallEvents,
-      latestOverall,
-      latestK2,
-      latestK3,
-      totalPendaftaranCount,
-      totalK2Count,
-      totalK3Count,
-      waitingCount,
-      waitingK2,
-      waitingK3,
-      selesaiCount,
-      selesaiK2,
-      selesaiK3,
-      hasilSkriningK2,
-      hasilSkriningK3,
-    ] = await Promise.all([
-      prisma.event_sinkronisasi_antrean.findMany({
-        where: {
-          antrean: { is: { tanggal_operasional: operationalDate } },
-          jenis: { in: [jenis_event_antrean.DIPANGGIL, jenis_event_antrean.DIPANGGIL_ULANG] },
-        },
-        orderBy: { versi: "desc" },
-        take: 10,
-        select: { antrean: { select: { nomor_antrean: true } }, kategori: true, versi: true },
-      }),
-      // Stat Card 1: Antrean terakhir dialokasikan (§4.2)
-      prisma.alokasi_nomor_antrean.findFirst({
-        where: { tanggal_operasional: operationalDate },
-        orderBy: { dibuat_pada: "desc" },
-        select: { kategori: true, nomor_antrean: true },
-      }),
-      prisma.alokasi_nomor_antrean.findFirst({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2 },
-        orderBy: { dibuat_pada: "desc" },
-        select: { nomor_antrean: true },
-      }),
-      prisma.alokasi_nomor_antrean.findFirst({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3 },
-        orderBy: { dibuat_pada: "desc" },
-        select: { nomor_antrean: true },
-      }),
-      // Stat Card 2: Total pendaftaran hari ini (§4.2)
-      prisma.riwayat_pendaftaran.count({
-        where: { tanggal_pendaftaran: operationalDate },
-      }),
-      prisma.riwayat_pendaftaran.count({
-        where: { tanggal_pendaftaran: operationalDate, nomor_antrean: { startsWith: "A-" } },
-      }),
-      prisma.riwayat_pendaftaran.count({
-        where: { tanggal_pendaftaran: operationalDate, nomor_antrean: { startsWith: "B-" } },
-      }),
-      // Stat Card 3: Sisa antrean = jumlah antrean berstatus Menunggu (§4.2)
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, status: status_antrean.MENUNGGU },
-      }),
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2, status: status_antrean.MENUNGGU },
-      }),
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3, status: status_antrean.MENUNGGU },
-      }),
-      // Stat Card 4: Antrean selesai (§4.2)
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, status: status_antrean.SELESAI },
-      }),
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2, status: status_antrean.SELESAI },
-      }),
-      prisma.antrean.count({
-        where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3, status: status_antrean.SELESAI },
-      }),
-      // Kluster 2 Stat Cards: Hasil skrining K2 hari ini (§3.2, §3.3)
-      prisma.hasil_skrining.findMany({
-        where: {
-          tanggal_kunjungan: operationalDate,
-          riwayat_pendaftaran: {
-            nomor_antrean: { startsWith: "A-" },
-          },
-        },
-        select: {
-          warga_id: true,
-          kesimpulan_rujukan: true,
-          indikator_tbc_positif: true,
-          payload_jawaban: true,
-        },
-      }),
-      // Kluster 3 Stat Cards: Hasil skrining K3 hari ini (§3.2, §3.3, §3.4)
-      prisma.hasil_skrining.findMany({
-        where: {
-          tanggal_kunjungan: operationalDate,
-          riwayat_pendaftaran: {
-            nomor_antrean: { startsWith: "B-" },
-          },
-        },
-        select: {
-          warga_id: true,
-          kesimpulan_rujukan: true,
-          indikator_tbc_positif: true,
-          payload_jawaban: true,
-        },
-      }),
-    ]);
-
-    const statCards: QueueOperationalStatCards = {
-      antreanTerakhirDialokasikan: {
-        nomorAntrean: latestOverall
-          ? formatQueueNumber(mapCategory(latestOverall.kategori), latestOverall.nomor_antrean)
-          : null,
-        kluster2: latestK2 ? formatQueueNumber("KLUSTER_2", latestK2.nomor_antrean) : null,
-        kluster3: latestK3 ? formatQueueNumber("KLUSTER_3", latestK3.nomor_antrean) : null,
+  const [
+    recentCallEvents,
+    latestOverall,
+    latestK2,
+    latestK3,
+    totalPendaftaranCount,
+    totalK2Count,
+    totalK3Count,
+    waitingCount,
+    waitingK2,
+    waitingK3,
+    selesaiCount,
+    selesaiK2,
+    selesaiK3,
+    hasilSkriningK2,
+    hasilSkriningK3,
+  ] = await Promise.all([
+    prisma.event_sinkronisasi_antrean.findMany({
+      where: {
+        antrean: { is: { tanggal_operasional: operationalDate } },
+        jenis: { in: [jenis_event_antrean.DIPANGGIL, jenis_event_antrean.DIPANGGIL_ULANG] },
       },
-      totalPendaftaranHariIni: {
-        total: totalPendaftaranCount,
-        kluster2: totalK2Count,
-        kluster3: totalK3Count,
+      orderBy: { versi: "desc" },
+      take: 10,
+      select: { antrean: { select: { nomor_antrean: true } }, kategori: true, versi: true },
+    }),
+    // Stat Card 1: Antrean terakhir dialokasikan (§4.2)
+    prisma.alokasi_nomor_antrean.findFirst({
+      where: { tanggal_operasional: operationalDate },
+      orderBy: { dibuat_pada: "desc" },
+      select: { kategori: true, nomor_antrean: true },
+    }),
+    prisma.alokasi_nomor_antrean.findFirst({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2 },
+      orderBy: { dibuat_pada: "desc" },
+      select: { nomor_antrean: true },
+    }),
+    prisma.alokasi_nomor_antrean.findFirst({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3 },
+      orderBy: { dibuat_pada: "desc" },
+      select: { nomor_antrean: true },
+    }),
+    // Stat Card 2: Total pendaftaran hari ini (§4.2)
+    prisma.riwayat_pendaftaran.count({
+      where: { tanggal_pendaftaran: operationalDate },
+    }),
+    prisma.riwayat_pendaftaran.count({
+      where: { tanggal_pendaftaran: operationalDate, nomor_antrean: { startsWith: "A-" } },
+    }),
+    prisma.riwayat_pendaftaran.count({
+      where: { tanggal_pendaftaran: operationalDate, nomor_antrean: { startsWith: "B-" } },
+    }),
+    // Stat Card 3: Sisa antrean = jumlah antrean berstatus Menunggu (§4.2)
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, status: status_antrean.MENUNGGU },
+    }),
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2, status: status_antrean.MENUNGGU },
+    }),
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3, status: status_antrean.MENUNGGU },
+    }),
+    // Stat Card 4: Antrean selesai (§4.2)
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, status: status_antrean.SELESAI },
+    }),
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_2, status: status_antrean.SELESAI },
+    }),
+    prisma.antrean.count({
+      where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3, status: status_antrean.SELESAI },
+    }),
+    // Kluster 2 Stat Cards: Hasil skrining K2 hari ini (§3.2, §3.3)
+    prisma.hasil_skrining.findMany({
+      where: {
+        tanggal_kunjungan: operationalDate,
+        riwayat_pendaftaran: {
+          nomor_antrean: { startsWith: "A-" },
+        },
       },
-      sisaAntrean: {
-        total: waitingCount,
-        kluster2: waitingK2,
-        kluster3: waitingK3,
+      select: {
+        warga_id: true,
+        kesimpulan_rujukan: true,
+        indikator_tbc_positif: true,
+        payload_jawaban: true,
       },
-      antreanSelesai: {
-        total: selesaiCount,
-        kluster2: selesaiK2,
-        kluster3: selesaiK3,
+    }),
+    // Kluster 3 Stat Cards: Hasil skrining K3 hari ini (§3.2, §3.3, §3.4)
+    prisma.hasil_skrining.findMany({
+      where: {
+        tanggal_kunjungan: operationalDate,
+        riwayat_pendaftaran: {
+          nomor_antrean: { startsWith: "B-" },
+        },
       },
-    };
+      select: {
+        warga_id: true,
+        kesimpulan_rujukan: true,
+        indikator_tbc_positif: true,
+        payload_jawaban: true,
+      },
+    }),
+  ]);
 
-    const recentCalls: QueueCallSignal[] = (recentCallEvents ?? [])
-      .filter((e) => e.antrean && e.kategori)
-      .map((e) => ({
-        category: mapCategory(e.kategori!),
-        queueNumber: e.antrean!.nomor_antrean,
-        version: e.versi.toString(),
-      }));
+  const statCards: QueueOperationalStatCards = {
+    antreanTerakhirDialokasikan: {
+      nomorAntrean: latestOverall
+        ? formatQueueNumber(mapCategory(latestOverall.kategori), latestOverall.nomor_antrean)
+        : null,
+      kluster2: latestK2 ? formatQueueNumber("KLUSTER_2", latestK2.nomor_antrean) : null,
+      kluster3: latestK3 ? formatQueueNumber("KLUSTER_3", latestK3.nomor_antrean) : null,
+    },
+    totalPendaftaranHariIni: {
+      total: totalPendaftaranCount,
+      kluster2: totalK2Count,
+      kluster3: totalK3Count,
+    },
+    sisaAntrean: {
+      total: waitingCount,
+      kluster2: waitingK2,
+      kluster3: waitingK3,
+    },
+    antreanSelesai: {
+      total: selesaiCount,
+      kluster2: selesaiK2,
+      kluster3: selesaiK3,
+    },
+  };
 
-    const callSignal: QueueCallSignal | null = recentCalls[0] ?? null;
+  const recentCalls: QueueCallSignal[] = (recentCallEvents ?? [])
+    .filter((e) => e.antrean && e.kategori)
+    .map((e) => ({
+      category: mapCategory(e.kategori!),
+      queueNumber: e.antrean!.nomor_antrean,
+      version: e.versi.toString(),
+    }));
 
-    const trendAntrean = await getQueueTrendDataInTransaction(prisma, operationalDate);
+  const callSignal: QueueCallSignal | null = recentCalls[0] ?? null;
 
-    const isSkriningDirujuk = (payload: unknown): boolean => {
-      if (!payload) return false;
-      let parsed: unknown = payload;
-      if (typeof payload === "string") {
-        try {
-          parsed = JSON.parse(payload);
-        } catch {
-          return false;
-        }
-      }
-      if (!parsed || typeof parsed !== "object") return false;
-      return (parsed as Record<string, unknown>).rujuk === "Ya";
-    };
+  const trendAntrean = await getQueueTrendDataInTransaction(prisma, operationalDate);
 
-    const sasaranWajibDirujukSet = new Set<number>();
-    const skriningTbcPositifSet = new Set<number>();
-    for (const h of hasilSkriningK2) {
-      if (isSkriningDirujuk(h.payload_jawaban)) {
-        sasaranWajibDirujukSet.add(h.warga_id);
-      }
-      if (h.indikator_tbc_positif === true) {
-        skriningTbcPositifSet.add(h.warga_id);
+  const isSkriningDirujuk = (payload: unknown): boolean => {
+    if (!payload) return false;
+    let parsed: unknown = payload;
+    if (typeof payload === "string") {
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return false;
       }
     }
+    if (!parsed || typeof parsed !== "object") return false;
+    return (parsed as Record<string, unknown>).rujuk === "Ya";
+  };
 
-    const kluster2StatCards: KlusterDuaStatCards = {
-      totalAntrean: totalK2Count,
-      sisaAntrean: waitingK2,
-      wajibDirujuk: sasaranWajibDirujukSet.size,
-      skriningTbcPositif: skriningTbcPositifSet.size,
-    };
-
-    const sasaranWajibDirujukK3Set = new Set<number>();
-    const skriningTbcPositifK3Set = new Set<number>();
-    for (const h of hasilSkriningK3) {
-      if (isSkriningDirujuk(h.payload_jawaban)) {
-        sasaranWajibDirujukK3Set.add(h.warga_id);
-      }
-      if (h.indikator_tbc_positif === true) {
-        skriningTbcPositifK3Set.add(h.warga_id);
-      }
+  const sasaranWajibDirujukSet = new Set<number>();
+  const skriningTbcPositifSet = new Set<number>();
+  for (const h of hasilSkriningK2) {
+    if (isSkriningDirujuk(h.payload_jawaban)) {
+      sasaranWajibDirujukSet.add(h.warga_id);
     }
+    if (h.indikator_tbc_positif === true) {
+      skriningTbcPositifSet.add(h.warga_id);
+    }
+  }
 
-    const kluster3StatCards: KlusterTigaStatCards = {
-      totalAntrean: totalK3Count,
-      sisaAntrean: waitingK3,
-      wajibDirujuk: sasaranWajibDirujukK3Set.size,
-      skriningTbcPositif: skriningTbcPositifK3Set.size,
-    };
+  const kluster2StatCards: KlusterDuaStatCards = {
+    totalAntrean: totalK2Count,
+    sisaAntrean: waitingK2,
+    wajibDirujuk: sasaranWajibDirujukSet.size,
+    skriningTbcPositif: skriningTbcPositifSet.size,
+  };
 
-    return {
-      ...snapshot,
-      latestCall: callSignal,
-      recentCalls,
-      statCards,
-      trendAntrean,
-      kluster2StatCards,
-      kluster3StatCards,
-    };
+  const sasaranWajibDirujukK3Set = new Set<number>();
+  const skriningTbcPositifK3Set = new Set<number>();
+  for (const h of hasilSkriningK3) {
+    if (isSkriningDirujuk(h.payload_jawaban)) {
+      sasaranWajibDirujukK3Set.add(h.warga_id);
+    }
+    if (h.indikator_tbc_positif === true) {
+      skriningTbcPositifK3Set.add(h.warga_id);
+    }
+  }
+
+  const kluster3StatCards: KlusterTigaStatCards = {
+    totalAntrean: totalK3Count,
+    sisaAntrean: waitingK3,
+    wajibDirujuk: sasaranWajibDirujukK3Set.size,
+    skriningTbcPositif: skriningTbcPositifK3Set.size,
+  };
+
+  return {
+    ...snapshot,
+    latestCall: callSignal,
+    recentCalls,
+    statCards,
+    trendAntrean,
+    kluster2StatCards,
+    kluster3StatCards,
+  };
 }
 
 /**
@@ -1560,7 +1560,7 @@ async function setQueueState(input: {
       ...(input.next === status_antrean.SELESAI ? { waktu_selesai: now } : {}),
       ...(input.next === status_antrean.DILEWATI ? { waktu_dilewati: now } : {}),
       ...(input.event === jenis_event_antrean.DIPANGGIL_ULANG ||
-      (allowedPrevious.includes(status_antrean.DILEWATI) && input.next === status_antrean.MENUNGGU)
+        (allowedPrevious.includes(status_antrean.DILEWATI) && input.next === status_antrean.MENUNGGU)
         ? { waktu_panggil_ulang: now, waktu_dilewati: null }
         : {}),
     };
@@ -2026,7 +2026,7 @@ export async function getQueueScreeningContext(
         ? "Ibu Nifas"
         : rawStatusMedis === "IBU_MENYUSUI" || rawStatusMedis === "Ibu Menyusui"
           ? "Ibu Menyusui"
-            : null;
+          : null;
 
   const rawJenisKelamin = warga.jenis_kelamin as string;
   const normalizedJenisKelamin =
@@ -2360,7 +2360,7 @@ export async function getQueueScreeningContext(
 
   // Evaluasi Section 4 (Kadar Hb & Anemia) untuk seluruh Anak/Remaja (6-17 tahun, semua jenis kelamin).
   // Data evaluasi Hb sebelumnya murni sebagai informasi referensi historis tanpa memblokir pengisian baru.
-  let riwayatEvaluasiTahunan = false;
+  const riwayatEvaluasiTahunan = false;
   let catatanEvaluasiSebelumnya: string | null = null;
 
   if (Array.isArray(riwayatEvaluasiAnemiaAnakRemaja) && riwayatEvaluasiAnemiaAnakRemaja.length > 0) {

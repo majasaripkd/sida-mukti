@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { PwaRegister } from "@/components/pwa-register";
 
 import "./globals.css";
 
@@ -57,7 +58,10 @@ export default function RootLayout({ children }: Readonly<RootLayoutProps>) {
           }}
         />
       </head>
-      <body className="font-sans">{children}</body>
+      <body className="font-sans">
+        <PwaRegister />
+        {children}
+      </body>
     </html>
   );
 }

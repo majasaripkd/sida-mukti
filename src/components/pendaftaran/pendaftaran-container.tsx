@@ -606,23 +606,33 @@ export function PendaftaranContainer({
       <Modal
         isOpen={alreadyRegisteredModalOpen}
         onClose={() => setAlreadyRegisteredModalOpen(false)}
-        title="Pemberitahuan Pendaftaran"
-        size="sm"
+        hideCloseButton={true}
+        closeOnBackdropClick={false}
+        closeOnEsc={false}
+        size="max-w-xs"
+        className="text-center"
       >
-        <div className="flex flex-col items-center text-center space-y-4 py-2">
-          <div className="h-12 w-12 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center">
-            <AlertCircle className="h-6 w-6 stroke-[2]" />
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 border border-amber-100 shadow-sm animate-in zoom-in-90 duration-200">
+            <AlertCircle className="h-8 w-8 stroke-[2]" />
           </div>
-          <p className="text-sm font-medium text-gray-800">
-            Warga telah didaftarkan, silahkan daftar warga yang lain
-          </p>
-          <div className="w-full pt-2">
+
+          <div className="space-y-1">
+            <h4 className="text-base font-bold text-gray-900">
+              Warga Sudah Terdaftar
+            </h4>
+            <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
+              Warga telah didaftarkan, silahkan daftar warga yang lain.
+            </p>
+          </div>
+
+          <div className="pt-2 w-full">
             <Button
               id="btn-tutup-sudah-terdaftar"
               type="button"
               variant="default"
               onClick={() => setAlreadyRegisteredModalOpen(false)}
-              className="w-full bg-green-600 hover:bg-green-700 text-white font-medium text-xs py-2.5 rounded-xl shadow-xs"
+              className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
             >
               Tutup
             </Button>
@@ -635,14 +645,15 @@ export function PendaftaranContainer({
         isOpen={successModalOpen}
         onClose={() => setSuccessModalOpen(false)}
         hideCloseButton={true}
-        size="sm"
+        size="max-w-xs"
+        className="text-center"
       >
-        <div className="flex flex-col items-center justify-center space-y-5 text-center">
-          <div className="flex items-center justify-center gap-2 text-xl font-bold text-gray-900">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 text-center animate-in fade-in zoom-in-95 duration-200">
+          <div className="flex items-center justify-center gap-2 text-base font-bold text-gray-900">
             <span>Pendaftaran Berhasil</span>
-            <CheckCircle2 className="h-6 w-6 text-green-600 stroke-[2] shrink-0" />
+            <CheckCircle2 className="h-5 w-5 text-green-600 stroke-[2] shrink-0" />
           </div>
-          <div className="w-full">
+          <div className="w-full pt-1">
             <Button
               id="btn-tutup-sukses-pendaftaran"
               type="button"

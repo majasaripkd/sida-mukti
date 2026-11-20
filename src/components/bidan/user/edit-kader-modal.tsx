@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { updateKaderAction, checkNikKaderUniquenessAction } from "@/server/actions";
-import { cn } from "@/lib/utils";
 import {
   MAX_FOTO_KADER_SIZE,
   ALLOWED_FOTO_KADER_EXTENSIONS,
@@ -262,16 +261,16 @@ export function EditKaderModal({
     nikChecking;
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={showSuccessModal ? handleCloseSuccessModal : onClose}
-      title={showSuccessModal ? undefined : `Edit - ${kader.nama_kader}`}
-      hideCloseButton={true}
-      closeOnBackdropClick={false}
-      closeOnEsc={false}
-      size={showSuccessModal ? "sm" : "max-w-lg"}
-      footer={
-        showSuccessModal ? undefined : (
+    <>
+      <Modal
+        isOpen={isOpen && !showSuccessModal}
+        onClose={onClose}
+        title={`Edit - ${kader.nama_kader}`}
+        hideCloseButton={true}
+        closeOnBackdropClick={false}
+        closeOnEsc={false}
+        size="max-w-lg"
+        footer={
           <div className="flex justify-end gap-2.5">
             <Button
               type="button"
@@ -292,45 +291,8 @@ export function EditKaderModal({
               Simpan
             </Button>
           </div>
-        )
-      }
-      className={cn(
-        "transition-all duration-300 ease-in-out",
-        showSuccessModal && "text-center"
-      )}
-    >
-      {showSuccessModal ? (
-        /* ── Pop-Up Sukses Edit Data Kader ── */
-        <div className="flex flex-col items-center justify-center p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm">
-            <CheckCircle2 className="h-8 w-8 stroke-[2]" />
-          </div>
-
-          <div className="space-y-1">
-            <h4
-              id="edit-kader-success-title"
-              className="text-base font-bold text-gray-900"
-            >
-              Data kader berhasil diperbarui
-            </h4>
-            <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
-              Perubahan data kader berhasil disimpan ke dalam sistem.
-            </p>
-          </div>
-
-          <div className="pt-2 w-full">
-            <Button
-              id="edit-kader-success-btn"
-              type="button"
-              variant="default"
-              onClick={handleCloseSuccessModal}
-              className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
-            >
-              Selesai
-            </Button>
-          </div>
-        </div>
-      ) : (
+        }
+      >
         <form id="edit-kader-form" onSubmit={handleSubmit} className="flex flex-col space-y-4 px-1.5 py-1">
           {errorMessage && (
             <div className="flex items-center gap-2 rounded-xl bg-red-50 p-3 text-xs font-medium text-red-600 border border-red-200">
@@ -524,9 +486,49 @@ export function EditKaderModal({
               )}
             </div>
           </div>
-
         </form>
-      )}
-    </Modal>
+      </Modal>
+
+      {/* ── Pop-Up Sukses Edit Data Kader ── */}
+      <Modal
+        isOpen={isOpen && showSuccessModal}
+        onClose={handleCloseSuccessModal}
+        hideCloseButton={true}
+        closeOnBackdropClick={false}
+        closeOnEsc={false}
+        size="max-w-xs"
+        className="text-center"
+      >
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+            <CheckCircle2 className="h-8 w-8 stroke-[2]" />
+          </div>
+
+          <div className="space-y-1">
+            <h4
+              id="edit-kader-success-title"
+              className="text-base font-bold text-gray-900"
+            >
+              Data kader berhasil diperbarui
+            </h4>
+            <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
+              Perubahan data kader berhasil disimpan ke dalam sistem.
+            </p>
+          </div>
+
+          <div className="pt-2 w-full">
+            <Button
+              id="edit-kader-success-btn"
+              type="button"
+              variant="default"
+              onClick={handleCloseSuccessModal}
+              className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
+            >
+              Selesai
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }

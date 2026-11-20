@@ -1188,6 +1188,62 @@ export function DownloadSasaranModal({
         </div>
       }
       className="max-w-lg font-[family-name:var(--font-roboto)]"
+      footer={
+        <div
+          className="flex justify-between items-center font-[family-name:var(--font-roboto)]"
+          style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+        >
+          <Button
+            type="button"
+            id="download-sasaran-kembali-btn"
+            variant="outline"
+            size="sm"
+            onClick={step === 1 ? handleClose : handleBack}
+            disabled={isDownloading}
+            className="flex items-center gap-1.5"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            {step === 1 ? "Batal" : "Kembali"}
+          </Button>
+
+          {step < 5 ? (
+            <Button
+              type="button"
+              id={`download-sasaran-lanjut-step${step}-btn`}
+              variant="default"
+              size="sm"
+              onClick={handleNext}
+              disabled={!canGoNext}
+              className="flex items-center gap-1.5"
+            >
+              Lanjut
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              id="download-sasaran-submit-btn"
+              variant="default"
+              size="sm"
+              onClick={handleDownload}
+              disabled={isDownloading}
+              className="flex items-center gap-1.5"
+            >
+              {isDownloading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Menyiapkan File…
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  Download {selectedFormat.toUpperCase()}
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+      }
     >
       <div
         className="space-y-4 text-xs font-[family-name:var(--font-roboto)]"
@@ -1245,62 +1301,6 @@ export function DownloadSasaranModal({
               <span>{downloadError}</span>
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div
-        className="sticky bottom-0 bg-white/95 backdrop-blur-sm border-t border-gray-200 pt-4 flex justify-between items-center mt-4 font-[family-name:var(--font-roboto)]"
-        style={{ fontFamily: "var(--font-roboto), sans-serif" }}
-      >
-        <Button
-          type="button"
-          id="download-sasaran-kembali-btn"
-          variant="outline"
-          size="sm"
-          onClick={step === 1 ? handleClose : handleBack}
-          disabled={isDownloading}
-          className="flex items-center gap-1.5"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          {step === 1 ? "Batal" : "Kembali"}
-        </Button>
-
-        {step < 5 ? (
-          <Button
-            type="button"
-            id={`download-sasaran-lanjut-step${step}-btn`}
-            variant="default"
-            size="sm"
-            onClick={handleNext}
-            disabled={!canGoNext}
-            className="flex items-center gap-1.5"
-          >
-            Lanjut
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            id="download-sasaran-submit-btn"
-            variant="default"
-            size="sm"
-            onClick={handleDownload}
-            disabled={isDownloading}
-            className="flex items-center gap-1.5"
-          >
-            {isDownloading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Menyiapkan File…
-              </>
-            ) : (
-              <>
-                <Download className="h-4 w-4" />
-                Download {selectedFormat.toUpperCase()}
-              </>
-            )}
-          </Button>
         )}
       </div>
     </Modal>

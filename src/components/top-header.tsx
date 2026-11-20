@@ -850,18 +850,18 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
         >
           <div
             ref={deleteModalRef}
-            className="w-full max-w-sm rounded-2xl bg-card p-6 shadow-2xl border border-border text-card-foreground animate-in zoom-in-95 duration-200"
+            className="w-full max-w-xs rounded-2xl bg-card p-6 shadow-2xl border border-border text-card-foreground animate-in zoom-in-95 duration-200"
           >
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-400">
                 <Trash2 className="h-5 w-5" />
               </div>
-              <p id="hapus-notif-dialog-title" className="text-base font-medium text-foreground">
+              <p id="hapus-notif-dialog-title" className="text-sm font-medium text-foreground">
                 Hapus semua notifikasi?
               </p>
             </div>
 
-            <div className="mt-6 flex justify-end space-x-3">
+            <div className="mt-4 flex justify-end gap-2.5">
               <Button
                 id="btn-batal-hapus-notifikasi"
                 type="button"

@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
-  X,
   ChevronLeft,
   ChevronRight,
   User,
@@ -14,6 +13,7 @@ import {
   FolderOpen,
   AlertTriangle,
   Lock,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,6 +112,7 @@ export function ModalEditSkrining({
   const [confirmSaveOpen, setConfirmSaveOpen] = useState<boolean>(false);
   const [confirmNavOpen, setConfirmNavOpen] = useState<boolean>(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
+  const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
 
   const isDirty = useMemo(() => {
     const keys = Array.from(new Set([...Object.keys(originalFields), ...Object.keys(formFields)]));
@@ -162,6 +163,10 @@ export function ModalEditSkrining({
       const formAwal = "Form Dewasa/Lansia";
       setSelectedForm(formAwal);
       fetchFormHistory(initialItem.wargaId, formAwal);
+      setShowSuccessModal(false);
+      setConfirmSaveOpen(false);
+      setConfirmNavOpen(false);
+      setPendingNavAction(null);
     } else {
       setHistoryList([]);
       setCurrentIndex(0);
@@ -170,6 +175,7 @@ export function ModalEditSkrining({
       setConfirmSaveOpen(false);
       setConfirmNavOpen(false);
       setPendingNavAction(null);
+      setShowSuccessModal(false);
     }
   }, [isOpen, initialItem, fetchFormHistory]);
 
@@ -209,12 +215,22 @@ export function ModalEditSkrining({
     });
   }, [handleGuardedAction, onClose]);
 
+  const handleCloseSuccess = useCallback(() => {
+    setShowSuccessModal(false);
+    onClose();
+    onSaved();
+  }, [onClose, onSaved]);
+
   useEffect(() => {
     if (!isOpen) return;
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (showSuccessModal) {
+          handleCloseSuccess();
+          return;
+        }
         if (confirmSaveOpen) {
           setConfirmSaveOpen(false);
           return;
@@ -232,7 +248,7 @@ export function ModalEditSkrining({
       document.body.style.overflow = originalOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, confirmSaveOpen, confirmNavOpen, handleCloseModal]);
+  }, [isOpen, showSuccessModal, confirmSaveOpen, confirmNavOpen, handleCloseModal, handleCloseSuccess]);
 
   const currentRecord = historyList[currentIndex] || null;
   const isNoData = !isLoadingHistory && (!currentRecord || historyList.length === 0);
@@ -279,8 +295,7 @@ export function ModalEditSkrining({
 
       setOriginalFields(formFields);
       setConfirmSaveOpen(false);
-      onSaved();
-      onClose();
+      setShowSuccessModal(true);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan.");
       setConfirmSaveOpen(false);
@@ -315,20 +330,27 @@ export function ModalEditSkrining({
         role="dialog"
         aria-modal="true"
         aria-label="Edit Hasil Skrining"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) handleCloseModal();
+        }}
       >
         <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-gray-200">
           {/* Header Modal with Top Navigation Controls */}
-          <div className="flex flex-col gap-3 border-b border-gray-100 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center justify-between gap-2.5 border-b border-gray-100 p-4 sm:p-5">
             {/* Sudut Kiri Atas: Dropdown Kontrol Navigasi Induk */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label htmlFor="select-kategori-form-k3-edit" className="text-xs font-semibold text-gray-500 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <label
+                htmlFor="select-kategori-form-k3-edit"
+                className="hidden lg:inline text-xs font-semibold text-gray-500 shrink-0"
+              >
                 Form Skrining:
               </label>
               <select
                 id="select-kategori-form-k3-edit"
                 value={selectedForm}
                 onChange={(e) => handleDropdownChange(e.target.value)}
-                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 max-w-[175px] sm:max-w-none truncate"
+                aria-label="Pilih Jenis Form Skrining"
               >
                 {DROPDOWN_JENIS_FORM_K3.map((form) => (
                   <option key={form.canonical} value={form.canonical}>
@@ -336,18 +358,18 @@ export function ModalEditSkrining({
                   </option>
                 ))}
               </select>
-              {isLoadingHistory && <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />}
+              {isLoadingHistory && <Loader2 className="h-4 w-4 animate-spin text-emerald-600 shrink-0" />}
             </div>
 
             {/* Sudut Kanan Atas: Pagination Navigasi Turunan */}
-            <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <div className="flex items-center gap-2 shrink-0">
               {!isNoData && historyList.length > 0 && (
-                <div className="flex items-center gap-2 rounded-lg bg-gray-50 px-2 py-1 text-xs font-medium text-gray-600 border">
-                  <span>Kunjungan:</span>
+                <div className="flex items-center gap-1.5 sm:gap-2 rounded-lg bg-gray-50 px-2 py-1 text-xs font-medium text-gray-600 border border-gray-200">
+                  <span className="hidden lg:inline text-gray-500">Kunjungan:</span>
                   <span className="font-semibold text-gray-900">
                     {currentIndex + 1} dari {historyList.length}
                   </span>
-                  <div className="flex items-center gap-0.5 ml-1">
+                  <div className="flex items-center gap-0.5 ml-0.5 sm:ml-1">
                     <button
                       type="button"
                       disabled={currentIndex <= 0}
@@ -369,15 +391,6 @@ export function ModalEditSkrining({
                   </div>
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={handleCloseModal}
-                className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-                aria-label="Tutup modal"
-              >
-                <X className="h-5 w-5" />
-              </button>
             </div>
           </div>
 
@@ -461,10 +474,10 @@ export function ModalEditSkrining({
                       <p className="font-medium text-gray-900">
                         {activeSelesai
                           ? new Intl.DateTimeFormat("id-ID", {
-                              timeZone: "Asia/Jakarta",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            }).format(new Date(activeSelesai)) + " WIB"
+                            timeZone: "Asia/Jakarta",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          }).format(new Date(activeSelesai)) + " WIB"
                           : "-"}
                       </p>
                     </div>
@@ -626,6 +639,42 @@ export function ModalEditSkrining({
               >
                 Ya
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up Konfirmasi Keberhasilan */}
+      {showSuccessModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-md animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xs rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-gray-200 text-center animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex flex-col items-center justify-center space-y-3">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+                <CheckCircle2 className="h-8 w-8 stroke-[2]" />
+              </div>
+
+              <div className="space-y-1">
+                <h4 className="text-base font-bold text-gray-900">
+                  Hasil Skrining Telah Diperbarui
+                </h4>
+                <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
+                  Perubahan hasil skrining berhasil disimpan ke dalam sistem.
+                </p>
+              </div>
+
+              <div className="pt-2 w-full">
+                <Button
+                  type="button"
+                  onClick={handleCloseSuccess}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white w-full h-10 rounded-xl font-semibold text-xs shadow-sm"
+                >
+                  Tutup
+                </Button>
+              </div>
             </div>
           </div>
         </div>

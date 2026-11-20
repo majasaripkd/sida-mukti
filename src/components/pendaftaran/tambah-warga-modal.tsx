@@ -485,8 +485,33 @@ export function TambahWargaModal({
         </span>
       }
       className="max-w-2xl"
+      footer={
+        <div className="flex justify-end space-x-3">
+          <Button
+            type="button"
+            id="tambah-warga-kembali-btn"
+            variant="outline"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Kembali
+          </Button>
+
+          <Button
+            type="submit"
+            form="form-tambah-warga-pendaftaran"
+            id="tambah-warga-simpan-btn"
+            variant="default"
+            disabled={isSaveDisabled}
+            isLoading={isSubmitting}
+            loadingLabel="Menyimpan..."
+          >
+            Simpan
+          </Button>
+        </div>
+      }
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
+      <form id="form-tambah-warga-pendaftaran" onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
         <div className="flex flex-col space-y-3.5 py-1">
           {/* Server Error Notice */}
           {serverError && (
@@ -885,30 +910,6 @@ export function TambahWargaModal({
               </div>
             )}
           </div>
-        </div>
-
-        {/* §4.4 Tombol Form di pojok kanan bawah: Simpan dan Kembali */}
-        <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm pt-4 pb-1 border-t border-gray-100 flex justify-end space-x-3 mt-4 z-10">
-          <Button
-            type="button"
-            id="tambah-warga-kembali-btn"
-            variant="outline"
-            onClick={onClose}
-            disabled={isSubmitting}
-          >
-            Kembali
-          </Button>
-
-          <Button
-            type="submit"
-            id="tambah-warga-simpan-btn"
-            variant="default"
-            disabled={isSaveDisabled}
-            isLoading={isSubmitting}
-            loadingLabel="Menyimpan..."
-          >
-            Simpan
-          </Button>
         </div>
       </form>
     </Modal>

@@ -18,41 +18,43 @@ interface DokumentasiNotificationModalProps {
 export function DokumentasiNotificationModal({
   isOpen,
   onClose,
-  message = "Halaman landing page diperbarui.",
 }: DokumentasiNotificationModalProps) {
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Informasi Pembaruan"
-      className="max-w-sm"
+      hideCloseButton={true}
+      closeOnBackdropClick={false}
+      closeOnEsc={false}
+      size="max-w-xs"
+      className="text-center"
     >
-      <div className="flex flex-col items-center text-center space-y-4 py-2">
-        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-          <CheckCircle2 className="h-7 w-7" />
+      <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+          <CheckCircle2 className="h-8 w-8 stroke-[2]" />
         </div>
 
-        <div>
-          <p
-            className="text-base font-semibold text-gray-900"
+        <div className="space-y-1">
+          <h4
             id="dokumentasi-notification-message"
+            className="text-base font-bold text-gray-900"
           >
-            {message}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
+            Data telah berhasil diperbarui
+          </h4>
+          <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
             Foto dokumentasi carousel Beranda telah berhasil disimpan dan disinkronkan ke halaman utama.
           </p>
         </div>
 
-        <div className="w-full pt-2">
+        <div className="pt-2 w-full">
           <Button
             id="btn-dokumentasi-notification-ok"
             type="button"
             variant="default"
-            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
             onClick={onClose}
+            className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
           >
-            OK
+            Tutup
           </Button>
         </div>
       </div>

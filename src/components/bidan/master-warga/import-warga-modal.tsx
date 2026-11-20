@@ -331,6 +331,54 @@ export function ImportWargaModal({
         }
         size="xl"
         className="max-w-5xl xl:max-w-6xl w-full font-[family-name:var(--font-roboto)]"
+        footer={
+          <div
+            className="flex flex-wrap justify-end items-center gap-3 font-[family-name:var(--font-roboto)]"
+            style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+          >
+            {/* Tombol Kembali mendampingi tombol Import */}
+            <Button
+              type="button"
+              id="import-warga-kembali-btn"
+              variant="outline"
+              onClick={onClose}
+              disabled={isSaving || isValidating}
+            >Kembali</Button>
+
+            {/* Tombol Import di pojok kanan bawah */}
+            <Button
+              type="button"
+              id="import-warga-submit-btn"
+              variant="default"
+              onClick={handleExecuteImport}
+              disabled={
+                !validationResult ||
+                !validationResult.isValid ||
+                isSaving ||
+                isValidating
+              }
+              isLoading={isSaving}
+              loadingLabel="Menyimpan"
+            >
+              Import
+            </Button>
+
+            {/* Tombol Download Template di sebelah kanan tombol Import */}
+            <Button
+              type="button"
+              id="download-template-btn"
+              variant="outline"
+              onClick={handleDownloadTemplate}
+              disabled={isDownloadingTemplate || isSaving}
+              isLoading={isDownloadingTemplate}
+              loadingLabel="Mengunduh..."
+              className="flex items-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap"
+            >
+              <Download className="h-4 w-4 stroke-[1.75]" />
+              <span>Download Template</span>
+            </Button>
+          </div>
+        }
       >
         <div
           className="space-y-5 text-xs font-[family-name:var(--font-roboto)]"
@@ -776,56 +824,6 @@ export function ImportWargaModal({
           {/* ── 4. PANDUAN IMPORT DATA WARGA (COLLAPSIBLE / ACCORDION) ── */}
           <PanduanImportWarga hasFileSelected={!!selectedFile} />
         </div>
-
-        {/* ── 4. FOOTER AKSI (§12.4) ── */}
-        <div
-          className="sticky bottom-0 bg-white/95 backdrop-blur-sm border-t border-gray-200 p-4 flex flex-wrap justify-end items-center gap-3 z-10 font-[family-name:var(--font-roboto)]"
-          style={{ fontFamily: "var(--font-roboto), sans-serif" }}
-        >
-          {/* Tombol Kembali mendampingi tombol Import */}
-          <Button
-            type="button"
-            id="import-warga-kembali-btn"
-            variant="outline"
-            onClick={onClose}
-            disabled={isSaving || isValidating}
-          >
-            Kembali
-          </Button>
-
-          {/* Tombol Import di pojok kanan bawah */}
-          <Button
-            type="button"
-            id="import-warga-submit-btn"
-            variant="default"
-            onClick={handleExecuteImport}
-            disabled={
-              !validationResult ||
-              !validationResult.isValid ||
-              isSaving ||
-              isValidating
-            }
-            isLoading={isSaving}
-            loadingLabel="Menyimpan"
-          >
-            Import
-          </Button>
-
-          {/* Tombol Download Template di sebelah kanan tombol Import */}
-          <Button
-            type="button"
-            id="download-template-btn"
-            variant="outline"
-            onClick={handleDownloadTemplate}
-            disabled={isDownloadingTemplate || isSaving}
-            isLoading={isDownloadingTemplate}
-            loadingLabel="Mengunduh..."
-            className="flex items-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap"
-          >
-            <Download className="h-4 w-4 stroke-[1.75]" />
-            <span>Download Template</span>
-          </Button>
-        </div>
       </Modal>
 
       {/* ── Pop-Up Sukses Import Data Warga ── */}
@@ -835,11 +833,11 @@ export function ImportWargaModal({
         closeOnBackdropClick={false}
         closeOnEsc={false}
         hideCloseButton={true}
-        size="sm"
-        className="max-w-sm text-center font-[family-name:var(--font-roboto)]"
+        size="max-w-xs"
+        className="text-center font-[family-name:var(--font-roboto)]"
       >
         <div
-          className="flex flex-col items-center justify-center p-4 space-y-4 font-[family-name:var(--font-roboto)]"
+          className="flex flex-col items-center justify-center p-0 space-y-3 font-[family-name:var(--font-roboto)]"
           style={{ fontFamily: "var(--font-roboto), sans-serif" }}
         >
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">

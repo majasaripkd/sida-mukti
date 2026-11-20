@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import {
-  X,
   ChevronLeft,
   ChevronRight,
   User,
@@ -263,12 +262,12 @@ function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
     >
       <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-gray-200 transition-all">
         {/* Header Modal */}
-        <div className="flex flex-col gap-3 border-b px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center justify-between gap-2.5 border-b border-gray-100 px-4 py-3 sm:px-6 sm:py-4">
           {/* Kontrol Navigasi Induk: Dropdown Jenis Form Skrining pada SUDUT KIRI ATAS (§4.3, §4.4) */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <label
               htmlFor="detail-form-select"
-              className="text-xs font-semibold text-gray-500 shrink-0"
+              className="hidden lg:inline text-xs font-semibold text-gray-500 shrink-0"
             >
               Form Skrining:
             </label>
@@ -276,7 +275,7 @@ function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
               id="detail-form-select"
               value={selectedForm}
               onChange={(e) => handleDropdownChange(e.target.value)}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 max-w-[175px] sm:max-w-none truncate"
               aria-label="Pilih Jenis Form Skrining"
             >
               {DROPDOWN_JENIS_FORM_K2.filter((opt) => {
@@ -300,11 +299,12 @@ function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
           </div>
 
           {/* Kontrol Navigasi Turunan: Pagination Kunjungan pada SUDUT KANAN ATAS (§4.1, §4.2, §4.4) */}
-          <div className="flex items-center justify-between gap-3 sm:justify-end">
+          <div className="flex items-center gap-2 shrink-0">
             {totalVisits > 0 && (
-              <div className="flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700 shadow-xs">
-                <span className="mr-2 text-[11px] text-gray-500 font-medium">
-                  Kunjungan {displayVisitNumber} dari {totalVisits}
+              <div className="flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2 sm:px-2.5 py-1 text-xs font-medium text-gray-700 shadow-xs">
+                <span className="mr-1.5 sm:mr-2 text-[11px] text-gray-500 font-medium">
+                  <span className="hidden lg:inline">Kunjungan </span>
+                  <span className="font-semibold text-gray-900">{displayVisitNumber} dari {totalVisits}</span>
                 </span>
                 <button
                   type="button"
@@ -328,15 +328,6 @@ function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
                 </button>
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-              aria-label="Tutup modal"
-            >
-              <X className="h-5 w-5" />
-            </button>
           </div>
         </div>
 

@@ -29,24 +29,26 @@ export function ActionDeleteModal({
   isDeleting = false,
 }: ActionDeleteModalProps) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Konfirmasi Hapus">
-      <div className="flex flex-col space-y-6">
+    <Modal isOpen={isOpen} onClose={onClose} title="Konfirmasi Hapus" size="max-w-xs">
+      <div className="flex flex-col p-0 space-y-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-100">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100">
             <Trash2 className="h-5 w-5 text-red-600" />
           </div>
-          <p className="text-base font-medium text-gray-900">Hapus data ini?</p>
+          <p className="text-sm font-medium text-gray-900">Hapus data ini?</p>
         </div>
 
         {/* §16.1 / §17.3 Actions */}
-        <div className="flex justify-end space-x-3">
+        <div className="flex justify-end gap-2 pt-1">
           {/* §18.4 ease-in-out, §18.6 tombol hapus */}
           <Button
             id="delete-modal-tidak-btn"
             type="button"
             variant="outline"
+            size="sm"
             onClick={onClose}
             disabled={isDeleting}
+            className="text-xs"
           >
             <X className="h-4 w-4" />
             Tidak
@@ -57,9 +59,11 @@ export function ActionDeleteModal({
             id="delete-modal-hapus-btn"
             type="button"
             variant="danger"
+            size="sm"
             onClick={onConfirm}
             isLoading={isDeleting}
             loadingLabel="Menghapus..."
+            className="text-xs"
           >
             <Trash2 className="h-4 w-4" />
             Ya hapus

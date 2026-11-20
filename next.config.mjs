@@ -17,6 +17,15 @@ const nextConfig = {
   async headers() {
     return [
       {
+        source: "/sw.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           {
@@ -47,10 +56,20 @@ const nextConfig = {
 
 export default isProductionBuild
   ? withPWA({
-      dest: "public",
-      disable: false,
-      register: true,
-      skipWaiting: true,
-    })(nextConfig)
+    dest: "public",
+    disable: false,
+    register: false,
+    skipWaiting: true,
+    buildExcludes: [
+      /app-build-manifest\.json$/,
+      /\/uploads\/.*$/,
+      /\/audio\/.*$/,
+    ],
+    publicExcludes: [
+      "!noprecache/**/*",
+      "!uploads/**/*",
+      "!audio/**/*",
+    ],
+  })(nextConfig)
   : nextConfig;
 // Trigger dev server restart after prisma fix

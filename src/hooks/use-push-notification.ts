@@ -188,8 +188,7 @@ export function usePushNotification(): UsePushNotificationReturn {
         );
       }
 
-      // Tunggu hingga service worker mencapai status aktif dengan timeout guard dan fallback
-      let targetReg: ServiceWorkerRegistration = reg;
+      // Kirim sinyal lewati antrean jika ada Service Worker yang menunggu aktivasi
       if (reg.waiting) {
         try {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -198,29 +197,45 @@ export function usePushNotification(): UsePushNotificationReturn {
         }
       }
 
-      if (reg.active) {
-        targetReg = reg;
-      } else {
+      // Tunggu hingga service worker mencapai status aktif dengan jendela waktu tunggu yang wajar (15-20 detik)
+      let targetReg: ServiceWorkerRegistration | null = reg.active ? reg : null;
+
+      if (!targetReg) {
         try {
-          // Beri kesempatan Service Worker untuk aktif dengan batas waktu 4 detik
           const readyReg = await withTimeout(
             navigator.serviceWorker.ready,
-            4000,
-            'Service Worker ready timeout'
+            15000,
+            'Waktu aktivasi Service Worker habis.'
           );
-          if (readyReg) {
+          if (readyReg?.active) {
             targetReg = readyReg;
           }
         } catch {
-          // Mekanisme fallback penyelamat: jika ready timeout (misal di lingkungan dev
-          // akibat kegagalan precache aset lama), gunakan reg yang sudah terdaftar
-          // agar proses langganan push tetap dapat dicoba tanpa terputus
-          targetReg = reg;
+          // Penantian aktivasi melebihi batas waktu; JANGAN gunakan reg yang belum aktif sebagai fallback
+          targetReg = null;
         }
       }
 
-      if (!targetReg || !targetReg.pushManager) {
-        throw new Error('Service Worker belum siap atau fitur Push Notification tidak didukung oleh peramban ini.');
+      // Periksa kembali jika registration awal telah aktif selama proses penantian
+      if (!targetReg && reg.active) {
+        targetReg = reg;
+      }
+
+      // Validasi status aktif Service Worker sebelum melanjutkan ke pushManager.subscribe
+      if (!targetReg || !targetReg.active) {
+        setFeedback({
+          type: 'info',
+          text: 'Layanan notifikasi sistem perangkat sedang disiapkan oleh peramban. Silakan coba klik kembali dalam beberapa saat.',
+        });
+        return false;
+      }
+
+      if (!targetReg.pushManager) {
+        setFeedback({
+          type: 'error',
+          text: 'Fitur Push Notification tidak didukung oleh peramban ini.',
+        });
+        return false;
       }
 
       // 3. Daftarkan Push Subscription menggunakan objek registration aktif

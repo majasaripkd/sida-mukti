@@ -248,7 +248,7 @@ export function TambahKaderModal({
       hideCloseButton={true}
       closeOnBackdropClick={false}
       closeOnEsc={false}
-      size={showSuccessModal ? "sm" : "max-w-lg"}
+      size={showSuccessModal ? "max-w-xs" : "max-w-lg"}
       footer={
         showSuccessModal ? undefined : (
           <div className="flex justify-end gap-2.5">
@@ -280,7 +280,7 @@ export function TambahKaderModal({
     >
       {showSuccessModal ? (
         /* ── Pop-Up Sukses Tambah Data Kader ── */
-        <div className="flex flex-col items-center justify-center p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
             <CheckCircle2 className="h-8 w-8 stroke-[2]" />
           </div>

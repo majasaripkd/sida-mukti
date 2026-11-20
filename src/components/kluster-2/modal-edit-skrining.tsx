@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
-  X,
   ChevronLeft,
   ChevronRight,
   User,
@@ -15,6 +14,7 @@ import {
   HelpCircle,
   AlertTriangle,
   Lock,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -144,6 +144,9 @@ export function ModalEditSkrining({
   // Pop-up State 2: Perlindungan Perubahan Belum Disimpan (§6.1)
   const [confirmNavOpen, setConfirmNavOpen] = useState<boolean>(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
+
+  // Pop-up State 3: Konfirmasi Keberhasilan
+  const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
 
   const currentVisit = historyList[currentIndex];
   const hasData = historyList.length > 0 && Boolean(currentVisit);
@@ -284,6 +287,7 @@ export function ModalEditSkrining({
       setConfirmSaveOpen(false);
       setConfirmNavOpen(false);
       setPendingNavAction(null);
+      setShowSuccessModal(false);
     } else {
       setHistoryList([]);
       setCurrentIndex(0);
@@ -292,6 +296,7 @@ export function ModalEditSkrining({
       setConfirmSaveOpen(false);
       setConfirmNavOpen(false);
       setPendingNavAction(null);
+      setShowSuccessModal(false);
     }
   }, [isOpen, initialItem, fetchFormHistory]);
 
@@ -423,8 +428,8 @@ export function ModalEditSkrining({
       // 4. Perubahan hanya dianggap berhasil setelah backend memberikan respons success (§5.4)
       const data = await res.json();
       if (data.success) {
-        onSaved();
-        onClose();
+        setOriginalFields(formFields);
+        setShowSuccessModal(true);
       } else {
         throw new Error("Penyimpanan tidak berhasil dikonfirmasi oleh backend.");
       }
@@ -435,6 +440,12 @@ export function ModalEditSkrining({
     }
   };
 
+  const handleCloseSuccess = useCallback(() => {
+    setShowSuccessModal(false);
+    onClose();
+    onSaved();
+  }, [onClose, onSaved]);
+
   // Listener tombol Escape (_Global/03.md §18.1)
   useEffect(() => {
     if (!isOpen) return;
@@ -442,7 +453,9 @@ export function ModalEditSkrining({
     document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (confirmSaveOpen) {
+        if (showSuccessModal) {
+          handleCloseSuccess();
+        } else if (confirmSaveOpen) {
           handleSaveConfirmNo();
         } else if (confirmNavOpen) {
           handleNavConfirmNo();
@@ -456,7 +469,7 @@ export function ModalEditSkrining({
       document.body.style.overflow = originalOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, confirmSaveOpen, confirmNavOpen, handleAttemptClose]);
+  }, [isOpen, showSuccessModal, confirmSaveOpen, confirmNavOpen, handleAttemptClose, handleCloseSuccess]);
 
   if (!mounted || !isOpen || !initialItem) return null;
 
@@ -500,15 +513,18 @@ export function ModalEditSkrining({
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-edit-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) handleAttemptClose();
+        }}
       >
         <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-gray-200 transition-all">
           {/* Header Modal */}
-          <div className="flex flex-col gap-3 border-b px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center justify-between gap-2.5 border-b border-gray-100 px-4 py-3 sm:px-6 sm:py-4">
             {/* Kontrol Navigasi Induk: Dropdown Jenis Form Skrining pada SUDUT KIRI ATAS (§4.3, §4.4) */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <label
                 htmlFor="edit-form-select"
-                className="text-xs font-semibold text-gray-500 shrink-0"
+                className="hidden lg:inline text-xs font-semibold text-gray-500 shrink-0"
               >
                 Form Skrining:
               </label>
@@ -516,7 +532,7 @@ export function ModalEditSkrining({
                 id="edit-form-select"
                 value={selectedForm}
                 onChange={(e) => handleDropdownChange(e.target.value)}
-                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 shadow-xs focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 max-w-[175px] sm:max-w-none truncate"
                 aria-label="Pilih Jenis Form Skrining"
               >
                 {DROPDOWN_JENIS_FORM_K2.filter((opt) => {
@@ -540,11 +556,12 @@ export function ModalEditSkrining({
             </div>
 
             {/* Kontrol Navigasi Turunan: Pagination Kunjungan pada SUDUT KANAN ATAS (§4.1, §4.2, §4.4) */}
-            <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <div className="flex items-center gap-2 shrink-0">
               {totalVisits > 0 && (
-                <div className="flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700 shadow-xs">
-                  <span className="mr-2 text-[11px] text-gray-500 font-medium">
-                    Kunjungan {displayVisitNumber} dari {totalVisits}
+                <div className="flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2 sm:px-2.5 py-1 text-xs font-medium text-gray-700 shadow-xs">
+                  <span className="mr-1.5 sm:mr-2 text-[11px] text-gray-500 font-medium">
+                    <span className="hidden lg:inline">Kunjungan </span>
+                    <span className="font-semibold text-gray-900">{displayVisitNumber} dari {totalVisits}</span>
                   </span>
                   <button
                     type="button"
@@ -568,15 +585,6 @@ export function ModalEditSkrining({
                   </button>
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={handleAttemptClose}
-                className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                aria-label="Tutup modal"
-              >
-                <X className="h-5 w-5" />
-              </button>
             </div>
           </div>
 
@@ -745,7 +753,7 @@ export function ModalEditSkrining({
           aria-labelledby="confirm-save-title"
           aria-describedby="confirm-save-desc"
         >
-          <div className="relative w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-gray-200">
+          <div className="relative w-full max-w-xs rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-gray-200">
             <div className="flex items-center gap-3 mb-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
                 <HelpCircle className="h-5 w-5" />
@@ -759,7 +767,7 @@ export function ModalEditSkrining({
             </div>
 
             {/* Pesan Konfirmasi Wajib Sesuai Dokumen Spesifik §5.2 */}
-            <p id="confirm-save-desc" className="text-xs font-medium text-gray-700 leading-relaxed my-4">
+            <p id="confirm-save-desc" className="text-xs font-medium text-gray-700 leading-relaxed my-3">
               Yakin ingin mengubah data riwayat skrining ini?
             </p>
 
@@ -835,6 +843,42 @@ export function ModalEditSkrining({
               >
                 Ya
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up 3: Konfirmasi Keberhasilan */}
+      {showSuccessModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-md animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xs rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-gray-200 text-center animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex flex-col items-center justify-center space-y-3">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+                <CheckCircle2 className="h-8 w-8 stroke-[2]" />
+              </div>
+
+              <div className="space-y-1">
+                <h4 className="text-base font-bold text-gray-900">
+                  Hasil Skrining Telah Diperbarui
+                </h4>
+                <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
+                  Perubahan hasil skrining berhasil disimpan ke dalam sistem.
+                </p>
+              </div>
+
+              <div className="pt-2 w-full">
+                <Button
+                  type="button"
+                  onClick={handleCloseSuccess}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white w-full h-10 rounded-xl font-semibold text-xs shadow-sm"
+                >
+                  Tutup
+                </Button>
+              </div>
             </div>
           </div>
         </div>

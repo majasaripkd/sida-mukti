@@ -33,13 +33,12 @@ export function ActionEditModal({
   isSaveDisabled = false,
 }: ActionEditModalProps) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title}>
-      <div className="flex flex-col space-y-4">
-        {/* Form Content (Editable, Read-Only, Locked fields handled by children) */}
-        <div className="py-2">{children}</div>
-
-        {/* §17.2 Footer Actions — Simpan & Kembali di pojok kanan bawah */}
-        <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm pt-4 pb-1 border-t border-gray-100 flex justify-end space-x-3 mt-4 z-10">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      footer={
+        <div className="flex justify-end space-x-3">
           {/* §18.6 tombol kembali */}
           <Button
             id="edit-modal-kembali-btn"
@@ -64,7 +63,9 @@ export function ActionEditModal({
             Simpan
           </Button>
         </div>
-      </div>
+      }
+    >
+      <div className="py-2">{children}</div>
     </Modal>
   );
 }

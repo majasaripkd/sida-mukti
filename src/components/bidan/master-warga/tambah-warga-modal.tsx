@@ -406,14 +406,41 @@ export function TambahWargaModal({
       hideCloseButton={true}
       closeOnBackdropClick={false}
       closeOnEsc={false}
-      size={showSuccessModal ? "sm" : "max-w-2xl"}
+      size={showSuccessModal ? "max-w-xs" : "max-w-2xl"}
       className={cn(
         "transition-all duration-300 ease-in-out",
         showSuccessModal && "text-center"
       )}
+      footer={
+        !showSuccessModal ? (
+          <div className="flex justify-end space-x-3">
+            <Button
+              type="button"
+              id="tambah-warga-kembali-btn"
+              variant="outline"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
+              Kembali
+            </Button>
+
+            <Button
+              type="submit"
+              form="form-tambah-warga-bidan"
+              id="tambah-warga-simpan-btn"
+              variant="default"
+              disabled={isSaveDisabled}
+              isLoading={isSubmitting}
+              loadingLabel="Menyimpan..."
+            >
+              Simpan
+            </Button>
+          </div>
+        ) : undefined
+      }
     >
       {showSuccessModal ? (
-        <div className="flex flex-col items-center justify-center p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
             <CheckCircle2 className="h-8 w-8 stroke-[2]" />
           </div>
@@ -443,7 +470,7 @@ export function TambahWargaModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
+        <form id="form-tambah-warga-bidan" onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
           <div className="flex flex-col space-y-3.5">
             {/* Server Error Notice */}
             {serverError && (
@@ -796,30 +823,6 @@ export function TambahWargaModal({
                 Status medis dikelola secara eksklusif oleh <strong className="font-semibold">Kader di Meja Pendaftaran</strong>.
               </p>
             </div>
-          </div>
-
-          {/* §10.2 Tombol Form: Simpan dan Kembali di pojok kanan bawah */}
-          <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm pt-4 pb-1 border-t border-gray-100 flex justify-end space-x-3 mt-4 z-10">
-            <Button
-              type="button"
-              id="tambah-warga-kembali-btn"
-              variant="outline"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Kembali
-            </Button>
-
-            <Button
-              type="submit"
-              id="tambah-warga-simpan-btn"
-              variant="default"
-              disabled={isSaveDisabled}
-              isLoading={isSubmitting}
-              loadingLabel="Menyimpan..."
-            >
-              Simpan
-            </Button>
           </div>
         </form>
       )}

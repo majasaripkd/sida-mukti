@@ -1634,26 +1634,26 @@ export function QueueScreeningGate({
             }
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-card p-6 shadow-2xl border border-border/80 animate-in zoom-in-95 duration-200 text-center flex flex-col items-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 ring-8 ring-emerald-50 dark:ring-emerald-950/30 mb-4 animate-in zoom-in duration-300">
+          <div className="w-full max-w-xs rounded-2xl bg-card p-6 shadow-2xl border border-border/80 animate-in zoom-in-95 duration-200 text-center flex flex-col items-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 ring-8 ring-emerald-50 dark:ring-emerald-950/30 mb-3 animate-in zoom-in duration-300">
               <CheckCircle2 className="h-7 w-7 stroke-[2.2]" />
             </div>
             <h2
               id="save-success-modal-title"
-              className="text-lg font-bold text-foreground tracking-tight"
+              className="text-base font-bold text-foreground tracking-tight"
             >
               Data form tersimpan
             </h2>
-            <p className="mt-1.5 text-sm text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground leading-relaxed max-w-xs">
               Hasil skrining berhasil dicatat. Silakan klik tombol di bawah untuk kembali ke dashboard dan memanggil warga selanjutnya.
             </p>
-            <div className="mt-6 w-full">
+            <div className="mt-4 w-full">
               <Button
                 id="btn-tutup-sukses-skrining"
                 type="button"
                 autoFocus
                 onClick={handleRedirectToDashboard}
-                className="w-full font-medium py-2.5 rounded-xl shadow-xs"
+                className="w-full font-medium py-2 text-xs rounded-xl shadow-xs"
               >
                 Tutup
               </Button>

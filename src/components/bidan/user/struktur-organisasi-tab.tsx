@@ -1003,7 +1003,7 @@ export function StrukturOrganisasiTab({
         isOpen={deletingGroupIdx !== null}
         onClose={() => setDeletingGroupIdx(null)}
         title="Konfirmasi Hapus"
-        size="sm"
+        size="max-w-xs"
         hideCloseButton={true}
         closeOnBackdropClick={false}
         closeOnEsc={false}
@@ -1033,7 +1033,7 @@ export function StrukturOrganisasiTab({
           </div>
         }
       >
-        <div className="flex flex-col space-y-3 pt-1">
+        <div className="flex flex-col p-0 space-y-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
               <Trash2 className="h-5 w-5" />
@@ -1057,7 +1057,7 @@ export function StrukturOrganisasiTab({
         isOpen={deletingMember !== null}
         onClose={() => setDeletingMember(null)}
         title="Konfirmasi Hapus"
-        size="sm"
+        size="max-w-xs"
         hideCloseButton={true}
         closeOnBackdropClick={false}
         closeOnEsc={false}
@@ -1087,7 +1087,7 @@ export function StrukturOrganisasiTab({
           </div>
         }
       >
-        <div className="flex flex-col space-y-3 pt-1">
+        <div className="flex flex-col p-0 space-y-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
               <Trash2 className="h-5 w-5" />
@@ -1326,10 +1326,10 @@ export function StrukturOrganisasiTab({
         hideCloseButton={true}
         closeOnBackdropClick={false}
         closeOnEsc={false}
-        size="sm"
+        size="max-w-xs"
         className="text-center"
       >
-        <div className="flex flex-col items-center justify-center p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
             <CheckCircle2 className="h-8 w-8 stroke-[2]" />
           </div>

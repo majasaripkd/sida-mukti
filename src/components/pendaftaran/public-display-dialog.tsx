@@ -1,6 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  safeAbortController,
+} from '@/lib/fetch-client';
 import {
   Ticket,
   Tv,
@@ -126,28 +132,101 @@ export function PublicDisplayDialog({
     }
   }, []);
 
-  const loadPairings = useCallback(async () => {
+  const pollControllerRef = useRef<AbortController | null>(null);
+
+  const loadPairings = useCallback(async (isBackground = false) => {
+    if (isBackground) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    }
+    safeAbortController(pollControllerRef.current);
+    const controller = new AbortController();
+    pollControllerRef.current = controller;
+
     try {
-      const response = await fetch('/api/v1/public-display/pairings', {
+      const response = await fetchClient('/api/v1/public-display/pairings', {
         cache: 'no-store',
         credentials: 'same-origin',
+        retries: isBackground ? 0 : 1,
+        timeoutMs: 8_000,
+        signal: controller.signal,
+        errorContext: 'PublicDisplayDialog.loadPairings',
       });
       if (!response.ok) return;
       const items = await readResponse<PublicDisplayPairingStatus[]>(response);
+      if (controller.signal.aborted) return;
       setPairings(items);
 
       const activeCount = items.filter((p) => p.status === 'CONNECTED' || p.status === 'PAIRING').length;
       onActiveCountChange?.(activeCount);
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) return;
       // Polling fallback
+    } finally {
+      if (pollControllerRef.current === controller) {
+        pollControllerRef.current = null;
+      }
     }
   }, [onActiveCountChange]);
 
   useEffect(() => {
     if (!isOpen) return;
-    void loadPairings();
-    const interval = setInterval(loadPairings, 5000);
-    return () => clearInterval(interval);
+    let isMounted = true;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      clearTimer();
+      if (!isMounted) return;
+      const delay = typeof document !== 'undefined' && document.hidden ? 20_000 : 5_000;
+      timerId = setTimeout(async () => {
+        if (!isMounted) return;
+        await loadPairings(true);
+        if (isMounted) scheduleNext();
+      }, delay);
+    };
+
+    void loadPairings(false).then(() => {
+      if (isMounted) scheduleNext();
+    });
+
+    const handleVisibilityChange = () => {
+      if (!isMounted) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        clearTimer();
+        void loadPairings(true).then(() => {
+          if (isMounted) scheduleNext();
+        });
+      } else {
+        scheduleNext();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isMounted) return;
+      clearTimer();
+      void loadPairings(true).then(() => {
+        if (isMounted) scheduleNext();
+      });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      isMounted = false;
+      clearTimer();
+      safeAbortController(pollControllerRef.current);
+      pollControllerRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+    };
   }, [isOpen, loadPairings]);
 
   async function createPairing() {
@@ -156,12 +235,13 @@ export function PublicDisplayDialog({
     setCopied(false);
 
     try {
-      const response = await fetch('/api/v1/public-display/pairings', {
+      const response = await fetchClient('/api/v1/public-display/pairings', {
         body: JSON.stringify({ scope }),
         cache: 'no-store',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
+        errorContext: 'PublicDisplayDialog.createPairing',
       });
       const pairing = await readResponse<CreatedPublicDisplayPairing>(response);
       setCreatedPairing(pairing);
@@ -175,8 +255,14 @@ export function PublicDisplayDialog({
         return next;
       });
       await loadPairings();
-    } catch {
-      setError('Pairing layar publik tidak dapat dibuat.');
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          'Pairing layar publik tidak dapat dibuat.',
+          'PublicDisplayDialog.createPairing',
+        ),
+      );
     } finally {
       setIsWorking(false);
     }
@@ -187,7 +273,7 @@ export function PublicDisplayDialog({
     setError(null);
 
     try {
-      const response = await fetch(
+      const response = await fetchClient(
         `/api/v1/public-display/pairings/${encodeURIComponent(displayId)}`,
         {
           body: JSON.stringify({ action }),
@@ -195,6 +281,7 @@ export function PublicDisplayDialog({
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           method: 'PATCH',
+          errorContext: 'PublicDisplayDialog.changeConnection',
         }
       );
 
@@ -203,8 +290,14 @@ export function PublicDisplayDialog({
       }
 
       await loadPairings();
-    } catch {
-      setError('Status display tidak dapat diperbarui.');
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          'Status display tidak dapat diperbarui.',
+          'PublicDisplayDialog.changeConnection',
+        ),
+      );
     } finally {
       setIsWorking(false);
     }
@@ -215,12 +308,13 @@ export function PublicDisplayDialog({
     setError(null);
 
     try {
-      const response = await fetch(
+      const response = await fetchClient(
         `/api/v1/public-display/pairings/${encodeURIComponent(displayId)}`,
         {
           cache: 'no-store',
           credentials: 'same-origin',
           method: 'DELETE',
+          errorContext: 'PublicDisplayDialog.cancelPairing',
         }
       );
 
@@ -244,8 +338,14 @@ export function PublicDisplayDialog({
       });
 
       await loadPairings();
-    } catch {
-      setError('Pairing display tidak dapat diakhiri.');
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          'Pairing display tidak dapat diakhiri.',
+          'PublicDisplayDialog.cancelPairing',
+        ),
+      );
     } finally {
       setIsWorking(false);
     }
@@ -260,10 +360,11 @@ export function PublicDisplayDialog({
         ? `/api/v1/public-display/pairings?displayId=${encodeURIComponent(targetDisplayId)}`
         : '/api/v1/public-display/pairings';
 
-      const response = await fetch(url, {
+      const response = await fetchClient(url, {
         cache: 'no-store',
         credentials: 'same-origin',
         method: 'DELETE',
+        errorContext: 'PublicDisplayDialog.clearExpiredPairings',
       });
 
       if (!response.ok && response.status !== 204) {
@@ -301,8 +402,14 @@ export function PublicDisplayDialog({
       });
 
       await loadPairings();
-    } catch {
-      setError('Gagal menghapus riwayat pairing yang kedaluwarsa.');
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          'Gagal menghapus riwayat pairing yang kedaluwarsa.',
+          'PublicDisplayDialog.clearExpiredPairings',
+        ),
+      );
     } finally {
       setIsWorking(false);
     }

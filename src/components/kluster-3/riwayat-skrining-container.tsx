@@ -26,6 +26,19 @@ import { ModalPengingatSkrining } from "./modal-pengingat-skrining";
 import { ModalDetailSkrining } from "./modal-detail-skrining";
 import { ModalEditSkrining } from "./modal-edit-skrining";
 import { CardActions } from "@/components/ui/card-actions";
+import { TabNavigation } from "@/components/tab-navigation";
+import {
+  OperationalCardSkeleton,
+  OP_REVEAL_DELAY,
+  cardStaggerStyle,
+  revealStyle,
+} from "@/components/ui/stagger";
+import {
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  safeAbortController,
+} from "@/lib/fetch-client";
 import { isRecordBulanLalu, cn } from "@/lib/utils";
 import type { RiwayatSkriningK3Item, RiwayatSkriningK3Response } from "@/server/skrining";
 
@@ -63,6 +76,8 @@ export const PERIODE_K3_OPTIONS = [
   { value: "YTD", label: "YTD (Year-to-Date)" },
   { value: "SEMUA", label: "Semua" },
 ] as const;
+
+const MIN_MANUAL_REFRESH_SPIN_MS = 500;
 
 /**
  * Format timestamp ISO ke waktu WIB ("HH:mm WIB")
@@ -234,6 +249,27 @@ export function RiwayatSkriningKluster3Container() {
   isAnyModalOpenRef.current = isAnyModalOpen;
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const latestRequestIdRef = useRef<number>(0);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const consecutiveSilentErrorsRef = useRef<number>(0);
+
+  const clearRefreshTimer = useCallback(() => {
+    if (refreshTimerRef.current !== null) {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearRefreshTimer();
+      safeAbortController(abortControllerRef.current);
+      abortControllerRef.current = null;
+    };
+  }, [clearRefreshTimer]);
 
   // Infinite Scroll Sentinel
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -267,21 +303,49 @@ export function RiwayatSkriningKluster3Container() {
   // Fetch Data Function
   const fetchData = useCallback(
     async (currentPage = 1, append = false, isManualRefresh = false, isSilent = false) => {
-      if (isManualRefresh) setIsRefreshing(true);
-      else if (isSilent) {
+      if (isSilent && typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+
+      const requestId = ++latestRequestIdRef.current;
+      const refreshStartedAt = isManualRefresh ? Date.now() : 0;
+
+      if (isManualRefresh) {
+        clearRefreshTimer();
+        isRefreshingRef.current = true;
+        setIsRefreshing(true);
+      } else if (isSilent) {
         // Polling background diam-diam: jangan pernah memicu isLoading agar card tidak hilang / re-render spinner
-      } else if (currentPage === 1) setIsLoading(true);
-      else setIsLoadingMore(true);
+      } else {
+        if (!append) {
+          clearRefreshTimer();
+          if (isRefreshingRef.current) {
+            isRefreshingRef.current = false;
+            setIsRefreshing(false);
+          }
+        }
+        if (currentPage === 1 && !append) {
+          isLoadingRef.current = true;
+          setIsLoading(true);
+        } else {
+          isLoadingMoreRef.current = true;
+          setIsLoadingMore(true);
+        }
+      }
 
       const targetTab = activeTab;
 
-      // Batalkan request sebelumnya jika pergantian tab atau filter baru (non-append)
-      if (!append) {
-        if (abortControllerRef.current) {
-          abortControllerRef.current.abort();
-        }
-        abortControllerRef.current = new AbortController();
-      }
+      // Batalkan request sebelumnya agar tidak terjadi race condition saat pergantian tab, filter, atau refresh
+      safeAbortController(abortControllerRef.current);
+      const requestController = new AbortController();
+      abortControllerRef.current = requestController;
+
+      const isLatestActiveRequest = () =>
+        isMountedRef.current &&
+        latestRequestIdRef.current === requestId &&
+        abortControllerRef.current === requestController &&
+        !requestController.signal.aborted &&
+        activeTabRef.current === targetTab;
 
       try {
         const params = new URLSearchParams({
@@ -299,9 +363,12 @@ export function RiwayatSkriningKluster3Container() {
           if (tanggalSelesaiFilter) params.set("tanggal_selesai", tanggalSelesaiFilter);
         }
 
-        const res = await fetch(`/api/skrining/kluster-3/riwayat?${params.toString()}`, {
+        const res = await fetchClient(`/api/skrining/kluster-3/riwayat?${params.toString()}`, {
           cache: "no-store",
-          signal: !append ? abortControllerRef.current?.signal : undefined,
+          retries: isSilent ? 0 : 1,
+          timeoutMs: 12_000,
+          signal: requestController.signal,
+          errorContext: "RiwayatSkriningK3.fetchData",
         });
 
         if (!res.ok) {
@@ -310,8 +377,8 @@ export function RiwayatSkriningKluster3Container() {
 
         const data = (await res.json()) as RiwayatSkriningK3Response;
 
-        // Cegah race condition: abaikan jika pengguna telah berpindah tab
-        if (activeTabRef.current !== targetTab) {
+        // Cegah race condition: abaikan jika komponen unmount, dibatalkan, atau pindah tab
+        if (!isLatestActiveRequest()) {
           return;
         }
 
@@ -327,24 +394,72 @@ export function RiwayatSkriningKluster3Container() {
         setTotal(data.total);
         setHasMore(data.hasMore);
         setErrorMessage(null);
+        consecutiveSilentErrorsRef.current = 0;
       } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (!isLatestActiveRequest() || isAbortError(err)) {
+          return;
+        }
+        if (isSilent) {
+          consecutiveSilentErrorsRef.current += 1;
           return;
         }
         // Jangan tampilkan banner error ke user jika kegagalan terjadi saat polling diam-diam di background
-        if (!isSilent) {
-          setErrorMessage(err instanceof Error ? err.message : "Terjadi kesalahan saat memuat data.");
-        }
+        setErrorMessage(
+          getFriendlyErrorMessage(
+            err,
+            "Terjadi kesalahan saat memuat data.",
+            "RiwayatSkriningK3.fetchData",
+          ),
+        );
       } finally {
-        if (isManualRefresh) setIsRefreshing(false);
-        if (!isSilent) {
-          setIsLoading(false);
-          setIsLoadingMore(false);
+        const isCurrentActiveRequest = isLatestActiveRequest();
+        if (abortControllerRef.current === requestController) {
+          abortControllerRef.current = null;
+        }
+        if (isCurrentActiveRequest) {
+          if (!isSilent) {
+            isLoadingRef.current = false;
+            isLoadingMoreRef.current = false;
+            setIsLoading(false);
+            setIsLoadingMore(false);
+          }
+          if (isManualRefresh) {
+            const elapsedMs = Date.now() - refreshStartedAt;
+            const remainingSpinMs = Math.max(0, MIN_MANUAL_REFRESH_SPIN_MS - elapsedMs);
+            if (remainingSpinMs > 0) {
+              clearRefreshTimer();
+              refreshTimerRef.current = setTimeout(() => {
+                refreshTimerRef.current = null;
+                if (isMountedRef.current && latestRequestIdRef.current === requestId) {
+                  isRefreshingRef.current = false;
+                  setIsRefreshing(false);
+                }
+              }, remainingSpinMs);
+            } else {
+              isRefreshingRef.current = false;
+              setIsRefreshing(false);
+            }
+          }
         }
       }
     },
-    [activeTab, debouncedSearch, sasaranFilter, rwFilter, periodeFilter, tanggalSelesaiFilter, sortOrder]
+    [
+      activeTab,
+      clearRefreshTimer,
+      debouncedSearch,
+      sasaranFilter,
+      rwFilter,
+      periodeFilter,
+      tanggalSelesaiFilter,
+      sortOrder,
+    ]
   );
+
+  // Handler refresh manual agar posisi halaman selalu reset ke 1 sebelum memuat ulang
+  const handleManualRefresh = useCallback(() => {
+    pageRef.current = 1;
+    void fetchData(1, false, true);
+  }, [fetchData]);
 
   // Trigger fetch saat tab/filter berubah
   useEffect(() => {
@@ -355,28 +470,89 @@ export function RiwayatSkriningKluster3Container() {
   useEffect(() => {
     if (activeTab !== "riwayat-hari-ini") return;
 
-    const interval = setInterval(() => {
-      // Hanya lakukan polling background jika dokumen aktif, tidak ada modal terbuka,
-      // dan tidak sedang terjadi request fetch aktif lainnya.
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let isEffectActive = true;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const getPollDelay = () => {
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      const errCount = consecutiveSilentErrorsRef.current;
+      const baseOrBackoff =
+        errCount > 0 ? Math.min(5_000 * 2 ** (errCount - 1), 30_000) : 5_000;
+      return isHidden ? Math.max(baseOrBackoff, 20_000) : baseOrBackoff;
+    };
+
+    const runBackgroundSyncIfAllowed = async () => {
       if (
         typeof document !== "undefined" &&
         document.visibilityState === "visible" &&
+        (typeof navigator === "undefined" || navigator.onLine !== false) &&
         !isAnyModalOpenRef.current &&
         !isLoadingRef.current &&
         !isLoadingMoreRef.current &&
         !isRefreshingRef.current
       ) {
-        void fetchData(1, false, false, true); // isSilent = true
+        await fetchData(1, false, false, true); // isSilent = true
       }
-    }, 5000);
+    };
 
-    return () => clearInterval(interval);
+    const scheduleNext = () => {
+      clearTimer();
+      if (!isEffectActive) return;
+      timerId = setTimeout(async () => {
+        if (!isEffectActive) return;
+        await runBackgroundSyncIfAllowed();
+        if (isEffectActive) {
+          scheduleNext();
+        }
+      }, getPollDelay());
+    };
+
+    scheduleNext();
+
+    const handleVisibilityChange = () => {
+      if (!isEffectActive) return;
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        consecutiveSilentErrorsRef.current = 0;
+        clearTimer();
+        void runBackgroundSyncIfAllowed().then(() => {
+          if (isEffectActive) scheduleNext();
+        });
+      } else {
+        scheduleNext();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isEffectActive) return;
+      consecutiveSilentErrorsRef.current = 0;
+      clearTimer();
+      void runBackgroundSyncIfAllowed().then(() => {
+        if (isEffectActive) scheduleNext();
+      });
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
+
+    return () => {
+      isEffectActive = false;
+      clearTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
+    };
   }, [activeTab, fetchData]);
 
   // Infinite scroll observer (§6.3)
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !hasMore || isLoading || isLoadingMore) return;
+    if (!sentinel || !hasMore || isLoading || isLoadingMore || isRefreshing) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -386,7 +562,8 @@ export function RiwayatSkriningKluster3Container() {
           firstEntry.isIntersecting &&
           hasMore &&
           !isLoadingRef.current &&
-          !isLoadingMoreRef.current
+          !isLoadingMoreRef.current &&
+          !isRefreshingRef.current
         ) {
           pageRef.current += 1;
           void fetchData(pageRef.current, true);
@@ -397,14 +574,14 @@ export function RiwayatSkriningKluster3Container() {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, isLoading, isLoadingMore, fetchData]);
+  }, [hasMore, isLoading, isLoadingMore, isRefreshing, fetchData]);
 
   // Handler Aksi "Skrining" (§13.1, §13.2, §13.3)
   const handleAksiSkrining = async (item: RiwayatSkriningK3Item) => {
     try {
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/skrining/kluster-3/kewajiban?warga_id=${item.wargaId}&riwayat_pendaftaran_id=${item.id}`,
-        { cache: "no-store" }
+        { cache: "no-store", retries: 1, timeoutMs: 8_000, errorContext: "RiwayatSkriningK3.kewajiban" }
       );
       if (res.ok) {
         const data = await res.json();
@@ -475,42 +652,24 @@ export function RiwayatSkriningKluster3Container() {
   return (
     <div className="space-y-6">
       {/* 1. Navigation Tabs (§1.1, _Global/03.md §4.1, §5.4) */}
-      <div
-        role="tablist"
-        aria-label="Navigasi Riwayat Skrining Kluster 3"
-        className="flex w-full gap-2 overflow-x-auto border-b border-gray-200 pb-2 scrollbar-hide"
-      >
-        {RIWAYAT_SKRINING_K3_TABS.map((tab) => {
-          const isActive = tab.id === activeTab;
-          return (
-            <button
-              key={tab.id}
-              id={`tab-${tab.id}`}
-              role="tab"
-              type="button"
-              aria-selected={isActive}
-              aria-controls={`panel-${tab.id}`}
-              tabIndex={isActive ? 0 : -1}
-              onClick={() => {
-                if (tab.id !== activeTab) {
-                  setActiveTab(tab.id);
-                  setSortOrder("A-Z");
-                  setOpenDropdownId(null);
-                }
-              }}
-              className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-300 ease-in-out select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isActive
-                ? "bg-emerald-600 text-white font-medium shadow-xs"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <TabNavigation
+        activeTab={activeTab}
+        label="Navigasi Riwayat Skrining Kluster 3"
+        onTabChange={(id) => {
+          if (id !== activeTab) {
+            setActiveTab(id as RiwayatSkriningTabId);
+            setSortOrder("A-Z");
+            setOpenDropdownId(null);
+          }
+        }}
+        tabs={RIWAYAT_SKRINING_K3_TABS}
+      />
 
       {/* 2. Filter, Search & Sorting Bar (§5) */}
-      <div className="rounded-xl border bg-white p-3.5 shadow-sm space-y-2.5">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal rounded-xl border bg-white p-3.5 shadow-sm space-y-2.5"
+      >
         {activeTab === "arsip-k3" ? (
           <>
             {/* Baris 1: Kolom Pencarian & Tombol Aksi (Segarkan & Ekspor Excel) */}
@@ -561,7 +720,7 @@ export function RiwayatSkriningKluster3Container() {
                   size="sm"
                   onClick={() => {
                     setShowRefreshTooltip(false);
-                    fetchData(1, false, true);
+                    handleManualRefresh();
                   }}
                   disabled={isRefreshing}
                   onMouseEnter={() => setShowRefreshTooltip(true)}
@@ -898,21 +1057,37 @@ export function RiwayatSkriningKluster3Container() {
       )}
 
       {/* 5. Card View Utama (§6.1, §6.2, §6.3 & _Global/03.md §13.1, §13.2, §14.1, §15.2, §16.1) */}
-      <div key={activeTab} className="space-y-3 op-slide-fade min-h-[360px]">
-        <div className="flex items-center justify-between text-xs text-gray-500 px-1">
+      <div key={activeTab} className="space-y-3 min-h-[360px]">
+        <div
+          style={revealStyle(20)}
+          className="op-reveal flex items-center justify-between text-xs text-gray-500 px-1"
+        >
           <span>
             Menampilkan <strong className="text-gray-900">{items.length}</strong> dari{" "}
             <strong className="text-gray-900">{total}</strong> riwayat skrining
+            {isRefreshing && (
+              <Loader2
+                size={12}
+                className="inline animate-spin text-emerald-600 ml-1.5 align-middle"
+                aria-label="Menyinkronkan data"
+              />
+            )}
           </span>
         </div>
 
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border bg-white p-12 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-emerald-600 mb-2" />
-            <p className="text-xs text-gray-500">Memuat data riwayat skrining Kluster 3...</p>
-          </div>
+          <OperationalCardSkeleton
+            count={8}
+            bodyRows={3}
+            showFooter={true}
+            baseDelayMs={20}
+            gridClassName="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          />
         ) : items.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50/50 p-12 text-center">
+          <div
+            style={revealStyle(45)}
+            className="op-reveal flex flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50/50 p-12 text-center"
+          >
             <ClipboardList className="h-10 w-10 text-gray-400 mb-3" />
             <h3 className="text-sm font-semibold text-gray-900 mb-1">
               Tidak Ada Data Riwayat Skrining
@@ -925,15 +1100,21 @@ export function RiwayatSkriningKluster3Container() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {items.map((item) => {
+            {items.map((item, cardIdx) => {
               const cardId = item.hasilSkriningId || item.id;
               const isDropdownOpen = openDropdownId === cardId;
 
               return (
               <div
                 key={cardId}
+                style={cardStaggerStyle(cardIdx, {
+                  baseDelayMs: 30,
+                  stepMs: 32,
+                  maxDelayMs: 256,
+                  batchSize: 16,
+                })}
                 className={cn(
-                  "group relative flex flex-col justify-between rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-all hover:border-emerald-300 hover:shadow-md hover:z-20 focus-within:z-20",
+                  "op-reveal group relative flex flex-col justify-between rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-[border-color,box-shadow] duration-200 hover:border-emerald-300 hover:shadow-md hover:z-20 focus-within:z-20",
                   isDropdownOpen ? "z-30" : "z-0"
                 )}
               >

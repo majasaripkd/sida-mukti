@@ -15,6 +15,13 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { ModalSnapshotBelumTersedia } from "./modal-snapshot-belum-tersedia";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 export type KategoriLaporanUI = "K2" | "K3";
 export type JenisFileLaporanUI = "Tabel_Rekapitulasi" | "Data_Register";
@@ -130,25 +137,32 @@ export function ModalEksporExcel({
       return;
     }
 
-    let isMounted = true;
+    const controller = new AbortController();
     async function loadYears() {
       try {
-        const res = await fetch(`/api/v1/laporan/years?kategori=${kategori}`);
+        const res = await fetchClient(`/api/v1/laporan/years?kategori=${kategori}`, {
+          retries: 1,
+          timeoutMs: 12_000,
+          signal: controller.signal,
+          errorContext: "laporan/ekspor-excel-years",
+        });
         if (res.ok) {
-          const data = await res.json();
-          if (isMounted && Array.isArray(data.years) && data.years.length > 0) {
-            cachedAvailableYearsMap[kategori] = data.years;
-            setAvailableYearsState(data.years);
+          const data = await readJsonSafely<{ years?: number[] }>(res);
+          const years = Array.isArray(data?.years) ? data.years : [];
+          if (!controller.signal.aborted && years.length > 0) {
+            cachedAvailableYearsMap[kategori] = years;
+            setAvailableYearsState(years);
           }
         }
       } catch (e) {
+        if (isAbortError(e)) return;
         // Fallback tetap pada [currentYear]
       }
     }
     loadYears();
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, [kategori, propAvailableYears]);
 
@@ -226,18 +240,24 @@ export function ModalEksporExcel({
 
       // Pastikan data tahun selalu sinkron dengan database saat modal dibuka
       if (!propAvailableYears) {
-        let isMounted = true;
-        fetch(`/api/v1/laporan/years?kategori=${kategori}`)
-          .then((res) => (res.ok ? res.json() : null))
+        const controller = new AbortController();
+        fetchClient(`/api/v1/laporan/years?kategori=${kategori}`, {
+          retries: 1,
+          timeoutMs: 12_000,
+          signal: controller.signal,
+          errorContext: "laporan/ekspor-excel-years-open",
+        })
+          .then((res) => (res.ok ? readJsonSafely<{ years?: number[] }>(res) : null))
           .then((data) => {
-            if (isMounted && data && Array.isArray(data.years) && data.years.length > 0) {
-              cachedAvailableYearsMap[kategori] = data.years;
-              setAvailableYearsState(data.years);
+            const years = Array.isArray(data?.years) ? data.years : [];
+            if (!controller.signal.aborted && years.length > 0) {
+              cachedAvailableYearsMap[kategori] = years;
+              setAvailableYearsState(years);
             }
           })
           .catch(() => { });
         return () => {
-          isMounted = false;
+          controller.abort();
         };
       }
     }
@@ -307,9 +327,17 @@ export function ModalEksporExcel({
       const exportUrl = `/api/v1/laporan/export?${params.toString()}`;
 
       // Lakukan fetch untuk memeriksa status response sebelum trigger download
-      const response = await fetch(exportUrl);
+      const response = await fetchClient(exportUrl, {
+        retries: 1,
+        timeoutMs: 60_000,
+        errorContext: "laporan/ekspor-excel-download",
+      });
       if (!response.ok) {
-        const errJson = await response.json().catch(() => null);
+        const errJson = await readJsonSafely<{
+          snapshot_tersedia?: boolean;
+          error?: string;
+          message?: string;
+        }>(response);
         const isSnapshotMissing =
           errJson?.snapshot_tersedia === false ||
           errJson?.error?.includes("Snapshot periode") ||
@@ -325,9 +353,10 @@ export function ModalEksporExcel({
         }
 
         setErrorMessage(
-          errJson?.error ||
-          errJson?.message ||
-          `Gagal mengunduh file laporan (Status ${response.status}).`,
+          extractResponseErrorMessage(
+            errJson,
+            `Gagal mengunduh file laporan (Status ${response.status}).`,
+          ),
         );
         setIsDownloading(false);
         return;
@@ -355,9 +384,12 @@ export function ModalEksporExcel({
       handleClose();
     } catch (err: unknown) {
       console.warn("[ModalEksporExcel] Download notice:", err);
-      const msg = err instanceof Error ? err.message : String(err);
       setErrorMessage(
-        msg || "Terjadi kesalahan saat mengunduh laporan. Silakan coba kembali.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat mengunduh laporan. Silakan coba kembali.",
+          "laporan/ekspor-excel-download",
+        ),
       );
     } finally {
       clearProgressTimer();
@@ -372,19 +404,22 @@ export function ModalEksporExcel({
     setSnapshotModalError(null);
 
     try {
-      const res = await fetch("/api/v1/laporan/snapshot", {
+      const res = await fetchClient("/api/v1/laporan/snapshot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           bulan: bulanNum,
           tahun,
         }),
+        retries: 0,
+        timeoutMs: 45_000,
+        errorContext: "laporan/ekspor-excel-snapshot-create",
       });
 
-      const data = await res.json().catch(() => null);
+      const data = await readJsonSafely<{ error?: string; message?: string }>(res);
       if (!res.ok) {
         setSnapshotModalError(
-          data?.error || data?.message || "Gagal membentuk snapshot periode.",
+          extractResponseErrorMessage(data, "Gagal membentuk snapshot periode."),
         );
         setIsCreatingSnapshot(false);
         return;
@@ -396,9 +431,12 @@ export function ModalEksporExcel({
       await handleDownload();
     } catch (e: unknown) {
       console.warn("[ModalEksporExcel] Bentuk snapshot notice:", e);
-      const msg = e instanceof Error ? e.message : String(e);
       setSnapshotModalError(
-        msg || "Terjadi kesalahan saat membentuk snapshot.",
+        getFriendlyErrorMessage(
+          e,
+          "Terjadi kesalahan saat membentuk snapshot.",
+          "laporan/ekspor-excel-snapshot-create",
+        ),
       );
     } finally {
       setIsCreatingSnapshot(false);

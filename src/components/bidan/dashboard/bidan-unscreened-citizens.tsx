@@ -21,6 +21,7 @@ import type { WargaBelumSkriningItem } from '@/server/bidan-dashboard';
 import { CardGrid } from '@/components/ui/card-grid';
 import { DataCard } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { OP_REVEAL_DELAY, revealStyle } from '@/components/ui/stagger';
 import { cn, formatJenisKelamin } from '@/lib/utils';
 import {
   generateHtmlDokumenPdf,
@@ -390,7 +391,10 @@ export function BidanUnscreenedCitizens({
   return (
     <section aria-label="Daftar Warga Belum Melakukan Skrining" className="space-y-4">
       {/* ─── FITUR KONTROL DI ATAS CARD VIEW (§11 & §17.4) ─── */}
-      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs lg:flex-nowrap">
+      <div
+        style={revealStyle(210)}
+        className="op-reveal flex flex-col xl:flex-row xl:items-start justify-between gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs lg:flex-nowrap"
+      >
         {/* Sisi Kiri: Badge Indikator Jumlah Warga, Judul Dokumen, dan Subteks */}
         <div className="shrink-0 space-y-0.5">
           <h2 className="text-sm xl:text-base font-bold text-foreground flex items-center gap-2.5">
@@ -783,7 +787,8 @@ export function BidanUnscreenedCitizens({
         /* ZERO-STATE: Semua Warga Telah Skrining (§12, §16.3, & §17.5) */
         <div
           id="zero-state-all-screened"
-          className="flex flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/50 p-12 text-center shadow-xs"
+          style={revealStyle(255)}
+          className="op-reveal flex flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/50 p-12 text-center shadow-xs"
         >
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-3">
             <CheckCircle2 size={36} />
@@ -797,7 +802,10 @@ export function BidanUnscreenedCitizens({
         </div>
       ) : filteredAndSortedWarga.length === 0 ? (
         /* Zero state untuk hasil filter pencarian tidak ditemukan */
-        <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-10 text-center text-muted-foreground shadow-xs">
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.controls)}
+          className="op-reveal flex flex-col items-center justify-center rounded-xl border border-border bg-card p-10 text-center text-muted-foreground shadow-xs"
+        >
           <User size={36} className="text-muted-foreground/50 mb-2" />
           <p className="text-sm font-medium text-foreground">
             Tidak ada data warga yang sesuai
@@ -813,6 +821,8 @@ export function BidanUnscreenedCitizens({
             onLoadMore={handleLoadMore}
             isLoading={isLoadingMore}
             hasMore={hasMore}
+            baseDelayMs={245}
+            batchSize={16}
             className="w-full"
           >
             {visibleWarga.map((warga) => (

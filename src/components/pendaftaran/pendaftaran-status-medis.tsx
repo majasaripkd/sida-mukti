@@ -4,6 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 import { canUseStatusMedis, type FormEligible } from "@/lib/skrining";
 
 interface EligibilityState {
@@ -81,17 +87,28 @@ export function PendaftaranStatusMedis({ warga: initialWarga }: Readonly<Pendaft
     setIsSaving(true);
     setMessage(null);
     try {
-      const response = await fetch(`/api/warga/${selectedWarga.id}/status-medis`, {
+      const response = await fetchClient(`/api/warga/${selectedWarga.id}/status-medis`, {
         body: JSON.stringify({ status_medis: statusMedis || null }),
         headers: { "Content-Type": "application/json" },
         method: "PATCH",
+        errorContext: "PendaftaranStatusMedis.saveStatusMedis",
       });
-      const payload = (await response.json()) as StatusMedisResponse & { message?: string };
-      if (!response.ok) throw new Error(payload.message ?? "Status medis tidak dapat diperbarui.");
+      const payload = await readJsonSafely<StatusMedisResponse & { message?: string; error?: string }>(response);
+      if (!response.ok || !payload) {
+        throw new Error(
+          extractResponseErrorMessage(payload, "Status medis tidak dapat diperbarui."),
+        );
+      }
       setWarga((current) => current.map((item) => item.id === payload.warga.id ? { ...item, ...payload.warga, eligibility: payload.eligibility } : item));
       setMessage("Status medis berhasil diperbarui.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Status medis tidak dapat diperbarui.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Status medis tidak dapat diperbarui.",
+          "PendaftaranStatusMedis.saveStatusMedis",
+        ),
+      );
     } finally {
       setIsSaving(false);
     }
@@ -102,16 +119,27 @@ export function PendaftaranStatusMedis({ warga: initialWarga }: Readonly<Pendaft
     setIsAllocating(true);
     setMessage(null);
     try {
-      const response = await fetch("/api/queue/registration/allocation", {
+      const response = await fetchClient("/api/queue/registration/allocation", {
         body: JSON.stringify({ idempotencyKey: newIdempotencyKey(), wargaId: selectedWarga.id }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        errorContext: "PendaftaranStatusMedis.registerResident",
       });
-      const payload = (await response.json()) as QueueReceiptAllocation & { message?: string };
-      if (!response.ok) throw new Error(payload.message ?? "Nomor antrean tidak dapat dialokasikan.");
+      const payload = await readJsonSafely<QueueReceiptAllocation & { message?: string; error?: string }>(response);
+      if (!response.ok || !payload) {
+        throw new Error(
+          extractResponseErrorMessage(payload, "Nomor antrean tidak dapat dialokasikan."),
+        );
+      }
       setReceipt(payload);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Nomor antrean tidak dapat dialokasikan.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Nomor antrean tidak dapat dialokasikan.",
+          "PendaftaranStatusMedis.registerResident",
+        ),
+      );
     } finally {
       setIsAllocating(false);
     }
@@ -121,14 +149,27 @@ export function PendaftaranStatusMedis({ warga: initialWarga }: Readonly<Pendaft
     if (!receipt) return;
     setIsConfirming(true);
     try {
-      const response = await fetch(`/api/queue/registration/${receipt.allocationId}/confirm`, { method: "POST" });
-      const payload = (await response.json()) as { message?: string; receiptNumber?: string };
-      if (!response.ok) throw new Error(payload.message ?? "Antrean tidak dapat dikonfirmasi.");
+      const response = await fetchClient(`/api/queue/registration/${receipt.allocationId}/confirm`, {
+        method: "POST",
+        errorContext: "PendaftaranStatusMedis.confirmReceipt",
+      });
+      const payload = await readJsonSafely<{ message?: string; error?: string; receiptNumber?: string }>(response);
+      if (!response.ok) {
+        throw new Error(
+          extractResponseErrorMessage(payload, "Antrean tidak dapat dikonfirmasi."),
+        );
+      }
       if (shouldPrint) window.print();
       setReceipt(null);
-      setMessage(`Antrean ${payload.receiptNumber ?? receipt.receiptNumber} telah terdaftar dengan status Menunggu.`);
+      setMessage(`Antrean ${payload?.receiptNumber ?? receipt.receiptNumber} telah terdaftar dengan status Menunggu.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Antrean tidak dapat dikonfirmasi.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Antrean tidak dapat dikonfirmasi.",
+          "PendaftaranStatusMedis.confirmReceipt",
+        ),
+      );
     } finally {
       setIsConfirming(false);
     }

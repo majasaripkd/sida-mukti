@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useCallback, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { cardStaggerStyle } from "./stagger";
 
 interface CardGridProps {
   /**
@@ -17,6 +18,12 @@ interface CardGridProps {
 
   /** Apakah sudah tidak ada data lagi yang bisa dimuat */
   hasMore?: boolean;
+
+  /** Jeda awal sebelum kartu pertama muncul (ms) */
+  baseDelayMs?: number;
+
+  /** Ukuran batch per halaman untuk pembatasan jeda infinite scroll */
+  batchSize?: number;
 
   children: React.ReactNode;
   className?: string;
@@ -43,6 +50,8 @@ export function CardGrid({
   onLoadMore,
   isLoading = false,
   hasMore = true,
+  baseDelayMs,
+  batchSize,
   children,
   className,
 }: CardGridProps) {
@@ -78,19 +87,49 @@ export function CardGrid({
     setPrevIsLoading(isLoading);
   }, [isLoading]);
 
-  // §18.7 Animated List: inject animationIndex into DataCard children
+  // §18.7 Animated List: inject animationIndex ke komponen React maupun elemen DOM biasa
   const childrenWithIndex = React.Children.map(children, (child, index) => {
-    if (React.isValidElement(child)) {
-      // Only inject if the child is a React component (not a native DOM element like div/span)
-      // This prevents the animationIndex prop from being passed to HTML elements and causing React warnings
-      const isReactComponent = typeof child.type !== "string";
-      if (isReactComponent) {
-        return React.cloneElement(child as React.ReactElement<{ animationIndex?: number }>, {
-          animationIndex: index,
-        });
-      }
+    if (!React.isValidElement(child)) {
+      return child;
     }
-    return child;
+
+    const isReactComponent = typeof child.type !== "string";
+    if (isReactComponent) {
+      return React.cloneElement(
+        child as React.ReactElement<{
+          animationIndex?: number;
+          animationBaseDelay?: number;
+          animationBatchSize?: number;
+        }>,
+        {
+          animationIndex: index,
+          ...(baseDelayMs !== undefined ? { animationBaseDelay: baseDelayMs } : {}),
+          ...(batchSize !== undefined ? { animationBatchSize: batchSize } : {}),
+        }
+      );
+    }
+
+    const elProps = child.props as {
+      className?: string;
+      style?: React.CSSProperties;
+    };
+
+    return React.cloneElement(
+      child as React.ReactElement<{
+        className?: string;
+        style?: React.CSSProperties;
+      }>,
+      {
+        className: cn(elProps.className, "op-reveal"),
+        style: {
+          ...elProps.style,
+          ...cardStaggerStyle(index, {
+            baseDelayMs: baseDelayMs ?? 0,
+            batchSize: batchSize ?? 16,
+          }),
+        },
+      }
+    );
   });
 
   return (

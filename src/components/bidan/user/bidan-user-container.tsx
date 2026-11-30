@@ -73,7 +73,7 @@ export function BidanUserContainer({
 
       {/* Konten Halaman Terpadu Berbasis TabPanel */}
       <div className="min-h-[400px]">
-        <div key={activeTab} className="op-slide-fade">
+        <div key={activeTab}>
           {/* TAB 1: DATA KADER */}
           {activeTab === "data-kader" && (
             <DataKaderTab initialKaderList={initialKaderList} />

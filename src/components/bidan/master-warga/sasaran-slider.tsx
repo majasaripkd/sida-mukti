@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CountUpNumber } from "@/components/ui/count-up-number";
+import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import type { JumlahSasaranIndividu } from "@/server/data";
 
 export interface SasaranConfigItem {
@@ -178,7 +179,10 @@ export function SasaranSlider({
   return (
     <div className={cn("flex flex-col space-y-3", className)}>
       {/* ── Header Slider: Title + Navigation Controls ── */}
-      <div className="flex items-center justify-between">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.tabs)}
+        className="op-reveal flex items-center justify-between"
+      >
         <div className="flex items-center space-x-2">
           <h2 className="text-base font-semibold text-gray-900 tracking-tight">
             Sasaran Individu
@@ -254,17 +258,18 @@ export function SasaranSlider({
           "grid-cols-2 md:grid-cols-4",
         )}
       >
-        {visibleItems.map((item) => {
+        {visibleItems.map((item, idx) => {
           const count = counts[item.key] ?? 0;
           const isSelected = selectedSasaran === item.key;
           const IconComponent = item.icon;
 
           return (
             <div
-              key={item.key}
+              key={`${currentPage}-${item.key}`}
               role="button"
               tabIndex={0}
               id={`sasaran-card-${item.key.toLowerCase().replace(/\s+/g, "-")}`}
+              style={revealStyle(OP_REVEAL_DELAY.statsBase + idx * OP_REVEAL_DELAY.statsStep)}
               onClick={() => {
                 if (onSelectSasaran) {
                   onSelectSasaran(isSelected ? undefined : item.key);
@@ -282,8 +287,8 @@ export function SasaranSlider({
                 // Persegi panjang dengan sudut membulat rounded-2xl (§2.1)
                 // Dimensi fluid dan tinggi seragam per baris (§2.1)
                 // Perataan tengah penuh vertikal dan horizontal
-                "group relative flex flex-col items-center justify-center text-center p-4 rounded-2xl cursor-pointer select-none gap-2",
-                "min-h-[110px] h-full border transition-all duration-300 ease-in-out",
+                "op-reveal group relative flex flex-col items-center justify-center text-center p-4 rounded-2xl cursor-pointer select-none gap-2",
+                "min-h-[110px] h-full border transition-[transform,box-shadow,border-color,background-color] duration-300 ease-in-out",
                 // Base background and border
                 isSelected
                   ? "bg-green-50/60 border-green-600 shadow-[0_0_0_2px_rgba(22,163,74,0.25)]"

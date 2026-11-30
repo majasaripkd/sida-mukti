@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { updateLayananKesehatanSchema } from "@/lib/validations/schema";
 import { cn } from "@/lib/utils";
 import type { layanan_kesehatan } from "@prisma/client";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface LayananKesehatanEditModalProps {
   isOpen: boolean;
@@ -133,7 +134,7 @@ export function LayananKesehatanEditModal({
       }
     } catch (err) {
       // §2.4 point 4: Mempertahankan draft dan menampilkan feedback error
-      const msg = err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan data.";
+      const msg = getFriendlyErrorMessage(err, "Terjadi kesalahan saat menyimpan data.", "bidan/layanan/edit-modal");
       setErrorMessage(msg);
     } finally {
       setIsSaving(false);

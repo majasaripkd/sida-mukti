@@ -13,6 +13,7 @@ import { JadwalSection } from "@/components/landing/jadwal-section";
 import { HubungiKamiSection } from "@/components/landing/hubungi-kami-section";
 import { LandingFooter } from "@/components/landing/landing-footer";
 import { LandingStickyActionBar } from "@/components/landing/landing-sticky-action-bar";
+import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type { layanan_kesehatan, dokumentasi_beranda } from "@prisma/client";
 import type { BerandaStats } from "@/lib/validations/schema";
 import type { KaderOrganogramItem } from "@/server/kader";
@@ -72,23 +73,37 @@ export function LandingContent({
   React.useEffect(() => {
     let isFetching = false;
     let lastFetchTime = 0;
+    let isMounted = true;
+    let controller: AbortController | null = null;
 
     const fetchFreshLayanan = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const now = Date.now();
       // Throttle 2 detik untuk menghindari pemanggilan ganda jika event focus dan visibilitychange terpicu bersamaan
       if (now - lastFetchTime < 2000 || isFetching) return;
       isFetching = true;
       lastFetchTime = now;
+      safeAbortController(controller);
+      controller = new AbortController();
 
       try {
-        const res = await fetch("/api/bidan/layanan/kesehatan", { cache: "no-store" });
+        const res = await fetchClient("/api/bidan/layanan/kesehatan", {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: "LandingContent.fetchFreshLayanan",
+        });
+        if (!res.ok) return;
         const json = await res.json();
-        if (json?.success && Array.isArray(json.data)) {
+        if (isMounted && !controller.signal.aborted && json?.success && Array.isArray(json.data)) {
           setServicesList(json.data);
         }
       } catch (err) {
-        console.warn("Failed to fetch updated layanan kesehatan on screen focus/visibility change:", err);
+        if (!isAbortError(err)) {
+          console.warn("Gagal sinkronisasi layanan kesehatan saat fokus kembali:", err);
+        }
       } finally {
         isFetching = false;
       }
@@ -96,13 +111,19 @@ export function LandingContent({
 
     const handleVisibilityChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshLayanan();
+        void fetchFreshLayanan();
       }
     };
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshLayanan();
+        void fetchFreshLayanan();
+      }
+    };
+
+    const handleOnline = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshLayanan();
       }
     };
 
@@ -115,18 +136,22 @@ export function LandingContent({
         );
       } else {
         if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          fetchFreshLayanan();
+          void fetchFreshLayanan();
         }
       }
     };
 
     window.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleFocus);
+    window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
 
     return () => {
+      isMounted = false;
+      safeAbortController(controller);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
     };
   }, []);
@@ -140,17 +165,32 @@ export function LandingContent({
 
   React.useEffect(() => {
     let pollInterval: NodeJS.Timeout | null = null;
+    let isMounted = true;
+    let controller: AbortController | null = null;
 
     const fetchFreshJadwal = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      safeAbortController(controller);
+      controller = new AbortController();
+
       try {
-        const res = await fetch("/api/v1/landing/jadwal", { cache: "no-store" });
+        const res = await fetchClient("/api/v1/landing/jadwal", {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: "LandingContent.fetchFreshJadwal",
+        });
+        if (!res.ok) return;
         const json = await res.json();
-        if (json?.success && Array.isArray(json.data)) {
+        if (isMounted && !controller.signal.aborted && json?.success && Array.isArray(json.data)) {
           setJadwalList(json.data);
         }
       } catch (err) {
-        console.warn("Failed to fetch updated jadwal on sync event:", err);
+        if (!isAbortError(err)) {
+          console.warn("Gagal sinkronisasi jadwal posyandu:", err);
+        }
       }
     };
 
@@ -169,26 +209,33 @@ export function LandingContent({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        fetchFreshJadwal();
+        void fetchFreshJadwal();
         startPolling();
       } else {
         stopPolling();
       }
     };
 
+    const handleOnline = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshJadwal();
+      }
+    };
+
     const handleJadwalUpdate = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshJadwal();
+        void fetchFreshJadwal();
       }
     };
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === "sida_mukti_jadwal_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshJadwal();
+        void fetchFreshJadwal();
       }
     };
 
     window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
     window.addEventListener("storage", handleStorage);
 
@@ -198,8 +245,11 @@ export function LandingContent({
     }
 
     return () => {
+      isMounted = false;
       stopPolling();
+      safeAbortController(controller);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
       window.removeEventListener("storage", handleStorage);
     };
@@ -214,17 +264,32 @@ export function LandingContent({
 
   React.useEffect(() => {
     let pollInterval: NodeJS.Timeout | null = null;
+    let isMounted = true;
+    let controller: AbortController | null = null;
 
     const fetchFreshDokumentasi = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      safeAbortController(controller);
+      controller = new AbortController();
+
       try {
-        const res = await fetch("/api/v1/landing/dokumentasi", { cache: "no-store" });
+        const res = await fetchClient("/api/v1/landing/dokumentasi", {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: "LandingContent.fetchFreshDokumentasi",
+        });
+        if (!res.ok) return;
         const json = await res.json();
-        if (json?.success && Array.isArray(json.data)) {
+        if (isMounted && !controller.signal.aborted && json?.success && Array.isArray(json.data)) {
           setDokumentasiList(json.data);
         }
       } catch (err) {
-        console.warn("Failed to fetch updated dokumentasi on sync event:", err);
+        if (!isAbortError(err)) {
+          console.warn("Gagal sinkronisasi dokumentasi beranda:", err);
+        }
       }
     };
 
@@ -243,10 +308,16 @@ export function LandingContent({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        fetchFreshDokumentasi();
+        void fetchFreshDokumentasi();
         startPolling();
       } else {
         stopPolling();
+      }
+    };
+
+    const handleOnline = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshDokumentasi();
       }
     };
 
@@ -263,18 +334,19 @@ export function LandingContent({
         });
       } else {
         if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          fetchFreshDokumentasi();
+          void fetchFreshDokumentasi();
         }
       }
     };
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === "sida_mukti_dokumentasi_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshDokumentasi();
+        void fetchFreshDokumentasi();
       }
     };
 
     window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
     window.addEventListener("storage", handleStorage);
 
@@ -284,8 +356,11 @@ export function LandingContent({
     }
 
     return () => {
+      isMounted = false;
       stopPolling();
+      safeAbortController(controller);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
       window.removeEventListener("storage", handleStorage);
     };
@@ -300,17 +375,32 @@ export function LandingContent({
 
   React.useEffect(() => {
     let pollInterval: NodeJS.Timeout | null = null;
+    let isMounted = true;
+    let controller: AbortController | null = null;
 
     const fetchFreshBidanKontak = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      safeAbortController(controller);
+      controller = new AbortController();
+
       try {
-        const res = await fetch("/api/v1/landing/kontak", { cache: "no-store" });
+        const res = await fetchClient("/api/v1/landing/kontak", {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: "LandingContent.fetchFreshBidanKontak",
+        });
+        if (!res.ok) return;
         const json = await res.json();
-        if (json?.success && json.data) {
+        if (isMounted && !controller.signal.aborted && json?.success && json.data) {
           setBidanKontakData(json.data);
         }
       } catch (err) {
-        console.warn("Failed to fetch updated bidan kontak on sync event:", err);
+        if (!isAbortError(err)) {
+          console.warn("Gagal sinkronisasi kontak bidan:", err);
+        }
       }
     };
 
@@ -329,26 +419,33 @@ export function LandingContent({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        fetchFreshBidanKontak();
+        void fetchFreshBidanKontak();
         startPolling();
       } else {
         stopPolling();
       }
     };
 
+    const handleOnline = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshBidanKontak();
+      }
+    };
+
     const handleBidanUpdate = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshBidanKontak();
+        void fetchFreshBidanKontak();
       }
     };
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === "sida_mukti_bidan_sync_ts" && typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchFreshBidanKontak();
+        void fetchFreshBidanKontak();
       }
     };
 
     window.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
     window.addEventListener("storage", handleStorage);
 
@@ -358,8 +455,11 @@ export function LandingContent({
     }
 
     return () => {
+      isMounted = false;
       stopPolling();
+      safeAbortController(controller);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
       window.removeEventListener("storage", handleStorage);
     };

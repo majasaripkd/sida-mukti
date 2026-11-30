@@ -29,6 +29,12 @@ import {
   Compass,
   type LucideIcon,
 } from "lucide-react";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -870,14 +876,19 @@ export function DownloadSasaranModal({
         rw: selectedRw,
         format: "xlsx",
       });
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/bidan/master-warga/download-sasaran?${params.toString()}`,
-        { cache: "no-store" }
+        {
+          cache: "no-store",
+          retries: 1,
+          timeoutMs: 45_000,
+          errorContext: "bidan/download-sasaran-xlsx",
+        }
       );
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
+        const json = await readJsonSafely<{ error?: string; message?: string }>(res);
         throw new Error(
-          json.error || `Gagal mengunduh file (Status ${res.status}).`
+          extractResponseErrorMessage(json, `Gagal mengunduh file (Status ${res.status}).`)
         );
       }
       const blob = await res.blob();
@@ -899,9 +910,11 @@ export function DownloadSasaranModal({
     } catch (err) {
       console.error("[DownloadSasaran] Excel Error:", err);
       setDownloadError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat mengunduh file Excel."
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat mengunduh file Excel.",
+          "bidan/download-sasaran-xlsx"
+        )
       );
     } finally {
       setIsDownloading(false);
@@ -922,19 +935,38 @@ export function DownloadSasaranModal({
         format: "json",
       });
 
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/bidan/master-warga/download-sasaran?${params.toString()}`,
-        { cache: "no-store" }
+        {
+          cache: "no-store",
+          retries: 1,
+          timeoutMs: 45_000,
+          errorContext: "bidan/download-sasaran-pdf",
+        }
       );
       if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
+        const errJson = await readJsonSafely<{ error?: string; message?: string }>(res);
         throw new Error(
-          errJson.error || `Gagal mengambil data (Status ${res.status}).`
+          extractResponseErrorMessage(errJson, `Gagal mengambil data (Status ${res.status}).`)
         );
       }
-      const json = await res.json();
-      if (!json.success)
-        throw new Error(json.error || "Gagal memuat data warga.");
+      const json = await readJsonSafely<{
+        success?: boolean;
+        error?: string;
+        message?: string;
+        data?: Array<{
+          nama: string;
+          nik: string;
+          jenis_kelamin: string;
+          rt_rw: string;
+          domisili?: string;
+          no_kk: string;
+          tanggal_lahir: string;
+          status_keaktifan_warga: string;
+        }>;
+      }>(res);
+      if (!json?.success || !Array.isArray(json.data))
+        throw new Error(extractResponseErrorMessage(json, "Gagal memuat data warga."));
 
       const wargaList: Array<{
         nama: string;
@@ -1134,9 +1166,11 @@ export function DownloadSasaranModal({
     } catch (err) {
       console.error("[DownloadSasaran] PDF Error:", err);
       setDownloadError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat mengunduh file PDF."
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat mengunduh file PDF.",
+          "bidan/download-sasaran-pdf"
+        )
       );
     } finally {
       setIsDownloading(false);

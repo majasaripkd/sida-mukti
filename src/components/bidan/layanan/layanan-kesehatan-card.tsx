@@ -4,11 +4,13 @@ import React, { useState } from "react";
 import { Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getServiceOutlineIcon } from "@/components/landing/service-cards";
+import { cardStaggerStyle } from "@/components/ui/stagger";
 import type { layanan_kesehatan } from "@prisma/client";
 
 interface LayananKesehatanCardProps {
   item: layanan_kesehatan;
   focusIndex: number; // 1-based index (1, 2, 3, 4)
+  animationIndex?: number;
   hasUnsavedDraft?: boolean;
   onEdit: (item: layanan_kesehatan) => void;
 }
@@ -33,6 +35,7 @@ const FOCUS_TAGS: Record<string, string> = {
 export function LayananKesehatanCard({
   item,
   focusIndex,
+  animationIndex = 0,
   hasUnsavedDraft = false,
   onEdit,
 }: LayananKesehatanCardProps) {
@@ -43,8 +46,9 @@ export function LayananKesehatanCard({
 
   return (
     <div
+      style={cardStaggerStyle(animationIndex, { baseDelayMs: 95, stepMs: 45, maxDelayMs: 220 })}
       className={cn(
-        "group relative flex flex-col justify-between h-full rounded-2xl bg-card p-5 sm:p-6",
+        "op-reveal group relative flex flex-col justify-between h-full rounded-2xl bg-card p-5 sm:p-6",
         "border border-border/80 shadow-xs",
         "transition-[box-shadow,transform,border-color,background-color] duration-300 ease-in-out",
         // §18.7 Magic Bento hover hijau daun segar & soft-shadow

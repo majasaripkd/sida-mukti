@@ -3,12 +3,47 @@
 import React from "react";
 import { Clock, Megaphone, Stethoscope, Users } from "lucide-react";
 import type { QueueCategorySnapshot } from "@/types/queue";
+import { CountUpNumber } from "@/components/ui/count-up-number";
+import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 interface KartuRincianAntreanProps {
   categories?: QueueCategorySnapshot[];
+  isLoading?: boolean;
 }
 
-export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAntreanProps>) {
+export function KartuRincianAntrean({
+  categories = [],
+  isLoading = false,
+}: Readonly<KartuRincianAntreanProps>) {
+  if (isLoading) {
+    return (
+      <section aria-label="Memuat Kartu Rincian Antrean" aria-busy="true" className="space-y-4">
+        <div style={skeletonStaggerStyle(0)} className="skeleton-stagger space-y-2">
+          <div className="h-6 w-48 rounded shimmer-soft" />
+          <div className="h-4 w-72 rounded shimmer-soft" />
+        </div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              style={skeletonStaggerStyle(40 + idx * 45)}
+              className="skeleton-stagger rounded-2xl border border-border bg-card p-5 md:p-6 shadow-sm space-y-5"
+            >
+              <div className="flex items-center gap-2 border-b border-border/60 pb-4">
+                <div className="h-8 w-8 rounded-lg shimmer-soft" />
+                <div className="h-5 w-36 rounded shimmer-soft" />
+              </div>
+              <div className="h-24 rounded-xl shimmer-soft" />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="h-20 rounded-xl shimmer-soft" />
+                <div className="h-20 rounded-xl shimmer-soft" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
   const kluster2 = categories.find((c) => c.category === "KLUSTER_2");
   const kluster3 = categories.find((c) => c.category === "KLUSTER_3");
 
@@ -41,7 +76,10 @@ export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAn
 
   return (
     <section aria-labelledby="kartu-rincian-heading" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.controls)}
+        className="op-reveal flex flex-wrap items-center justify-between gap-2"
+      >
         <div>
           <h2
             id="kartu-rincian-heading"
@@ -56,7 +94,7 @@ export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAn
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {cards.map((card) => {
+        {cards.map((card, cardIdx) => {
           const activeFormatted = card.data?.formattedActiveQueueNumber ?? "—";
           const isCalling = Boolean(card.data?.formattedActiveQueueNumber);
           const totalQueue = card.data?.totalQueue ?? 0;
@@ -66,7 +104,8 @@ export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAn
             <article
               key={card.id}
               id={card.id}
-              className={`relative overflow-hidden rounded-2xl border bg-card p-4 sm:p-5 md:p-6 shadow-sm transition-all duration-200 hover:shadow-md ${card.borderAccent}`}
+              style={revealStyle(165 + cardIdx * 50)}
+              className={`op-reveal relative overflow-hidden rounded-2xl border bg-card p-4 sm:p-5 md:p-6 shadow-sm transition-[box-shadow,border-color] duration-200 hover:shadow-md ${card.borderAccent}`}
             >
               {/* Header Kartu Kluster */}
               <div className="flex items-center gap-3 border-b border-border/60 pb-4">
@@ -130,7 +169,7 @@ export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAn
                     id={card.totalId}
                     className="mt-1.5 text-center text-xl font-bold tracking-tight text-foreground md:text-2xl"
                   >
-                    {totalQueue}
+                    <CountUpNumber target={totalQueue} duration={900} />
                   </p>
                   <p className="mt-0.5 text-center text-[10px] leading-tight text-muted-foreground sm:text-xs sm:leading-normal">
                     Terdaftar hari ini
@@ -146,7 +185,7 @@ export function KartuRincianAntrean({ categories = [] }: Readonly<KartuRincianAn
                     id={card.waitingId}
                     className="mt-1.5 text-center text-xl font-bold tracking-tight text-amber-700 md:text-2xl"
                   >
-                    {waitingQueue}
+                    <CountUpNumber target={waitingQueue} duration={900} />
                   </p>
                   <p className="mt-0.5 text-center text-[10px] leading-tight text-muted-foreground sm:text-xs sm:leading-normal">
                     {waitingQueue === 0 ? "Tidak ada antrean menunggu" : "Dalam antrean"}

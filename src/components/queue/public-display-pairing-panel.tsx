@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { fetchClient, getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 import {
   type CreatedPublicDisplayPairing,
@@ -31,17 +32,25 @@ export function PublicDisplayPairingPanel() {
   const [error, setError] = useState<string | null>(null);
 
   const loadPairings = useCallback(async () => {
-    const response = await fetch("/api/v1/public-display/pairings", {
+    const response = await fetchClient("/api/v1/public-display/pairings", {
       cache: "no-store",
-      credentials: "same-origin"
+      credentials: "same-origin",
+      retries: 1,
+      errorContext: "PublicDisplayPairingPanel.loadPairings",
     });
     const items = await readResponse<PublicDisplayPairingStatus[]>(response);
     setPairings(items);
   }, []);
 
   useEffect(() => {
-    void loadPairings().catch(() => {
-      setError("Daftar pairing display belum dapat dimuat.");
+    void loadPairings().catch((err) => {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          "Daftar pairing display belum dapat dimuat.",
+          "PublicDisplayPairingPanel.init",
+        ),
+      );
     });
   }, [loadPairings]);
 
@@ -50,18 +59,25 @@ export function PublicDisplayPairingPanel() {
     setError(null);
 
     try {
-      const response = await fetch("/api/v1/public-display/pairings", {
+      const response = await fetchClient("/api/v1/public-display/pairings", {
         body: JSON.stringify({ scope }),
         cache: "no-store",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        method: "POST"
+        method: "POST",
+        errorContext: "PublicDisplayPairingPanel.createPairing",
       });
       const pairing = await readResponse<CreatedPublicDisplayPairing>(response);
       setCreatedPairing(pairing);
       await loadPairings();
-    } catch {
-      setError("Pairing display tidak dapat dibuat.");
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          "Pairing display tidak dapat dibuat.",
+          "PublicDisplayPairingPanel.createPairing",
+        ),
+      );
     } finally {
       setIsWorking(false);
     }
@@ -72,24 +88,31 @@ export function PublicDisplayPairingPanel() {
     setError(null);
 
     try {
-      const response = await fetch(
+      const response = await fetchClient(
         `/api/v1/public-display/pairings/${encodeURIComponent(displayId)}`,
         {
           body: JSON.stringify({ action }),
           cache: "no-store",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          method: "PATCH"
+          method: "PATCH",
+          errorContext: "PublicDisplayPairingPanel.changeConnection",
         }
       );
 
       if (!response.ok && response.status !== 204) {
-        throw new Error("Unable to update display.");
+        throw new Error("Status display tidak dapat diperbarui.");
       }
 
       await loadPairings();
-    } catch {
-      setError("Status display tidak dapat diperbarui.");
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          "Status display tidak dapat diperbarui.",
+          "PublicDisplayPairingPanel.changeConnection",
+        ),
+      );
     } finally {
       setIsWorking(false);
     }
@@ -100,22 +123,29 @@ export function PublicDisplayPairingPanel() {
     setError(null);
 
     try {
-      const response = await fetch(
+      const response = await fetchClient(
         `/api/v1/public-display/pairings/${encodeURIComponent(displayId)}`,
         {
           cache: "no-store",
           credentials: "same-origin",
-          method: "DELETE"
+          method: "DELETE",
+          errorContext: "PublicDisplayPairingPanel.cancelPairing",
         }
       );
 
       if (!response.ok && response.status !== 204) {
-        throw new Error("Unable to cancel display pairing.");
+        throw new Error("Pairing display tidak dapat diakhiri.");
       }
 
       await loadPairings();
-    } catch {
-      setError("Pairing display tidak dapat diakhiri.");
+    } catch (err) {
+      setError(
+        getFriendlyErrorMessage(
+          err,
+          "Pairing display tidak dapat diakhiri.",
+          "PublicDisplayPairingPanel.cancelPairing",
+        ),
+      );
     } finally {
       setIsWorking(false);
     }

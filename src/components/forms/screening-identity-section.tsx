@@ -8,6 +8,12 @@ import { Input } from "@/components/ui/input";
 import { cn, formatJenisKelamin, formatStatusPernikahan } from "@/lib/utils";
 import { saveScreeningIdentityDraft } from "@/lib/screening-draft";
 import type { QueueCategory } from "@/types/queue";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 export interface ScreeningIdentity {
   jenisKelamin: string;
@@ -116,21 +122,32 @@ export function ScreeningIdentitySection({
     setIsSaving(true);
     setMessage(null);
     try {
-      const response = await fetch(`/api/queue/${queueId}/identity`, {
+      const response = await fetchClient(`/api/queue/${queueId}/identity`, {
         body: JSON.stringify({ category, ...payload }),
         headers: { "Content-Type": "application/json" },
         method: "PATCH",
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "screening-identity/save",
       });
-      const body = (await response.json()) as { identity?: OptionalIdentityValues; message?: string };
-      if (!response.ok || !body.identity) {
-        throw new Error(body.message ?? "Data identitas tidak dapat diperbarui.");
+      const body = await readJsonSafely<{ identity?: OptionalIdentityValues; message?: string; error?: string }>(response);
+      if (!response.ok || !body?.identity) {
+        throw new Error(
+          extractResponseErrorMessage(body, "Data identitas tidak dapat diperbarui."),
+        );
       }
 
       setIdentity((current) => ({ ...current, ...body.identity }));
       setDraft((current) => ({ ...current, ...body.identity }));
       saveScreeningIdentityDraft(queueId, body.identity);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Data identitas tidak dapat diperbarui.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Data identitas tidak dapat diperbarui.",
+          "screening-identity/save",
+        ),
+      );
     } finally {
       setIsSaving(false);
     }

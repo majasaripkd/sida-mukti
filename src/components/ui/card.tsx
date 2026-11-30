@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { cn, formatJenisKelamin } from "@/lib/utils";
 import { UserRound } from "lucide-react";
 import { CardActions, CardActionConfig } from "./card-actions";
 import { NikSementaraBadge } from "./nik-sementara-badge";
+import { cardStaggerStyle } from "./stagger";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -68,6 +69,15 @@ export interface DataCardProps {
    * Digunakan untuk stagger delay animasi masuk.
    */
   animationIndex?: number;
+
+  /** Jeda awal sebelum kartu pertama muncul (ms) */
+  animationBaseDelay?: number;
+
+  /** Ukuran batch per halaman untuk pembatasan jeda infinite scroll */
+  animationBatchSize?: number;
+
+  /** Style inline opsional untuk kartu */
+  style?: React.CSSProperties;
 
   /** Flag penanda warga telah didaftarkan ke antrean */
   isRegistered?: boolean;
@@ -258,6 +268,9 @@ export function DataCard({
   onClick,
   onNameClick,
   animationIndex = 0,
+  animationBaseDelay = 0,
+  animationBatchSize = 16,
+  style,
   isRegistered = false,
   status,
   uniformTextSize = false,
@@ -292,30 +305,6 @@ export function DataCard({
 
   const avatarGender = resolveAvatarGender(entityType, fields);
 
-  // §18.7 Animated List — visibility-triggered entrance
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          // Stagger delay: 50ms per item index (capped at 400ms)
-          const delay = Math.min(animationIndex * 50, 400);
-          setTimeout(() => setVisible(true), delay);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.05 }
-    );
-    observer.observe(el);
-
-    return () => observer.disconnect();
-  }, [animationIndex]);
-
   // Semua field yang akan tampil di area body bawah header (NIK, JK, RT/RW + extra)
   const bodyFields: CardFieldConfig[] = [
     ...(nikField ? [nikField] : []),
@@ -328,7 +317,6 @@ export function DataCard({
 
   return (
     <div
-      ref={cardRef}
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={onClick}
@@ -342,18 +330,22 @@ export function DataCard({
           }
           : undefined
       }
+      style={{
+        ...cardStaggerStyle(animationIndex, {
+          baseDelayMs: animationBaseDelay,
+          batchSize: animationBatchSize,
+        }),
+        ...style,
+      }}
       className={cn(
-        // §18.7 Animated List entrance: slide-up + fade-in
-        "transition-all ease-in-out",
-        visible
-          ? "opacity-100 translate-y-0 duration-500"
-          : "opacity-0 translate-y-4 duration-0",
+        // §18.7 Animated List entrance: slide-up + fade-in seragam (backwards agar hover transform bebas)
+        "op-reveal",
         // Base card style
         "group relative flex flex-col rounded-2xl bg-white",
         "border border-gray-100/80 shadow-sm",
         isClickable && "cursor-pointer select-none",
-        // §18.4 ease-in-out on hover/focus/active/disabled, 300ms (scope to visual props so grid resize is fluid)
-        "transition-[box-shadow,transform,border-color,background-color] duration-300 ease-in-out",
+        // §18.4 ease-in-out on hover/focus/active/disabled, 300ms (visual + opacity selaras)
+        "transition-[box-shadow,transform,border-color,background-color,opacity] duration-300 ease-in-out",
         // §18.7 Magic Bento hover — glow hijau daun segar
         "hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)]",
         "hover:-translate-y-1 hover:z-10",

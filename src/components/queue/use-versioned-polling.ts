@@ -1,6 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getFriendlyErrorMessage,
+  isAbortError,
+  isNetworkError,
+  NetworkRequestError,
+  RequestTimeoutError,
+  safeAbortController,
+} from "@/lib/fetch-client";
 
 /**
  * Explicit HTTP-polling contract:
@@ -53,42 +61,15 @@ export interface VersionedPollingState<T> {
 }
 
 function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error("Synchronization request failed.");
-}
-
-function isAbortError(error: unknown): boolean {
-  if (!error) return false;
-  if (typeof error === "object") {
-    const err = error as { name?: string; message?: string };
-    if (err.name === "AbortError") {
-      return true;
-    }
-    if (
-      typeof err.message === "string" &&
-      (err.message.includes("aborted") ||
-        err.message.includes("AbortError") ||
-        err.message.includes("signal is aborted"))
-    ) {
-      return true;
-    }
+  if (isNetworkError(error)) {
+    const msg = getFriendlyErrorMessage(
+      error,
+      "Sinkronisasi data terputus.",
+      "useVersionedPolling",
+    );
+    return new NetworkRequestError(msg, error);
   }
-  if (typeof error === "string") {
-    return error.includes("aborted") || error.includes("AbortError");
-  }
-  return false;
-}
-
-function safeAbortController(controller: AbortController | null | undefined): void {
-  if (!controller) {
-    return;
-  }
-  try {
-    if (!controller.signal.aborted) {
-      controller.abort();
-    }
-  } catch {
-    // Silently ignore cancellation errors if abort throws
-  }
+  return error instanceof Error ? error : new Error("Sinkronisasi data gagal.");
 }
 
 function isNewerVersion(candidate: string, current: string | null): boolean {
@@ -192,6 +173,20 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
         return;
       }
 
+      // Saat browser offline, tunda request ke jaringan dan tunggu event 'online' atau pengecekan berkala
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOnline(false);
+        setIsLoading(false);
+        setIsReconnecting(dataRef.current !== null);
+        const isBackgroundOffline = typeof document !== "undefined" && document.hidden;
+        schedulePoll(
+          isBackgroundOffline
+            ? BACKGROUND_POLLING_INTERVAL_MS
+            : QUEUE_HTTP_POLLING_POLICY.retry.maximumDelayMs,
+        );
+        return;
+      }
+
       inFlightRef.current = true;
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -250,6 +245,7 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
           }
 
           retryAttemptRef.current = 0;
+          setIsOnline(true);
           setError(null);
           setIsLoading(false);
           setIsReconnecting(false);
@@ -271,18 +267,23 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
           if (
             !isMountedRef.current ||
             !enabledRef.current ||
-            (controller.signal.aborted && !didTimeOut)
+            ((controller.signal.aborted || isAbortError(caughtError)) && !didTimeOut)
           ) {
             return;
           }
 
-          const nextError = toError(caughtError);
+          const effectiveError =
+            didTimeOut && isAbortError(caughtError)
+              ? new RequestTimeoutError(undefined, caughtError)
+              : caughtError;
+
+          const nextError = toError(effectiveError);
           setError(nextError);
           setIsLoading(false);
 
-          if (isTerminalErrorRef.current?.(caughtError)) {
+          if (isTerminalErrorRef.current?.(effectiveError)) {
             setIsReconnecting(false);
-            onTerminalErrorRef.current?.(caughtError);
+            onTerminalErrorRef.current?.(effectiveError);
             return;
           }
 

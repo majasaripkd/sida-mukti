@@ -12,6 +12,7 @@ import { PublicDisplayDialog } from './pendaftaran/public-display-dialog';
 import { AudioConfigDialog } from './queue/audio-config-dialog';
 import { useAudioEnabled } from '@/hooks/use-audio-enabled';
 import { PushNotificationControl } from './bidan/push-notification-control';
+import { fetchClient, isAbortError, normalizeClientError, safeAbortController } from '@/lib/fetch-client';
 
 
 /**
@@ -253,28 +254,98 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     if (!isBidan) return;
 
     let isMounted = true;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+    let consecutiveErrors = 0;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const getPollDelay = () => {
+      const base = consecutiveErrors > 0 ? Math.min(10_000 * 2 ** (consecutiveErrors - 1), 30_000) : 10_000;
+      return typeof document !== 'undefined' && document.hidden ? Math.max(base, 30_000) : base;
+    };
+
     const fetchNotifications = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      safeAbortController(controller);
+      controller = new AbortController();
+
       try {
-        const res = await fetch('/api/bidan/notifikasi', {
+        const res = await fetchClient('/api/bidan/notifikasi', {
           cache: 'no-store',
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: 'TopHeader.fetchNotifications',
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          consecutiveErrors += 1;
+          return;
+        }
         const data = await res.json();
-        if (isMounted && data) {
+        if (isMounted && !controller.signal.aborted && data) {
+          consecutiveErrors = 0;
           setUnreadCount(data.unreadCount ?? 0);
           setNotifications(data.items ?? []);
         }
       } catch {
-        // Silent catch for notification polling
+        // Silent catch for background notification polling
+        consecutiveErrors += 1;
       }
     };
 
-    fetchNotifications();
-    const notifInterval = setInterval(fetchNotifications, 10000);
+    const scheduleNext = () => {
+      clearTimer();
+      if (!isMounted) return;
+      timerId = setTimeout(async () => {
+        if (!isMounted) return;
+        await fetchNotifications();
+        if (isMounted) scheduleNext();
+      }, getPollDelay());
+    };
+
+    void fetchNotifications().then(() => {
+      if (isMounted) scheduleNext();
+    });
+
+    const handleVisibilityChange = () => {
+      if (!isMounted) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        consecutiveErrors = 0;
+        clearTimer();
+        void fetchNotifications().then(() => {
+          if (isMounted) scheduleNext();
+        });
+      } else {
+        scheduleNext();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isMounted) return;
+      consecutiveErrors = 0;
+      clearTimer();
+      void fetchNotifications().then(() => {
+        if (isMounted) scheduleNext();
+      });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       isMounted = false;
-      clearInterval(notifInterval);
+      clearTimer();
+      safeAbortController(controller);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, [isBidan]);
 
@@ -292,28 +363,98 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     if (!showPublicDisplay) return;
 
     let isMounted = true;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+    let consecutiveErrors = 0;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const getPollDelay = () => {
+      const base = consecutiveErrors > 0 ? Math.min(10_000 * 2 ** (consecutiveErrors - 1), 30_000) : 10_000;
+      return typeof document !== 'undefined' && document.hidden ? Math.max(base, 30_000) : base;
+    };
+
     const fetchActiveDisplays = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      safeAbortController(controller);
+      controller = new AbortController();
+
       try {
-        const res = await fetch('/api/v1/public-display/pairings', {
+        const res = await fetchClient('/api/v1/public-display/pairings', {
           cache: 'no-store',
+          retries: 0,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: 'TopHeader.fetchActiveDisplays',
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          consecutiveErrors += 1;
+          return;
+        }
         const items = (await res.json()) as Array<{ status: string }>;
-        if (isMounted && Array.isArray(items)) {
+        if (isMounted && !controller.signal.aborted && Array.isArray(items)) {
+          consecutiveErrors = 0;
           const count = items.filter((p) => p.status === 'CONNECTED' || p.status === 'PAIRING').length;
           setActiveDisplayCount(count);
         }
       } catch {
         // Silent catch for background display polling
+        consecutiveErrors += 1;
       }
     };
 
-    fetchActiveDisplays();
-    const interval = setInterval(fetchActiveDisplays, 10000);
+    const scheduleNext = () => {
+      clearTimer();
+      if (!isMounted) return;
+      timerId = setTimeout(async () => {
+        if (!isMounted) return;
+        await fetchActiveDisplays();
+        if (isMounted) scheduleNext();
+      }, getPollDelay());
+    };
+
+    void fetchActiveDisplays().then(() => {
+      if (isMounted) scheduleNext();
+    });
+
+    const handleVisibilityChange = () => {
+      if (!isMounted) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        consecutiveErrors = 0;
+        clearTimer();
+        void fetchActiveDisplays().then(() => {
+          if (isMounted) scheduleNext();
+        });
+      } else {
+        scheduleNext();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isMounted) return;
+      consecutiveErrors = 0;
+      clearTimer();
+      void fetchActiveDisplays().then(() => {
+        if (isMounted) scheduleNext();
+      });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      clearTimer();
+      safeAbortController(controller);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, [showPublicDisplay]);
 
@@ -373,16 +514,27 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     try {
       const res = await fetch('/api/bidan/notifikasi', {
         method: 'DELETE',
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(15_000)
+            : undefined,
       });
       if (res.ok) {
         setNotifications([]);
         setUnreadCount(0);
         setIsDeleteModalOpen(false);
       } else {
-        console.error('Failed to delete notifications');
+        console.warn('[TopHeader.deleteNotifications] HTTP', res.status);
       }
     } catch (err) {
-      console.error('Error deleting notifications:', err);
+      if (!isAbortError(err)) {
+        const normalized = normalizeClientError(
+          err,
+          'Gagal menghapus notifikasi.',
+          'TopHeader.deleteNotifications',
+        );
+        console.warn('[TopHeader.deleteNotifications]', normalized.message);
+      }
     } finally {
       setIsDeletingNotif(false);
     }
@@ -399,8 +551,9 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
       );
 
       try {
-        await fetch('/api/bidan/notifikasi', {
+        await fetchClient('/api/bidan/notifikasi', {
           method: 'PATCH',
+          errorContext: 'TopHeader.markNotificationsRead',
         });
       } catch (err) {
         console.warn('Failed to update status_baca:', err);
@@ -492,10 +645,10 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
                       <Printer size={15} className="text-muted-foreground group-hover:text-foreground" />
                       <span
                         className={`absolute -top-0.5 -right-0.5 flex h-2 w-2 rounded-full ring-1 ring-background ${printerStatus === 'connected'
-                            ? 'bg-emerald-500 animate-pulse'
-                            : printerStatus === 'connecting'
-                              ? 'bg-amber-500 animate-ping'
-                              : 'bg-slate-400'
+                          ? 'bg-emerald-500 animate-pulse'
+                          : printerStatus === 'connecting'
+                            ? 'bg-amber-500 animate-ping'
+                            : 'bg-slate-400'
                           }`}
                       />
                     </div>
@@ -733,24 +886,23 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
               {isNotifOpen && (
                 <div
                   id="notifikasi-dropdown"
-                  className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-xl border border-border bg-background p-3 shadow-xl z-50 animate-in fade-in-50 zoom-in-95 duration-150"
+                  className="absolute right-[-1.5rem] sm:right-0 top-full mt-2 w-[calc(100vw-1.75rem)] max-w-80 sm:w-96 sm:max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3 shadow-xl z-50 animate-in fade-in-50 zoom-in-95 duration-150"
                 >
-                  <div className="flex items-center justify-between border-b pb-2 mb-2">
+                  <div className="flex items-center justify-between gap-2 border-b pb-2 mb-2 whitespace-nowrap">
                     <span className="font-semibold text-sm text-foreground">Pemberitahuan</span>
-                    <button
-                      type="button"
-                      id="btn-hapus-semua-notifikasi"
-                      aria-label="Hapus semua notifikasi"
-                      title="Hapus semua notifikasi"
-                      onClick={() => setIsDeleteModalOpen(true)}
-                      className="rounded-md p-1.5 text-muted-foreground transition-all duration-200 hover:bg-destructive/10 hover:text-destructive active:scale-95 cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  <div className="mb-2 pb-2 border-b border-border/50">
-                    <PushNotificationControl />
+                    <span className="flex items-center gap-2 shrink-0">
+                      <PushNotificationControl />
+                      <button
+                        type="button"
+                        id="btn-hapus-semua-notifikasi"
+                        aria-label="Hapus semua notifikasi"
+                        title="Hapus semua notifikasi"
+                        onClick={() => setIsDeleteModalOpen(true)}
+                        className="rounded-md p-1.5 text-muted-foreground transition-all duration-200 hover:bg-destructive/10 hover:text-destructive active:scale-95 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </span>
                   </div>
 
                   <div className="max-h-80 overflow-y-auto space-y-2">

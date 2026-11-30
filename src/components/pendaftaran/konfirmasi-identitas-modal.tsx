@@ -15,6 +15,7 @@ import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { cn, formatJenisKelamin } from "@/lib/utils";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 import { updateStatusMedisAction } from "@/server/actions";
 import type { WargaWithDerived } from "@/server/data";
 
@@ -182,7 +183,11 @@ export function KonfirmasiIdentitasModal({
     } catch (error) {
       console.error("Error updating status medis:", error);
       setStatusMedisErrorMessage(
-        error instanceof Error ? error.message : "Gagal memperbarui status medis.",
+        getFriendlyErrorMessage(
+          error,
+          "Gagal memperbarui status medis.",
+          "KonfirmasiIdentitasModal.handleStatusMedisChange",
+        ),
       );
       setSelectedStatusMedis(currentWarga.status_medis ?? "Tidak ada");
     } finally {

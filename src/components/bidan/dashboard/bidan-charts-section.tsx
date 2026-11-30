@@ -4,6 +4,7 @@ import { useState, useRef, useCallback } from 'react';
 import { TrendingUp, BarChart3, Users } from 'lucide-react';
 import type { TrenKehadiranBulanan, KehadiranPerRw } from '@/server/bidan-dashboard';
 import { ALL_SASARAN_K2, ALL_SASARAN_K3 } from '@/lib/skrining';
+import { revealStyle } from '@/components/ui/stagger';
 
 interface BidanChartsSectionProps {
   trenKehadiran: TrenKehadiranBulanan[];
@@ -119,7 +120,8 @@ export function BidanChartsSection({
       {/* ─── KARTU GRAFIK KIRI: Tren Kehadiran Tahun Berjalan (Multi-line Chart) (§6 & §8.1) ─── */}
       <article
         ref={leftCardRef}
-        className="relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-all duration-300 ease-in-out hover:shadow-md"
+        style={revealStyle(150)}
+        className="op-reveal relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:shadow-md"
         onMouseLeave={() => {
           setHoveredMonthIdx(null);
           setActiveTooltip(null);
@@ -369,7 +371,8 @@ export function BidanChartsSection({
       {/* ─── KARTU GRAFIK KANAN: Kehadiran Berdasarkan RW Bulan Berjalan (Grouped Bar Chart) (§7 & §8.1) ─── */}
       <article
         ref={rightCardRef}
-        className="relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-all duration-300 ease-in-out hover:shadow-md"
+        style={revealStyle(205)}
+        className="op-reveal relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:shadow-md"
         onMouseLeave={() => {
           setHoveredRwKey(null);
           setActiveTooltip(null);

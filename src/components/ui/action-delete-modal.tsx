@@ -3,7 +3,7 @@
 import React from "react";
 import { Modal } from "./modal";
 import { Button } from "./button";
-import { Trash2, X } from "lucide-react";
+import { Trash2 } from "lucide-react";
 
 interface ActionDeleteModalProps {
   isOpen: boolean;
@@ -29,7 +29,15 @@ export function ActionDeleteModal({
   isDeleting = false,
 }: ActionDeleteModalProps) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Konfirmasi Hapus" size="max-w-xs">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Konfirmasi Hapus"
+      size="max-w-xs"
+      hideCloseButton={true}
+      closeOnBackdropClick={false}
+      closeOnEsc={false}
+    >
       <div className="flex flex-col p-0 space-y-3">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100">
@@ -50,7 +58,6 @@ export function ActionDeleteModal({
             disabled={isDeleting}
             className="text-xs"
           >
-            <X className="h-4 w-4" />
             Tidak
           </Button>
 
@@ -65,7 +72,6 @@ export function ActionDeleteModal({
             loadingLabel="Menghapus..."
             className="text-xs"
           >
-            <Trash2 className="h-4 w-4" />
             Ya hapus
           </Button>
         </div>

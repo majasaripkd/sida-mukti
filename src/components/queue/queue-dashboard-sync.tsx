@@ -14,11 +14,15 @@ import { CollapsibleStatSection } from "./collapsible-stat-section";
 import { DashboardSyncControl } from "./dashboard-sync-control";
 import { useVersionedPolling } from "./use-versioned-polling";
 import { usePendaftaranSync } from "@/components/pendaftaran/pendaftaran-sync-provider";
+import { fetchClient } from "@/lib/fetch-client";
 
 async function fetchDashboardSnapshot(signal: AbortSignal): Promise<QueueDashboardSynchronizationSnapshot> {
-  const response = await fetch("/api/queue/snapshot", {
+  const response = await fetchClient("/api/queue/snapshot", {
     cache: "no-store",
     credentials: "same-origin",
+    retries: 0,
+    timeoutMs: 10_000,
+    errorContext: "QueueDashboardSync.snapshot",
     signal
   });
 
@@ -92,14 +96,14 @@ export function QueueDashboardSync() {
 
         {/* ─── 4 STAT CARD OPERASIONAL ANTREAN (§4) ─── */}
         <CollapsibleStatSection>
-          <PendaftaranStatCards statCards={data?.statCards} />
+          <PendaftaranStatCards statCards={data?.statCards} isLoading={!data && isLoading} />
         </CollapsibleStatSection>
 
         {/* ─── KARTU RINCIAN ANTREAN KLUSTER 2 & 3 (§5) ─── */}
-        <KartuRincianAntrean categories={data?.categories} />
+        <KartuRincianAntrean categories={data?.categories} isLoading={!data && isLoading} />
 
         {/* ─── GRAFIK TREN ANTREAN (§6) ─── */}
-        <GrafikTrenAntrean trendData={data?.trendAntrean} />
+        <GrafikTrenAntrean trendData={data?.trendAntrean} isLoading={!data && isLoading} />
       </div>
     </MenuPage>
   );

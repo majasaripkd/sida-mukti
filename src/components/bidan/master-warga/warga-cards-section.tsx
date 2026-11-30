@@ -5,6 +5,7 @@ import { UserX, AlertCircle, CheckCircle2, Loader2, ClipboardList, Edit } from "
 import { cn, formatJenisKelamin } from "@/lib/utils";
 import { CardGrid } from "@/components/ui/card-grid";
 import { DataCard, CardFieldConfig } from "@/components/ui/card";
+import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { ActionViewModal, FieldData } from "@/components/ui/action-view-modal";
 import { ActionEditModal } from "@/components/ui/action-edit-modal";
 import { Modal } from "@/components/ui/modal";
@@ -15,6 +16,13 @@ import { PESAN_NIK_SUDAH_TERDAFTAR } from "@/lib/validations/schema";
 import { ModalDetailSkriningBidan } from "./modal-detail-skrining-bidan";
 import { ModalEditSkriningBidan } from "./modal-edit-skrining-bidan";
 import type { WargaWithDerived } from "@/server/data";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 interface WargaCardsSectionProps {
   wargaList: WargaWithDerived[];
@@ -133,14 +141,25 @@ export function WargaCardsSection({
     setEditNikError(null);
     setEditNikValid(false);
 
+    const controller = new AbortController();
     if (editNikTimeoutRef.current) clearTimeout(editNikTimeoutRef.current);
     editNikTimeoutRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/warga/check-nik?nik=${encodeURIComponent(trimmed)}&excludeId=${editingWarga.id}`,
-          { cache: "no-store" },
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 10_000,
+            signal: controller.signal,
+            errorContext: "bidan/warga-cards-check-nik",
+          },
         );
-        const data = await res.json();
+        const data = await readJsonSafely<{ isUnique?: boolean }>(res);
+        if (!res.ok || !data || typeof data.isUnique !== "boolean") {
+          setEditNikValid(false);
+          return;
+        }
         if (data.isUnique) {
           setEditNikValid(true);
           setEditNikError(null);
@@ -149,14 +168,18 @@ export function WargaCardsSection({
           // §14.4 Teks "NIK sudah terdaftar." ditampilkan secara otomatis
           setEditNikError(PESAN_NIK_SUDAH_TERDAFTAR);
         }
-      } catch {
+      } catch (err) {
+        if (isAbortError(err)) return;
         setEditNikValid(false);
       } finally {
-        setEditNikChecking(false);
+        if (!controller.signal.aborted) {
+          setEditNikChecking(false);
+        }
       }
     }, 350);
 
     return () => {
+      controller.abort();
       if (editNikTimeoutRef.current) clearTimeout(editNikTimeoutRef.current);
     };
   }, [editFormData.nik, editingWarga, isEditingLocked]);
@@ -253,15 +276,25 @@ export function WargaCardsSection({
               : undefined,
         };
 
-      const res = await fetch(`/api/bidan/master-warga/warga/${editingWarga.id}`, {
+      const res = await fetchClient(`/api/bidan/master-warga/warga/${editingWarga.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        retries: 0,
+        timeoutMs: 20_000,
+        errorContext: "bidan/warga-cards-edit-save",
       });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "Gagal memperbarui data warga.");
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: WargaWithDerived;
+        error?: string;
+        message?: string;
+      }>(res);
+      if (!res.ok || !json?.success || !json.data) {
+        throw new Error(
+          extractResponseErrorMessage(json, "Gagal memperbarui data warga."),
+        );
       }
 
       const latestWarga: WargaWithDerived = json.data;
@@ -271,11 +304,13 @@ export function WargaCardsSection({
       setEditingWarga(null);
       setShowSuccessModal(true);
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage("Terjadi kesalahan saat menyimpan perubahan.");
-      }
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan perubahan.",
+          "bidan/warga-cards-edit-save",
+        ),
+      );
     } finally {
       setIsSaving(false);
     }
@@ -366,15 +401,27 @@ export function WargaCardsSection({
   return (
     <div className={cn("flex flex-col space-y-4", className)}>
       {/* ── Subtitle / Counter Info ── */}
-      <div className="flex items-center justify-between text-xs text-gray-500 px-1">
+      <div
+        style={revealStyle(175)}
+        className="op-reveal flex items-center justify-between text-xs text-gray-500 px-1"
+      >
         <span>
           Menampilkan {wargaList.length} dari {total} warga terdaftar
         </span>
       </div>
 
-      {/* ── Zero-State / Empty State ── */}
-      {wargaList.length === 0 && !isLoading ? (
-        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center">
+      {/* ── Loading Skeleton / Zero-State / Card Grid ── */}
+      {wargaList.length === 0 && isLoading ? (
+        <OperationalCardSkeleton
+          count={8}
+          baseDelayMs={20}
+          gridClassName="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        />
+      ) : wargaList.length === 0 && !isLoading ? (
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.content)}
+          className="op-reveal flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center"
+        >
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gray-50 text-gray-400 mb-3">
             <UserX className="h-6 w-6 stroke-[1.5]" />
           </div>
@@ -391,6 +438,8 @@ export function WargaCardsSection({
           isLoading={isLoading}
           hasMore={hasMore}
           onLoadMore={onLoadMore}
+          baseDelayMs={205}
+          batchSize={16}
         >
           {wargaList.map((warga) => {
             // Tepat 5 field tampilan kartu depan (§6.3):

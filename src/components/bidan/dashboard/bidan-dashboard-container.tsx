@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
+import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
 import { DashboardSyncControl } from '@/components/queue/dashboard-sync-control';
 import { CollapsibleStatSection } from '@/components/queue/collapsible-stat-section';
@@ -15,6 +16,7 @@ interface BidanDashboardContainerProps {
 
 // ─── Konstanta Real-Time HTTP Polling (_Global/01.md §1.2 & _Spesifik/Bidan_Dashboard.md §13) ───
 export const POLLING_INTERVAL_MS = 6000;
+export const BACKGROUND_POLLING_INTERVAL_MS = 20000;
 export const MAX_ACCEPTABLE_DELAY_MS = 15000;
 export const MAX_RETRY_COUNT = 3;
 export const INITIAL_BACKOFF_MS = 1000;
@@ -37,35 +39,40 @@ export function BidanDashboardContainer({
   const backoffDelayRef = useRef<number>(INITIAL_BACKOFF_MS);
   const timeoutIdRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   // Fungsi pengambilan data snapshot terbaru dengan AbortController & State Reconciliation (§1.2 & §13)
-  const fetchLatestSnapshot = useCallback(async () => {
-    // Batalkan request sebelumnya yang masih berjalan jika ada
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+  const fetchLatestSnapshot = useCallback(async (isBackground = false) => {
+    if (isBackground && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (isMountedRef.current) {
+        setIsOnline(false);
+      }
+      return;
     }
+
+    // Batalkan request sebelumnya yang masih berjalan jika ada
+    safeAbortController(abortControllerRef.current);
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // Timeout signal dengan MAX_ACCEPTABLE_DELAY_MS (§1.2)
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, MAX_ACCEPTABLE_DELAY_MS);
-
     try {
       setIsSyncing(true);
-      const res = await fetch('/api/bidan/dashboard', {
+      const res = await fetchClient('/api/bidan/dashboard', {
         cache: 'no-store',
-        signal: controller.signal
+        retries: isBackground ? 0 : 1,
+        timeoutMs: MAX_ACCEPTABLE_DELAY_MS,
+        signal: controller.signal,
+        errorContext: 'BidanDashboard.fetchSnapshot'
       });
-
-      clearTimeout(timeoutId);
 
       if (!res.ok) {
         throw new Error(`Sync error with status ${res.status}`);
       }
 
       const data: BidanDashboardSnapshot = await res.json();
+      if (!isMountedRef.current || controller.signal.aborted) {
+        return;
+      }
 
       // State reconciliation berdasarkan penanda urutan/version numerik (§13 & _Global/01.md §1.2)
       // Client wajib mengabaikan event atau data yang lebih lama daripada state yang telah diterapkan
@@ -89,10 +96,8 @@ export function BidanDashboardContainer({
         })
       );
     } catch (err: unknown) {
-      clearTimeout(timeoutId);
-
       // Abaikan jika pembatalan terjadi karena component unmount atau new request
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
         return;
       }
 
@@ -105,13 +110,19 @@ export function BidanDashboardContainer({
         MAX_BACKOFF_MS
       );
     } finally {
-      setIsSyncing(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setIsSyncing(false);
+      }
     }
   }, []);
 
   // Lifecycle Real-time Polling, Exponential Backoff, Reconnect, dan Resynchronization (§1.2 & §13)
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
 
     setLastSyncTime(
       new Date().toLocaleTimeString('id-ID', {
@@ -122,44 +133,67 @@ export function BidanDashboardContainer({
       })
     );
 
+    const getNextDelay = () => {
+      const baseDelay =
+        retryCountRef.current > 0 ? backoffDelayRef.current : POLLING_INTERVAL_MS;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      return isHidden ? Math.max(baseDelay, BACKGROUND_POLLING_INTERVAL_MS) : baseDelay;
+    };
+
     const scheduleNextPoll = (delay: number) => {
       if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
       timeoutIdRef.current = setTimeout(async () => {
-        if (!isMounted) return;
-        await fetchLatestSnapshot();
-        if (!isMounted) return;
-        const nextDelay =
-          retryCountRef.current > 0 ? backoffDelayRef.current : POLLING_INTERVAL_MS;
-        scheduleNextPoll(nextDelay);
+        if (!isMountedRef.current) return;
+        await fetchLatestSnapshot(true);
+        if (!isMountedRef.current) return;
+        scheduleNextPoll(getNextDelay());
       }, delay);
     };
 
     // Mulai loop polling
-    scheduleNextPoll(POLLING_INTERVAL_MS);
+    scheduleNextPoll(getNextDelay());
 
     // Reconnect & Resynchronization saat koneksi kembali terhubung (§1.2 & §13)
     const handleOnline = () => {
+      if (!isMountedRef.current) return;
       setIsOnline(true);
       retryCountRef.current = 0;
       backoffDelayRef.current = INITIAL_BACKOFF_MS;
-      fetchLatestSnapshot().then(() => {
-        if (isMounted) scheduleNextPoll(POLLING_INTERVAL_MS);
+      void fetchLatestSnapshot(true).then(() => {
+        if (isMountedRef.current) scheduleNextPoll(getNextDelay());
       });
     };
 
     const handleOffline = () => {
+      if (!isMountedRef.current) return;
       setIsOnline(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (!isMountedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        retryCountRef.current = 0;
+        backoffDelayRef.current = INITIAL_BACKOFF_MS;
+        void fetchLatestSnapshot(true).then(() => {
+          if (isMountedRef.current) scheduleNextPoll(getNextDelay());
+        });
+      } else {
+        scheduleNextPoll(getNextDelay());
+      }
     };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
       if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
-      if (abortControllerRef.current) abortControllerRef.current.abort();
+      safeAbortController(abortControllerRef.current);
+      abortControllerRef.current = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [fetchLatestSnapshot]);
 
@@ -167,7 +201,7 @@ export function BidanDashboardContainer({
   const handleManualSync = () => {
     retryCountRef.current = 0;
     backoffDelayRef.current = INITIAL_BACKOFF_MS;
-    fetchLatestSnapshot();
+    void fetchLatestSnapshot(false);
   };
 
   const connectionText = isOnline

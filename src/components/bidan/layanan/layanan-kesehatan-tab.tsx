@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { HeartPulse, Loader2, RefreshCw } from "lucide-react";
+import { HeartPulse, RefreshCw } from "lucide-react";
 import { LayananKesehatanCard } from "./layanan-kesehatan-card";
+import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 import { LayananKesehatanEditModal } from "./layanan-kesehatan-edit-modal";
 import { UnsavedDraftModal } from "./unsaved-draft-modal";
 import { LayananNotificationModal } from "./layanan-notification-modal";
 import { useLayananDrafts, isDraftDiffers, type LayananDraftData } from "./use-layanan-drafts";
 import type { layanan_kesehatan } from "@prisma/client";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 // Data canonical fallback jika data DB sedang dimuat atau kosong
 const DEFAULT_SERVICES: layanan_kesehatan[] = [
@@ -64,28 +72,37 @@ export function LayananKesehatanTab() {
     useLayananDrafts("bidan");
 
   // Fetch data dari API
-  const fetchLayanan = useCallback(async () => {
+  const fetchLayanan = useCallback(async (signal?: AbortSignal) => {
     try {
       setIsLoading(true);
-      const res = await fetch("/api/bidan/layanan/kesehatan", {
+      const res = await fetchClient("/api/bidan/layanan/kesehatan", {
         cache: "no-store",
+        retries: 1,
+        timeoutMs: 12_000,
+        signal,
+        errorContext: "bidan/layanan/kesehatan-list",
       });
-      const data = await res.json();
+      const data = await readJsonSafely<{ success?: boolean; data?: layanan_kesehatan[] }>(res);
       if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
         setItems(data.data);
       } else {
         setItems(DEFAULT_SERVICES);
       }
     } catch (e) {
+      if (isAbortError(e)) return;
       console.warn("Failed to fetch layanan kesehatan:", e);
       setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchLayanan();
+    const controller = new AbortController();
+    void fetchLayanan(controller.signal);
+    return () => controller.abort();
   }, [fetchLayanan]);
 
   // Handle Klik Edit pada Card (§2.2, §2.8)
@@ -142,7 +159,7 @@ export function LayananKesehatanTab() {
     formData: { judul_layanan: string; deskripsi_layanan: string }
   ): Promise<boolean> => {
     try {
-      const res = await fetch("/api/bidan/layanan/kesehatan", {
+      const res = await fetchClient("/api/bidan/layanan/kesehatan", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -150,20 +167,32 @@ export function LayananKesehatanTab() {
           judul_layanan: formData.judul_layanan,
           deskripsi_layanan: formData.deskripsi_layanan,
         }),
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "bidan/layanan/kesehatan-save",
       });
 
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: layanan_kesehatan;
+        error?: string;
+        message?: string;
+      }>(res);
 
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "Gagal menyimpan perubahan.");
+      if (!res.ok || !json?.success || !json.data) {
+        throw new Error(
+          extractResponseErrorMessage(json, "Gagal menyimpan perubahan."),
+        );
       }
 
       // 1. Bersihkan draft yang tersimpan di storage (§2.4 point 3)
       clearDraft(id);
 
+      const savedItem = json.data;
+
       // 2. Perbarui state lokal
       setItems((prev) =>
-        prev.map((it) => (it.id === id ? json.data : it))
+        prev.map((it) => (it.id === id ? savedItem : it))
       );
 
       // 3. Tutup modal edit
@@ -185,8 +214,12 @@ export function LayananKesehatanTab() {
 
       return true;
     } catch (error) {
-      console.error("Save failed:", error);
-      throw error;
+      const friendly = getFriendlyErrorMessage(
+        error,
+        "Terjadi kesalahan saat menyimpan data.",
+        "bidan/layanan/kesehatan-save",
+      );
+      throw new Error(friendly);
     }
   };
 
@@ -213,13 +246,16 @@ export function LayananKesehatanTab() {
   return (
     <section
       aria-label="Panel Layanan Kesehatan"
-      className="space-y-6 op-slide-fade"
+      className="space-y-6"
       id="panel-layanan-kesehatan"
       role="tabpanel"
       tabIndex={0}
     >
       {/* Top Banner Info Layanan Kesehatan */}
-      <div className="flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
+      >
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <HeartPulse className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
@@ -234,7 +270,7 @@ export function LayananKesehatanTab() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={fetchLayanan}
+            onClick={() => void fetchLayanan()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground transition-all duration-200 cursor-pointer shrink-0"
             disabled={isLoading}
             aria-label="Segarkan data layanan"
@@ -256,22 +292,23 @@ export function LayananKesehatanTab() {
           ? Array.from({ length: 4 }).map((_, index) => (
               <div
                 key={index}
-                className="flex flex-col justify-between h-[230px] rounded-2xl bg-card p-5 sm:p-6 border border-border/80 shadow-xs animate-pulse"
+                style={skeletonStaggerStyle(index * 45)}
+                className="skeleton-stagger flex flex-col justify-between h-[230px] rounded-2xl bg-card p-5 sm:p-6 border border-border/80 shadow-xs"
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <div className="h-12 w-12 rounded-xl bg-muted" />
-                    <div className="h-5 w-24 rounded-full bg-muted" />
+                    <div className="h-12 w-12 rounded-xl shimmer-soft" />
+                    <div className="h-5 w-24 rounded-full shimmer-soft" />
                   </div>
-                  <div className="h-5 w-3/4 rounded bg-muted" />
+                  <div className="h-5 w-3/4 rounded shimmer-soft" />
                   <div className="space-y-2">
-                    <div className="h-3.5 w-full rounded bg-muted" />
-                    <div className="h-3.5 w-4/5 rounded bg-muted" />
+                    <div className="h-3.5 w-full rounded shimmer-soft" />
+                    <div className="h-3.5 w-4/5 rounded shimmer-soft" />
                   </div>
                 </div>
                 <div className="mt-5 pt-3 border-t border-border/50 flex items-center justify-between">
-                  <div className="h-3 w-24 rounded bg-muted" />
-                  <div className="h-8 w-8 rounded-full bg-muted" />
+                  <div className="h-3 w-24 rounded shimmer-soft" />
+                  <div className="h-8 w-8 rounded-full shimmer-soft" />
                 </div>
               </div>
             ))
@@ -284,6 +321,7 @@ export function LayananKesehatanTab() {
                   key={item.id}
                   item={item}
                   focusIndex={index + 1}
+                  animationIndex={index}
                   hasUnsavedDraft={hasUnsaved}
                   onEdit={handleEditClick}
                 />

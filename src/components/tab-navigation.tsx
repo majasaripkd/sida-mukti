@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState, useRef, type KeyboardEvent } from "react";
+import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 
 export interface TabNavigationItem {
   id: string;
@@ -79,9 +80,10 @@ export function TabNavigation({
   return (
     <div
       aria-label={label}
-      className={`flex w-full gap-2 overflow-x-auto border-b border-border/60 pb-2 scrollbar-hide ${className}`}
+      className={`op-reveal flex w-full gap-2 overflow-x-auto border-b border-border/60 pb-2 scrollbar-hide ${className}`}
       id={tabListId}
       role="tablist"
+      style={revealStyle(OP_REVEAL_DELAY.tabs)}
     >
       {tabs.map((tab, idx) => {
         const isActive = tab.id === currentActiveTab;

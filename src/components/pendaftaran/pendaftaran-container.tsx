@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DataCard, CardFieldConfig } from "@/components/ui/card";
 import { CardGrid } from "@/components/ui/card-grid";
+import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { TambahWargaModal } from "@/components/pendaftaran/tambah-warga-modal";
 import { DaftarPilihanGandaModal } from "@/components/pendaftaran/daftar-pilihan-ganda-modal";
 import { KonfirmasiIdentitasModal } from "@/components/pendaftaran/konfirmasi-identitas-modal";
@@ -16,6 +17,13 @@ import {
 } from "@/components/pendaftaran/struk-antrean-modal";
 import { Modal } from "@/components/ui/modal";
 import { allocateQueueReceiptAction } from "@/server/actions";
+import {
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 import type { WargaWithDerived, PaginatedWargaResult } from "@/server/data";
 
 interface PendaftaranContainerProps {
@@ -117,23 +125,29 @@ export function PendaftaranContainer({
   // Sinkronisasi status pendaftaran antrean warga hari ini
   useEffect(() => {
     let isCancelled = false;
+    const controller = new AbortController();
 
     async function fetchRegisteredToday() {
       try {
-        const res = await fetch("/api/queue/registration/history", {
+        const res = await fetchClient("/api/queue/registration/history", {
           cache: "no-store",
+          retries: 1,
+          timeoutMs: 10_000,
+          signal: controller.signal,
+          errorContext: "PendaftaranContainer.fetchRegisteredToday",
         });
         if (!res.ok) return;
-        const data = await res.json();
-        if (!isCancelled && Array.isArray(data)) {
+        const data = await readJsonSafely<Array<{ nik?: string | null }>>(res);
+        if (!isCancelled && !controller.signal.aborted && Array.isArray(data)) {
           const niks = new Set<string>();
-          data.forEach((item: { nik?: string | null }) => {
+          data.forEach((item) => {
             if (item.nik) niks.add(item.nik);
           });
           setRegisteredNiks(niks);
         }
       } catch (err) {
-        console.error("Gagal sinkronisasi data antrean terdaftar:", err);
+        if (isAbortError(err)) return;
+        console.warn("Gagal sinkronisasi data antrean terdaftar:", err);
       }
     }
 
@@ -141,13 +155,14 @@ export function PendaftaranContainer({
 
     return () => {
       isCancelled = true;
+      safeAbortController(controller);
     };
   }, []);
 
   // Fetch data saat debounced query berubah
   useEffect(() => {
-    // Jika query kosong dan list saat ini sama dengan initialWargaResult, lewati
     let isCancelled = false;
+    const controller = new AbortController();
 
     async function fetchSearchResults() {
       setIsLoading(true);
@@ -159,19 +174,26 @@ export function PendaftaranContainer({
         params.set("offset", "0");
         params.set("limit", "16");
 
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/meja-pendaftaran/warga?${params.toString()}`,
+          {
+            retries: 1,
+            timeoutMs: 10_000,
+            signal: controller.signal,
+            errorContext: "PendaftaranContainer.fetchSearchResults",
+          },
         );
         if (!res.ok) throw new Error("Gagal memuat data warga");
         const json = await res.json();
 
-        if (!isCancelled && json.success) {
+        if (!isCancelled && !controller.signal.aborted && json.success) {
           setWargaList(json.data);
           setTotal(json.total);
           setHasMore(json.hasMore);
         }
       } catch (error) {
-        console.error("Error searching warga:", error);
+        if (isAbortError(error)) return;
+        console.warn("Error searching warga:", error);
       } finally {
         if (!isCancelled) {
           setIsLoading(false);
@@ -183,6 +205,7 @@ export function PendaftaranContainer({
 
     return () => {
       isCancelled = true;
+      safeAbortController(controller);
     };
   }, [debouncedQuery]);
 
@@ -199,8 +222,13 @@ export function PendaftaranContainer({
       params.set("offset", String(wargaList.length));
       params.set("limit", "16");
 
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/meja-pendaftaran/warga?${params.toString()}`,
+        {
+          retries: 1,
+          timeoutMs: 10_000,
+          errorContext: "PendaftaranContainer.handleLoadMore",
+        },
       );
       if (!res.ok) throw new Error("Gagal memuat data tambahan");
       const json = await res.json();
@@ -218,7 +246,8 @@ export function PendaftaranContainer({
         setHasMore(json.hasMore);
       }
     } catch (error) {
-      console.error("Error loading more warga:", error);
+      if (isAbortError(error)) return;
+      console.warn("Error loading more warga:", error);
     } finally {
       setIsLoadingMore(false);
     }
@@ -236,14 +265,19 @@ export function PendaftaranContainer({
     setIsCheckingDuplicate(true);
     try {
       // Periksa apakah ada warga lain dengan nama yang persis sama di database
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/meja-pendaftaran/warga/duplicate-names?nama=${encodeURIComponent(
           warga.nama,
         )}`,
+        {
+          retries: 1,
+          timeoutMs: 8_000,
+          errorContext: "PendaftaranContainer.checkDuplicateName",
+        },
       );
-      const json = await res.json();
+      const json = await readJsonSafely<{ success?: boolean; data?: WargaWithDerived[] }>(res);
 
-      if (json.success && Array.isArray(json.data) && json.data.length > 1) {
+      if (json?.success && Array.isArray(json.data) && json.data.length > 1) {
         // Nama duplikat ditemukan! Tampilkan modal pilihan ganda (§3.3)
         setDuplicateNama(warga.nama);
         setDuplicateList(json.data);
@@ -253,7 +287,9 @@ export function PendaftaranContainer({
         setKonfirmasiWarga(warga);
       }
     } catch (error) {
-      console.error("Error checking duplicate name:", error);
+      if (!isAbortError(error)) {
+        console.warn("Error checking duplicate name:", error);
+      }
       // Fallback: buka modal konfirmasi identitas
       setKonfirmasiWarga(warga);
     } finally {
@@ -353,10 +389,11 @@ export function PendaftaranContainer({
       console.error("Error allocating queue receipt:", error);
       setRegistrationAlert({
         type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Gagal mengalokasikan nomor antrean. Silakan coba lagi.",
+        message: getFriendlyErrorMessage(
+          error,
+          "Gagal mengalokasikan nomor antrean. Silakan coba lagi.",
+          "PendaftaranContainer.handleDaftarWarga",
+        ),
       });
     } finally {
       setIsAllocatingQueue(false);
@@ -406,7 +443,10 @@ export function PendaftaranContainer({
           - Partial search: Nama, NIK, No. KK
           - Debounce 300–500 ms (350 ms)
       ───────────────────────────────────────────────────────────────── */}
-      <div className="relative w-full max-w-2xl">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal relative w-full max-w-2xl"
+      >
         <div className="relative">
           <Search className="absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 stroke-[2] pointer-events-none" />
           <Input
@@ -442,7 +482,7 @@ export function PendaftaranContainer({
           2. TOMBOL “TAMBAH WARGA BARU” (§2.1.2)
           - Ditampilkan berurutan tepat di antara pencarian dan Card View
       ───────────────────────────────────────────────────────────────── */}
-      <div>
+      <div style={revealStyle(OP_REVEAL_DELAY.controls)} className="op-reveal">
         <Button
           id="btn-tambah-warga-baru"
           type="button"
@@ -463,7 +503,10 @@ export function PendaftaranContainer({
           - Infinite scroll
       ───────────────────────────────────────────────────────────────── */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between text-xs text-gray-500">
+        <div
+          style={revealStyle(160)}
+          className="op-reveal flex items-center justify-between text-xs text-gray-500"
+        >
           <span>
             Menampilkan <strong>{wargaList.length}</strong> dari{" "}
             <strong>{total}</strong> warga
@@ -479,9 +522,21 @@ export function PendaftaranContainer({
           )}
         </div>
 
-        {/* Empty State */}
-        {wargaList.length === 0 && !isLoading && (
-          <div className="rounded-2xl border border-dashed border-gray-200 bg-white p-10 text-center">
+        {/* Loading Skeleton saat filter/pencarian aktif */}
+        {isLoading ? (
+          <OperationalCardSkeleton
+            count={8}
+            bodyRows={3}
+            showFooter={false}
+            baseDelayMs={20}
+            gridClassName="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+          />
+        ) : wargaList.length === 0 ? (
+          /* Empty State */
+          <div
+            style={revealStyle(OP_REVEAL_DELAY.content)}
+            className="op-reveal rounded-2xl border border-dashed border-gray-200 bg-white p-10 text-center"
+          >
             <Users className="mx-auto h-10 w-10 text-gray-400 stroke-[1.5]" />
             <h3 className="mt-3 text-sm font-bold text-gray-900">
               Tidak Ada Warga Ditemukan
@@ -492,14 +547,15 @@ export function PendaftaranContainer({
                 : "Belum ada data warga pada master_warga."}
             </p>
           </div>
-        )}
-
-        {/* Responsive Grid Card: 4 kolom Desktop, 2 kolom Tablet/Mobile (_Global/03.md §13.2) */}
-        <CardGrid
-          onLoadMore={handleLoadMore}
-          isLoading={isLoadingMore}
-          hasMore={Boolean(hasMore)}
-        >
+        ) : (
+          /* Responsive Grid Card: 4 kolom Desktop, 2 kolom Tablet/Mobile (_Global/03.md §13.2) */
+          <CardGrid
+            onLoadMore={handleLoadMore}
+            isLoading={isLoadingMore}
+            hasMore={Boolean(hasMore)}
+            baseDelayMs={OP_REVEAL_DELAY.content}
+            batchSize={16}
+          >
           {wargaList.map((warga, index) => {
             // Konfigurasi tepat 5 field kartu depan (§2.2):
             // 1. ID
@@ -556,7 +612,8 @@ export function PendaftaranContainer({
               />
             );
           })}
-        </CardGrid>
+          </CardGrid>
+        )}
       </div>
 
       {/* ─────────────────────────────────────────────────────────────────

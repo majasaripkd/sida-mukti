@@ -11,12 +11,15 @@ import {
 } from "lucide-react";
 import type { QueueTrendData, QueueTrendPoint } from "@/types/queue";
 import { ALL_SASARAN_K2, ALL_SASARAN_K3 } from "@/lib/skrining";
+import { CountUpNumber } from "@/components/ui/count-up-number";
+import { revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 type TimeframeOption = "hari_ini" | "tujuh_hari" | "tahun_berjalan";
 type KategoriFilter = "SEMUA" | "K2" | "K3";
 
 interface GrafikTrenAntreanProps {
   trendData?: QueueTrendData;
+  isLoading?: boolean;
 }
 
 // ─── Canonical Color Map per Sasaran Individu (_Global/03.md §2.2) ───────────
@@ -40,7 +43,10 @@ const SASARAN_COLOR_MAP: Record<string, { stroke: string; fill: string; bg: stri
   "Kluster 3 (Total)": { stroke: "#2563eb", fill: "#3b82f6", bg: "bg-blue-50 dark:bg-blue-950/40", text: "text-blue-700 dark:text-blue-300" },
 };
 
-export function GrafikTrenAntrean({ trendData }: Readonly<GrafikTrenAntreanProps>) {
+export function GrafikTrenAntrean({
+  trendData,
+  isLoading = false,
+}: Readonly<GrafikTrenAntreanProps>) {
   const [timeframe, setTimeframe] = useState<TimeframeOption>("hari_ini");
   const [kategoriFilter, setKategoriFilter] = useState<KategoriFilter>("SEMUA");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -227,12 +233,41 @@ export function GrafikTrenAntrean({ trendData }: Readonly<GrafikTrenAntreanProps
 
   const activePoint = hoveredIdx !== null && points[hoveredIdx] ? points[hoveredIdx] : null;
 
+  if (isLoading) {
+    return (
+      <article
+        aria-label="Memuat Grafik Tren Antrean"
+        aria-busy="true"
+        style={skeletonStaggerStyle(140)}
+        className="skeleton-stagger rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs space-y-5"
+      >
+        <div className="flex flex-col gap-3 border-b border-border/60 pb-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl shimmer-soft" />
+            <div className="space-y-1.5">
+              <div className="h-5 w-44 rounded shimmer-soft" />
+              <div className="h-3.5 w-64 rounded shimmer-soft" />
+            </div>
+          </div>
+          <div className="h-9 w-full sm:w-64 rounded-lg shimmer-soft" />
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-16 rounded-lg shimmer-soft" />
+          ))}
+        </div>
+        <div className="h-56 w-full rounded-xl shimmer-soft" />
+      </article>
+    );
+  }
+
   return (
     <article
       ref={cardRef}
       id="grafik-tren-antrean-card"
       aria-label="Grafik Tren Antrean Berdasarkan Sasaran Individu"
-      className="relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-all duration-300 ease-in-out hover:shadow-md"
+      style={revealStyle(225)}
+      className="op-reveal relative rounded-xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:shadow-md"
       onMouseLeave={() => setHoveredIdx(null)}
     >
       {/* ─── Top Header Card: Title, Timeframe Toggle, Category Tabs (§6.1, §6.2, §6.3) ─── */}
@@ -356,15 +391,24 @@ export function GrafikTrenAntrean({ trendData }: Readonly<GrafikTrenAntreanProps
       <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
           <p className="text-[11px] font-medium text-muted-foreground">Total Antrean Periode</p>
-          <p className="mt-0.5 text-lg font-extrabold text-foreground">{summary.totalQueue} <span className="text-xs font-normal text-muted-foreground">Warga</span></p>
+          <p className="mt-0.5 text-lg font-extrabold text-foreground">
+            <CountUpNumber target={summary.totalQueue} duration={900} />{" "}
+            <span className="text-xs font-normal text-muted-foreground">Warga</span>
+          </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
           <p className="text-[11px] font-medium text-muted-foreground">Skrining K2 (Kluster 2)</p>
-          <p className="mt-0.5 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">{summary.k2Sum} <span className="text-xs font-normal text-muted-foreground">Warga</span></p>
+          <p className="mt-0.5 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+            <CountUpNumber target={summary.k2Sum} duration={900} />{" "}
+            <span className="text-xs font-normal text-muted-foreground">Warga</span>
+          </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
           <p className="text-[11px] font-medium text-muted-foreground">Skrining K3 (Kluster 3)</p>
-          <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400">{summary.k3Sum} <span className="text-xs font-normal text-muted-foreground">Warga</span></p>
+          <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400">
+            <CountUpNumber target={summary.k3Sum} duration={900} />{" "}
+            <span className="text-xs font-normal text-muted-foreground">Warga</span>
+          </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
           <p className="text-[11px] font-medium text-muted-foreground">Sasaran Terbanyak</p>

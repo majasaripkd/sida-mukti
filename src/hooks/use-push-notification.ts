@@ -1,6 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useSyncExternalStore } from 'react';
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from '@/lib/fetch-client';
 
 /**
  * Konversi kunci publik VAPID base64 URL-safe ke Uint8Array
@@ -45,68 +51,199 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: st
 
 export type PushPermissionStatus = 'unsupported' | 'default' | 'granted' | 'denied';
 
-export interface UsePushNotificationReturn {
+export type PushIssueCode =
+  | 'unsupported'
+  | 'insecure'
+  | 'denied'
+  | 'dismissed'
+  | 'dev-mode'
+  | 'vapid-missing'
+  | 'sw-pending'
+  | 'error';
+
+export interface PushNotificationSnapshot {
+  isInitialized: boolean;
   isSupported: boolean;
   permission: PushPermissionStatus;
   isSubscribed: boolean;
   isLoading: boolean;
-  feedback: { type: 'success' | 'error' | 'info'; text: string } | null;
+  lastIssue: PushIssueCode | null;
+}
+
+export interface UsePushNotificationReturn extends PushNotificationSnapshot {
   subscribe: () => Promise<boolean>;
   unsubscribe: () => Promise<boolean>;
-  clearFeedback: () => void;
+  clearIssue: () => void;
+}
+
+const SERVER_SNAPSHOT: PushNotificationSnapshot = {
+  isInitialized: false,
+  isSupported: false,
+  permission: 'default',
+  isSubscribed: false,
+  isLoading: false,
+  lastIssue: null,
+};
+
+let pushSnapshot: PushNotificationSnapshot = SERVER_SNAPSHOT;
+let listeners: Array<() => void> = [];
+let clientListenersBound = false;
+let syncInFlight: Promise<void> | null = null;
+
+function emitPushChange(): void {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // Abaikan error pada listener individual
+    }
+  }
+}
+
+function updatePushSnapshot(partial: Partial<PushNotificationSnapshot>): void {
+  const next: PushNotificationSnapshot = {
+    ...pushSnapshot,
+    ...partial,
+  };
+  if (
+    next.isInitialized === pushSnapshot.isInitialized &&
+    next.isSupported === pushSnapshot.isSupported &&
+    next.permission === pushSnapshot.permission &&
+    next.isSubscribed === pushSnapshot.isSubscribed &&
+    next.isLoading === pushSnapshot.isLoading &&
+    next.lastIssue === pushSnapshot.lastIssue
+  ) {
+    return;
+  }
+  pushSnapshot = next;
+  emitPushChange();
+}
+
+function subscribeStore(listener: () => void): () => void {
+  listeners.push(listener);
+  return () => {
+    listeners = listeners.filter((l) => l !== listener);
+  };
+}
+
+function getPushSnapshot(): PushNotificationSnapshot {
+  return pushSnapshot;
+}
+
+function getServerPushSnapshot(): PushNotificationSnapshot {
+  return SERVER_SNAPSHOT;
+}
+
+/**
+ * Sinkronisasi status dukungan browser, izin notifikasi, dan langganan push aktif
+ * ke shared store agar pop-up otomatis dan toggle header selalu selaras.
+ */
+export async function syncPushNotificationState(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (syncInFlight) return syncInFlight;
+
+  syncInFlight = (async () => {
+    try {
+      const hasSW = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+      const hasPush = 'PushManager' in window;
+      const hasNotification = 'Notification' in window;
+      const supported = hasSW && hasPush && hasNotification;
+
+      const nextPermission: PushPermissionStatus = hasNotification
+        ? Notification.permission
+        : supported
+          ? 'default'
+          : 'unsupported';
+
+      let nextSubscribed = pushSnapshot.isSubscribed;
+      if (!pushSnapshot.isLoading) {
+        nextSubscribed = false;
+        if (hasSW && hasPush) {
+          try {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg?.pushManager) {
+              const sub = await reg.pushManager.getSubscription();
+              nextSubscribed = Boolean(sub) && nextPermission !== 'denied';
+            }
+          } catch {
+            nextSubscribed = false;
+          }
+        }
+      }
+
+      updatePushSnapshot({
+        isInitialized: true,
+        isSupported: supported,
+        permission: nextPermission,
+        isSubscribed: nextSubscribed,
+      });
+    } finally {
+      syncInFlight = null;
+    }
+  })();
+
+  return syncInFlight;
+}
+
+/**
+ * Reset store internal (hanya untuk isolasi pengujian unit).
+ */
+export function resetPushNotificationStoreForTest(): void {
+  pushSnapshot = SERVER_SNAPSHOT;
+  syncInFlight = null;
+  emitPushChange();
 }
 
 export function usePushNotification(): UsePushNotificationReturn {
-  const [isSupported, setIsSupported] = useState<boolean>(false);
-  const [permission, setPermission] = useState<PushPermissionStatus>('default');
-  const [isSubscribed, setIsSubscribed] = useState<boolean>(false);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const snapshot = useSyncExternalStore(
+    subscribeStore,
+    getPushSnapshot,
+    getServerPushSnapshot
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const hasSW = 'serviceWorker' in navigator;
-    const hasPush = 'PushManager' in window;
-    const hasNotification = 'Notification' in window;
-    const supported = hasSW && hasPush && hasNotification;
+    void syncPushNotificationState();
 
-    setIsSupported(supported);
+    if (!clientListenersBound) {
+      clientListenersBound = true;
 
-    if (hasNotification) {
-      setPermission(Notification.permission);
-    } else if (!supported) {
-      setPermission('unsupported');
-    }
+      const handleRefresh = () => {
+        if (!pushSnapshot.isLoading) {
+          void syncPushNotificationState();
+        }
+      };
 
-    if (hasSW && hasPush) {
-      // Periksa status langganan aktif pada service worker
-      navigator.serviceWorker
-        .getRegistration()
-        .then((reg) => {
-          if (!reg) return;
-          reg.pushManager
-            .getSubscription()
-            .then((sub) => {
-              setIsSubscribed(Boolean(sub));
-            })
-            .catch(() => {
-              setIsSubscribed(false);
-            });
-        })
-        .catch(() => {
-          setIsSubscribed(false);
-        });
+      const handleVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          handleRefresh();
+        }
+      };
+
+      window.addEventListener('focus', handleRefresh);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        navigator.permissions
+          .query({ name: 'notifications' })
+          .then((permStatus) => {
+            permStatus.addEventListener('change', handleRefresh);
+          })
+          .catch(() => {
+            // Abaikan jika peramban tidak mendukung query permission notifications
+          });
+      }
     }
   }, []);
 
-  const clearFeedback = useCallback(() => {
-    setFeedback(null);
+  const clearIssue = useCallback(() => {
+    updatePushSnapshot({ lastIssue: null });
   }, []);
 
   const subscribe = useCallback(async (): Promise<boolean> => {
-    setIsLoading(true);
-    setFeedback(null);
+    if (pushSnapshot.isLoading) return false;
+    updatePushSnapshot({ isLoading: true, lastIssue: null });
 
     try {
       const hasSW = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
@@ -120,37 +257,20 @@ export function usePushNotification(): UsePushNotificationReturn {
           !window.isSecureContext &&
           window.location.hostname !== 'localhost' &&
           window.location.hostname !== '127.0.0.1';
-
-        const isIOS =
-          typeof navigator !== 'undefined' &&
-          (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-
-        if (isInsecureNetwork) {
-          setFeedback({
-            type: 'error',
-            text: 'Akses aman (HTTPS) diperlukan untuk mengaktifkan notifikasi sistem perangkat pada peramban mobile/jaringan lokal.',
-          });
-        } else if (isIOS && !hasPush) {
-          setFeedback({
-            type: 'error',
-            text: 'Pada perangkat iOS (iPhone/iPad), tambahkan aplikasi ke Layar Utama (Add to Home Screen) terlebih dahulu untuk mengaktifkan notifikasi.',
-          });
-        } else {
-          setFeedback({
-            type: 'error',
-            text: 'Peramban ini tidak mendukung Web Push Notification.',
-          });
-        }
+        updatePushSnapshot({
+          isInitialized: true,
+          isSupported: false,
+          permission: hasNotification ? Notification.permission : 'unsupported',
+          isSubscribed: false,
+          lastIssue: isInsecureNetwork ? 'insecure' : 'unsupported',
+        });
         return false;
       }
 
       const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
       if (!vapidKey) {
-        setFeedback({
-          type: 'error',
-          text: 'Kunci VAPID publik belum dikonfigurasi di lingkungan aplikasi.',
-        });
+        console.warn('[usePushNotification.subscribe] Kunci VAPID publik belum dikonfigurasi.');
+        updatePushSnapshot({ lastIssue: 'vapid-missing' });
         return false;
       }
 
@@ -160,15 +280,16 @@ export function usePushNotification(): UsePushNotificationReturn {
         10000,
         'Waktu permintaan izin notifikasi habis. Silakan setujui izin notifikasi pada dialog peramban Anda.'
       );
-      setPermission(requestedPermission);
+      updatePushSnapshot({
+        isInitialized: true,
+        isSupported: true,
+        permission: requestedPermission,
+        isSubscribed: requestedPermission === 'denied' ? false : pushSnapshot.isSubscribed,
+      });
 
       if (requestedPermission !== 'granted') {
-        setFeedback({
-          type: 'error',
-          text:
-            requestedPermission === 'denied'
-              ? 'Izin notifikasi diblokir di browser. Buka setelan browser Anda untuk mengizinkan.'
-              : 'Izin notifikasi belum disetujui.',
+        updatePushSnapshot({
+          lastIssue: requestedPermission === 'denied' ? 'denied' : 'dismissed',
         });
         return false;
       }
@@ -181,6 +302,11 @@ export function usePushNotification(): UsePushNotificationReturn {
       ).catch(() => null);
 
       if (!reg) {
+        if (process.env.NODE_ENV !== 'production') {
+          updatePushSnapshot({ lastIssue: 'dev-mode' });
+          return false;
+        }
+
         reg = await withTimeout(
           navigator.serviceWorker.register('/sw.js'),
           10000,
@@ -223,18 +349,12 @@ export function usePushNotification(): UsePushNotificationReturn {
 
       // Validasi status aktif Service Worker sebelum melanjutkan ke pushManager.subscribe
       if (!targetReg || !targetReg.active) {
-        setFeedback({
-          type: 'info',
-          text: 'Layanan notifikasi sistem perangkat sedang disiapkan oleh peramban. Silakan coba klik kembali dalam beberapa saat.',
-        });
+        updatePushSnapshot({ lastIssue: 'sw-pending' });
         return false;
       }
 
       if (!targetReg.pushManager) {
-        setFeedback({
-          type: 'error',
-          text: 'Fitur Push Notification tidak didukung oleh peramban ini.',
-        });
+        updatePushSnapshot({ lastIssue: 'unsupported' });
         return false;
       }
 
@@ -257,47 +377,54 @@ export function usePushNotification(): UsePushNotificationReturn {
         );
       }
 
-      // 4. Kirim ke backend
-      const res = await withTimeout(
-        fetch('/api/push/subscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            endpoint: sub.endpoint,
-            keys: sub.toJSON().keys,
-            userAgent: navigator.userAgent,
-          }),
+      // 4. Kirim ke backend (mutasi POST tidak di-retry otomatis)
+      const res = await fetchClient('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        timeoutMs: 8000,
+        errorContext: 'PushNotification.subscribe',
+        body: JSON.stringify({
+          endpoint: sub.endpoint,
+          keys: sub.toJSON().keys,
+          userAgent: navigator.userAgent,
         }),
-        8000,
-        'Gagal menghubungi server untuk mendaftarkan notifikasi. Silakan periksa koneksi internet Anda.'
-      );
+      });
 
       if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Gagal menyimpan langganan notifikasi ke server');
+        const errorData = await readJsonSafely(res);
+        throw new Error(
+          extractResponseErrorMessage(
+            errorData,
+            'Gagal menyimpan langganan notifikasi ke server'
+          )
+        );
       }
 
-      setIsSubscribed(true);
-      setFeedback({
-        type: 'success',
-        text: 'Notifikasi sistem perangkat berhasil diaktifkan!',
+      updatePushSnapshot({
+        isInitialized: true,
+        isSupported: true,
+        permission: 'granted',
+        isSubscribed: true,
+        lastIssue: null,
       });
       return true;
     } catch (err) {
-      console.warn('Gagal berlangganan push notification:', err instanceof Error ? err.message : String(err));
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Terjadi kesalahan saat mengaktifkan notifikasi.',
-      });
+      const friendlyMessage = getFriendlyErrorMessage(
+        err,
+        'Terjadi kesalahan saat mengaktifkan notifikasi.',
+        'usePushNotification.subscribe'
+      );
+      console.warn('[usePushNotification.subscribe]', friendlyMessage);
+      updatePushSnapshot({ lastIssue: 'error' });
       return false;
     } finally {
-      setIsLoading(false);
+      updatePushSnapshot({ isLoading: false });
     }
   }, []);
 
   const unsubscribe = useCallback(async (): Promise<boolean> => {
-    setIsLoading(true);
-    setFeedback(null);
+    if (pushSnapshot.isLoading) return false;
+    updatePushSnapshot({ isLoading: true, lastIssue: null });
 
     try {
       const hasSW = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
@@ -324,43 +451,42 @@ export function usePushNotification(): UsePushNotificationReturn {
           'Waktu penonaktifan notifikasi di peramban habis.'
         );
 
-        await withTimeout(
-          fetch('/api/push/unsubscribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ endpoint }),
-          }),
-          5000,
-          'Gagal memperbarui status ke server.'
-        );
+        const unsubRes = await fetchClient('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          timeoutMs: 8000,
+          errorContext: 'PushNotification.unsubscribe',
+          body: JSON.stringify({ endpoint }),
+        });
+
+        if (!unsubRes.ok) {
+          const errorData = await readJsonSafely(unsubRes);
+          throw new Error(
+            extractResponseErrorMessage(errorData, 'Gagal memperbarui status ke server.')
+          );
+        }
       }
 
-      setIsSubscribed(false);
-      setFeedback({
-        type: 'info',
-        text: 'Notifikasi sistem perangkat telah dinonaktifkan.',
-      });
+      updatePushSnapshot({ isSubscribed: false, lastIssue: null });
       return true;
     } catch (err) {
-      console.warn('Gagal membatalkan langganan push notification:', err instanceof Error ? err.message : String(err));
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menonaktifkan notifikasi.',
-      });
+      const friendlyMessage = getFriendlyErrorMessage(
+        err,
+        'Gagal menonaktifkan notifikasi.',
+        'usePushNotification.unsubscribe'
+      );
+      console.warn('[usePushNotification.unsubscribe]', friendlyMessage);
+      updatePushSnapshot({ lastIssue: 'error' });
       return false;
     } finally {
-      setIsLoading(false);
+      updatePushSnapshot({ isLoading: false });
     }
   }, []);
 
   return {
-    isSupported,
-    permission,
-    isSubscribed,
-    isLoading,
-    feedback,
+    ...snapshot,
     subscribe,
     unsubscribe,
-    clearFeedback,
+    clearIssue,
   };
 }

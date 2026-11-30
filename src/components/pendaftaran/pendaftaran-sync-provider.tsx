@@ -7,11 +7,15 @@ import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
 import { getAudioManager } from "@/lib/audio-manager";
+import { fetchClient } from "@/lib/fetch-client";
 
 async function fetchDashboardSnapshot(signal: AbortSignal): Promise<QueueDashboardSynchronizationSnapshot> {
-  const response = await fetch("/api/queue/snapshot", {
+  const response = await fetchClient("/api/queue/snapshot", {
     cache: "no-store",
     credentials: "same-origin",
+    retries: 0,
+    timeoutMs: 10_000,
+    errorContext: "PendaftaranSyncProvider.snapshot",
     signal,
   });
 

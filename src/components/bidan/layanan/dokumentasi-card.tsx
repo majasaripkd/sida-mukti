@@ -14,17 +14,20 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CardActions } from "@/components/ui/card-actions";
+import { cardStaggerStyle, revealStyle } from "@/components/ui/stagger";
 import {
   validateDokumentasiFile,
   MAX_DOKUMENTASI_FILE_SIZE,
   ERROR_DOKUMENTASI_SIZE,
 } from "@/lib/validations/schema";
 import type { dokumentasi_beranda } from "@prisma/client";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface DokumentasiCardProps {
   item: dokumentasi_beranda;
   onSave: (slot_urutan: number, file: File) => Promise<boolean>;
   onWarningSize: (message?: string) => void;
+  animationIndex?: number;
   isSaving?: boolean;
 }
 
@@ -59,6 +62,7 @@ export function DokumentasiCard({
   item,
   onSave,
   onWarningSize,
+  animationIndex = 0,
   isSaving = false,
 }: DokumentasiCardProps) {
   // View mode: normal vs edit card (§4.3)
@@ -153,7 +157,7 @@ export function DokumentasiCard({
         setCardError("Gagal menyimpan foto ke server. Silakan coba lagi.");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Gagal menyimpan foto.";
+      const msg = getFriendlyErrorMessage(err, "Gagal menyimpan foto.", "bidan/layanan/dokumentasi-card");
       setCardError(msg);
     } finally {
       setIsLocalSaving(false);
@@ -175,9 +179,10 @@ export function DokumentasiCard({
   if (isEditing) {
     return (
       <div
+        style={revealStyle(0)}
         className={cn(
-          "relative flex flex-col justify-between rounded-2xl border-2 border-emerald-500/70 bg-white p-5 shadow-lg",
-          "transition-all duration-300 ease-in-out animate-in fade-in zoom-in-95",
+          "op-reveal relative flex flex-col justify-between rounded-2xl border-2 border-emerald-500/70 bg-white p-5 shadow-lg",
+          "transition-[border-color,box-shadow] duration-300 ease-in-out",
           "hover:border-emerald-500",
         )}
         data-testid={`dokumentasi-edit-card-slot-${item.slot_urutan}`}
@@ -326,10 +331,11 @@ export function DokumentasiCard({
   // ─── CARD VIEW NORMAL (§4.2) ───────────────────────────────────────────────
   return (
     <div
+      style={cardStaggerStyle(animationIndex, { baseDelayMs: 25, stepMs: 55, maxDelayMs: 165 })}
       className={cn(
-        "group relative flex flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-xs",
+        "op-reveal group relative flex flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-xs",
         // Magic bento hijau daun segar pada hover (_Global/03.md §18.7)
-        "transition-all duration-300 ease-in-out hover:border-emerald-400 hover:shadow-emerald-500/10 hover:shadow-md",
+        "transition-[box-shadow,transform,border-color,background-color] duration-300 ease-in-out hover:border-emerald-400 hover:shadow-emerald-500/10 hover:shadow-md",
       )}
       data-testid={`dokumentasi-card-slot-${item.slot_urutan}`}
     >

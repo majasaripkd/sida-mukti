@@ -3,12 +3,41 @@
 import React from "react";
 import { CheckCircle2, Clock, Ticket, Users } from "lucide-react";
 import type { QueueOperationalStatCards } from "@/types/queue";
+import { CountUpNumber } from "@/components/ui/count-up-number";
+import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 interface PendaftaranStatCardsProps {
   statCards?: QueueOperationalStatCards;
+  isLoading?: boolean;
 }
 
-export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCardsProps>) {
+export function PendaftaranStatCards({
+  statCards,
+  isLoading = false,
+}: Readonly<PendaftaranStatCardsProps>) {
+  if (isLoading) {
+    return (
+      <section
+        aria-label="Memuat Statistik Operasional Antrean"
+        aria-busy="true"
+        className="grid grid-cols-2 gap-4 lg:grid-cols-4 md:gap-5"
+      >
+        {[0, 1, 2, 3].map((idx) => (
+          <div
+            key={idx}
+            style={skeletonStaggerStyle(idx * 40)}
+            className="skeleton-stagger rounded-xl border border-border/80 bg-card p-5 shadow-xs flex flex-col items-center justify-center gap-2.5"
+          >
+            <div className="h-10 w-10 rounded-lg shimmer-soft" />
+            <div className="h-3.5 w-24 rounded shimmer-soft" />
+            <div className="h-8 w-16 rounded-md shimmer-soft" />
+            <div className="h-4 w-28 rounded shimmer-soft" />
+          </div>
+        ))}
+      </section>
+    );
+  }
+
   const antreanTerakhir = statCards?.antreanTerakhirDialokasikan;
   const totalPendaftaran = statCards?.totalPendaftaranHariIni ?? { total: 0, kluster2: 0, kluster3: 0 };
   const sisaAntrean = statCards?.sisaAntrean ?? { total: 0, kluster2: 0, kluster3: 0 };
@@ -22,7 +51,8 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
       {/* ─── 1. STAT CARD: ANTREAN TERAKHIR DIALOKASIKAN (§4.2) ─── */}
       <article
         id="stat-card-antrean-terakhir"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-primary/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 0)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-primary/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -66,7 +96,8 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
       {/* ─── 2. STAT CARD: TOTAL PENDAFTARAN HARI INI (§4.2) ─── */}
       <article
         id="stat-card-total-pendaftaran"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-blue-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 1)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-blue-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -84,7 +115,7 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
             id="value-total-pendaftaran"
             className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl text-center"
           >
-            {totalPendaftaran.total.toLocaleString("id-ID")}
+            <CountUpNumber target={totalPendaftaran.total} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground text-center">
@@ -108,7 +139,8 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
       {/* ─── 3. STAT CARD: SISA ANTREAN (MENUNGGU) (§4.2) ─── */}
       <article
         id="stat-card-sisa-antrean"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-amber-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 2)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-amber-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -126,7 +158,7 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
             id="value-sisa-antrean"
             className="text-2xl font-extrabold tracking-tight text-amber-700 md:text-3xl text-center"
           >
-            {sisaAntrean.total.toLocaleString("id-ID")}
+            <CountUpNumber target={sisaAntrean.total} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">
@@ -148,7 +180,8 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
       {/* ─── 4. STAT CARD: ANTREAN SELESAI (§4.2) ─── */}
       <article
         id="stat-card-antrean-selesai"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-green-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 3)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-green-400/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -166,7 +199,7 @@ export function PendaftaranStatCards({ statCards }: Readonly<PendaftaranStatCard
             id="value-antrean-selesai"
             className="text-2xl font-extrabold tracking-tight text-green-600 dark:text-green-400 md:text-3xl text-center"
           >
-            {antreanSelesai.total.toLocaleString("id-ID")}
+            <CountUpNumber target={antreanSelesai.total} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">

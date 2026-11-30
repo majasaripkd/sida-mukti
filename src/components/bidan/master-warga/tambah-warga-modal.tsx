@@ -17,6 +17,13 @@ import {
   type CreateWargaInput,
 } from "@/lib/validations/schema";
 import type { WargaWithDerived } from "@/server/data";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 interface TambahWargaModalProps {
   isOpen: boolean;
@@ -239,14 +246,25 @@ export function TambahWargaModal({
     setNikError(null);
     setNikValid(false);
 
+    const controller = new AbortController();
     if (nikTimeoutRef.current) clearTimeout(nikTimeoutRef.current);
     nikTimeoutRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/warga/check-nik?nik=${encodeURIComponent(trimmed)}`,
-          { cache: "no-store" },
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 10_000,
+            signal: controller.signal,
+            errorContext: "bidan/tambah-warga-check-nik",
+          },
         );
-        const data = await res.json();
+        const data = await readJsonSafely<{ isUnique?: boolean }>(res);
+        if (!res.ok || !data || typeof data.isUnique !== "boolean") {
+          setNikValid(false);
+          return;
+        }
         if (data.isUnique) {
           setNikValid(true);
           setNikError(null);
@@ -255,15 +273,19 @@ export function TambahWargaModal({
           // §14.4: Teks "NIK sudah terdaftar." ditampilkan secara otomatis
           setNikError(PESAN_NIK_SUDAH_TERDAFTAR);
         }
-      } catch {
+      } catch (err) {
+        if (isAbortError(err)) return;
         // Fallback if check fails
         setNikValid(false);
       } finally {
-        setNikChecking(false);
+        if (!controller.signal.aborted) {
+          setNikChecking(false);
+        }
       }
     }, 350);
 
     return () => {
+      controller.abort();
       if (nikTimeoutRef.current) clearTimeout(nikTimeoutRef.current);
     };
   }, [nikValue, isBayiTanpaNik]);
@@ -283,16 +305,23 @@ export function TambahWargaModal({
       return;
     }
 
+    const controller = new AbortController();
     if (kkTimeoutRef.current) clearTimeout(kkTimeoutRef.current);
     kkTimeoutRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/warga/by-kk?no_kk=${encodeURIComponent(trimmed)}`,
-          { cache: "no-store" },
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 10_000,
+            signal: controller.signal,
+            errorContext: "bidan/tambah-warga-by-kk",
+          },
         );
         if (res.ok) {
-          const json = await res.json();
-          const members: AnggotaKeluargaLookup[] = Array.isArray(json.data) ? json.data : [];
+          const json = await readJsonSafely<{ data?: AnggotaKeluargaLookup[] }>(res);
+          const members: AnggotaKeluargaLookup[] = Array.isArray(json?.data) ? json.data : [];
           lastFetchedKkRef.current = trimmed;
           setFamilyMembers(members);
 
@@ -303,11 +332,13 @@ export function TambahWargaModal({
           setValue("nama_pasangan", prefill.nama_pasangan);
         }
       } catch (err) {
+        if (isAbortError(err)) return;
         console.error("Error looking up family members by no_kk:", err);
       }
     }, 350);
 
     return () => {
+      controller.abort();
       if (kkTimeoutRef.current) clearTimeout(kkTimeoutRef.current);
     };
   }, [noKkValue, statusKeluargaValue, jenisKelaminValue, setValue]);
@@ -359,26 +390,38 @@ export function TambahWargaModal({
       // Validasi frontend Zod sebelum request (§16.6)
       const validated = createWargaSchema.parse(payload);
 
-      const res = await fetch("/api/bidan/master-warga/warga", {
+      const res = await fetchClient("/api/bidan/master-warga/warga", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(validated),
+        retries: 0,
+        timeoutMs: 20_000,
+        errorContext: "bidan/tambah-warga-submit",
       });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "Gagal menambahkan data warga.");
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: WargaWithDerived;
+        error?: string;
+        message?: string;
+      }>(res);
+      if (!res.ok || !json?.success || !json.data) {
+        throw new Error(
+          extractResponseErrorMessage(json, "Gagal menambahkan data warga."),
+        );
       }
 
       const created: WargaWithDerived = json.data;
       onWargaCreated(created);
       setShowSuccessModal(true);
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setServerError(err.message);
-      } else {
-        setServerError("Terjadi kesalahan saat menambahkan data warga.");
-      }
+      setServerError(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menambahkan data warga.",
+          "bidan/tambah-warga-submit",
+        ),
+      );
     } finally {
       setIsSubmitting(false);
     }

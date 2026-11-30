@@ -1,9 +1,33 @@
+import { createRequire } from "node:module";
 import withPWA from "next-pwa";
+
+const require = createRequire(import.meta.url);
+const defaultRuntimeCaching = require("next-pwa/cache");
 
 const isProductionBuild = process.env.NODE_ENV === "production";
 
 // Wajib selaras dengan PostgreSQL (Asia/Jakarta) per §17.1
 process.env.TZ = "Asia/Jakarta";
+
+/**
+ * Konfigurasi Workbox runtimeCaching:
+ * - Seluruh endpoint /api/... menggunakan NetworkOnly agar tidak pernah terkena
+ *   batas timeout Workbox NetworkFirst (10 detik -> error 'no-response' / 'Failed to fetch')
+ *   dan tidak menyajikan data antrean atau mutasi basi dari cache saat offline.
+ * - Caching aset statis (font, gambar, JS/CSS) serta file audio panggilan (/audio/...)
+ *   tetap dipertahankan sesuai konfigurasi standar next-pwa.
+ */
+const runtimeCaching = [
+  {
+    urlPattern: ({ url }) =>
+      self.origin === url.origin && url.pathname.startsWith("/api/"),
+    handler: "NetworkOnly",
+    method: "GET",
+  },
+  ...defaultRuntimeCaching.filter(
+    (entry) => entry?.options?.cacheName !== "apis",
+  ),
+];
 
 const nextConfig = {
   turbopack: {},
@@ -60,6 +84,7 @@ export default isProductionBuild
     disable: false,
     register: false,
     skipWaiting: true,
+    runtimeCaching,
     buildExcludes: [
       /app-build-manifest\.json$/,
       /\/uploads\/.*$/,

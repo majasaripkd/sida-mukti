@@ -3,12 +3,41 @@
 import React from "react";
 import { Activity, AlertCircle, Clock, Users } from "lucide-react";
 import type { KlusterDuaStatCards as KlusterDuaStatCardsData } from "@/types/queue";
+import { CountUpNumber } from "@/components/ui/count-up-number";
+import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 interface KlusterDuaStatCardsProps {
   statCards?: KlusterDuaStatCardsData;
+  isLoading?: boolean;
 }
 
-export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsProps>) {
+export function KlusterDuaStatCards({
+  statCards,
+  isLoading = false,
+}: Readonly<KlusterDuaStatCardsProps>) {
+  if (isLoading) {
+    return (
+      <section
+        aria-label="Memuat Statistik Operasional Kluster 2"
+        aria-busy="true"
+        className="grid grid-cols-2 gap-4 lg:grid-cols-4 md:gap-5"
+      >
+        {[0, 1, 2, 3].map((idx) => (
+          <div
+            key={idx}
+            style={skeletonStaggerStyle(idx * 40)}
+            className="skeleton-stagger rounded-xl border border-border/80 bg-card p-5 shadow-xs flex flex-col items-center justify-center gap-2.5"
+          >
+            <div className="h-10 w-10 rounded-lg shimmer-soft" />
+            <div className="h-3.5 w-24 rounded shimmer-soft" />
+            <div className="h-8 w-14 rounded-md shimmer-soft" />
+            <div className="h-4 w-28 rounded shimmer-soft" />
+          </div>
+        ))}
+      </section>
+    );
+  }
+
   const totalAntrean = statCards?.totalAntrean ?? 0;
   const sisaAntrean = statCards?.sisaAntrean ?? 0;
   const wajibDirujuk = statCards?.wajibDirujuk ?? 0;
@@ -22,7 +51,8 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
       {/* ─── 1. STAT CARD: TOTAL ANTREAN K2 (§3.2 butir 1) ─── */}
       <article
         id="stat-card-k2-total-antrean"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-emerald-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 0)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-emerald-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -40,7 +70,7 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
             id="value-k2-total-antrean"
             className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl text-center"
           >
-            {totalAntrean.toLocaleString("id-ID")}
+            <CountUpNumber target={totalAntrean} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">
@@ -56,7 +86,8 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
       {/* ─── 2. STAT CARD: SISA ANTREAN K2 (§3.2 butir 2) ─── */}
       <article
         id="stat-card-k2-sisa-antrean"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-amber-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 1)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-amber-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -74,7 +105,7 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
             id="value-k2-sisa-antrean"
             className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl text-center"
           >
-            {sisaAntrean.toLocaleString("id-ID")}
+            <CountUpNumber target={sisaAntrean} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">
@@ -90,7 +121,8 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
       {/* ─── 3. STAT CARD: JUMLAH SASARAN WAJIB DIRUJUK K2 (§3.2 butir 3) ─── */}
       <article
         id="stat-card-k2-wajib-dirujuk"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-rose-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 2)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-rose-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -108,7 +140,7 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
             id="value-k2-wajib-dirujuk"
             className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl text-center"
           >
-            {wajibDirujuk.toLocaleString("id-ID")}
+            <CountUpNumber target={wajibDirujuk} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">
@@ -124,7 +156,8 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
       {/* ─── 4. STAT CARD: SKRINING TBC POSITIF K2 (§3.2 butir 4) ─── */}
       <article
         id="stat-card-k2-tbc-positif"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-200 hover:border-blue-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 3)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-blue-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -142,7 +175,7 @@ export function KlusterDuaStatCards({ statCards }: Readonly<KlusterDuaStatCardsP
             id="value-k2-tbc-positif"
             className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl text-center"
           >
-            {skriningTbcPositif.toLocaleString("id-ID")}
+            <CountUpNumber target={skriningTbcPositif} duration={1000} />
           </p>
 
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-center">

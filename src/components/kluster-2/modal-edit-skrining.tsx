@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronLeft,
@@ -22,6 +22,14 @@ import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { formatJenisKelamin } from "@/lib/utils";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK2Item, KunjunganFormItem } from "@/server/skrining";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 
 export interface ModalEditSkriningProps {
   isOpen: boolean;
@@ -215,17 +223,30 @@ export function ModalEditSkrining({
     return "Form Bayi/Balita/Apras";
   }
 
+  const historyAbortRef = useRef<AbortController | null>(null);
+
   // Ambil riwayat kunjungan untuk Jenis Form Skrining yang dipilih (§4.2)
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string) => {
+      safeAbortController(historyAbortRef.current);
+      const controller = new AbortController();
+      historyAbortRef.current = controller;
+
       setIsLoadingHistory(true);
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/skrining/warga/${wargaId}/riwayat-form?kategori_form=${encodeURIComponent(canonicalForm)}`,
-          { cache: "no-store" }
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 15_000,
+            signal: controller.signal,
+            errorContext: "kluster-2/edit-skrining-history",
+          }
         );
         if (res.ok) {
-          const data = (await res.json()) as KunjunganFormItem[];
+          const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
+          const data = Array.isArray(parsed) ? parsed : [];
           setHistoryList(data);
 
           if (data.length > 0) {
@@ -245,17 +266,29 @@ export function ModalEditSkrining({
           setFormFields({});
         }
       } catch (err) {
-        console.error("Gagal memuat histori kunjungan per form:", err);
+        if (isAbortError(err)) return;
+        console.warn("Gagal memuat histori kunjungan per form:", err);
         setHistoryList([]);
         setCurrentIndex(0);
         setOriginalFields({});
         setFormFields({});
       } finally {
-        setIsLoadingHistory(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingHistory(false);
+        }
       }
     },
     []
   );
+
+  useEffect(() => {
+    if (!isOpen) {
+      safeAbortController(historyAbortRef.current);
+    }
+    return () => {
+      safeAbortController(historyAbortRef.current);
+    };
+  }, [isOpen]);
 
   // Inisialisasi data saat modal dibuka
   useEffect(() => {
@@ -410,31 +443,41 @@ export function ModalEditSkrining({
 
     try {
       // 1. Sistem mengirim perubahan ke backend (§5.4)
-      const res = await fetch("/api/skrining/kluster-2/riwayat", {
+      const res = await fetchClient("/api/skrining/kluster-2/riwayat", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           hasilSkriningId: activeHasilId,
           updatedFields: formFields,
         }),
+        retries: 0,
+        timeoutMs: 20_000,
+        errorContext: "kluster-2/edit-skrining-save",
       });
 
       // 2. & 3. Backend melakukan validasi dan memproses perubahan (§5.4)
+      const data = await readJsonSafely<{ success?: boolean; message?: string; error?: string }>(res);
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.message || "Gagal menyimpan perubahan hasil skrining.");
+        throw new Error(
+          extractResponseErrorMessage(data, "Gagal menyimpan perubahan hasil skrining."),
+        );
       }
 
       // 4. Perubahan hanya dianggap berhasil setelah backend memberikan respons success (§5.4)
-      const data = await res.json();
-      if (data.success) {
+      if (data?.success) {
         setOriginalFields(formFields);
         setShowSuccessModal(true);
       } else {
         throw new Error("Penyimpanan tidak berhasil dikonfirmasi oleh backend.");
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan.");
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan.",
+          "kluster-2/edit-skrining-save",
+        ),
+      );
     } finally {
       setIsSaving(false);
     }

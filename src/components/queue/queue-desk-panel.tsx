@@ -5,7 +5,21 @@ import { useRouter } from "next/navigation";
 import { PhoneCall, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
+import {
+  OperationalCardSkeleton,
+  OP_REVEAL_DELAY,
+  cardStaggerStyle,
+  revealStyle,
+} from "@/components/ui/stagger";
 import type { QueueCategory, QueueStatus } from "@/types/queue";
 
 interface QueueDeskEntry {
@@ -63,6 +77,10 @@ function formPath(category: QueueCategory, queueId: string): string {
 
 const INITIAL_VISIBLE_COUNT = 8;
 const LOAD_MORE_STEP = 8;
+const DESK_POLLING_INTERVAL_MS = 5_000;
+const DESK_BACKGROUND_INTERVAL_MS = 20_000;
+const DESK_MAX_BACKOFF_MS = 30_000;
+const DESK_SILENT_ERROR_THRESHOLD = 3;
 
 const deskCache = new Map<QueueCategory, QueueDeskEntry[]>();
 
@@ -83,51 +101,167 @@ export function QueueDeskPanel({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const inFlightRef = useRef(false);
   const isMountedRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consecutiveErrorsRef = useRef(0);
 
-  const refresh = useCallback(async () => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    try {
-      const response = await fetch(`/api/queue/desk/${category}`, { cache: "no-store" });
-      if (!response.ok) {
-        const errorPayload = (await response.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(errorPayload?.message ?? "Antrean tidak dapat dimuat.");
+  const refresh = useCallback(
+    async (options?: { isBackground?: boolean }) => {
+      const isBackground = options?.isBackground ?? false;
+
+      if (isBackground && typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
       }
-      const payload = (await response.json()) as QueueDeskEntry[];
 
-      // Deduplikasi berdasarkan ID saat rekonsiliasi data (§13.1)
-      const seen = new Set<string>();
-      const deduped: QueueDeskEntry[] = [];
-      for (const item of payload) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          deduped.push(item);
+      if (inFlightRef.current) {
+        if (isBackground) {
+          return;
+        }
+        safeAbortController(abortControllerRef.current);
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      inFlightRef.current = true;
+
+      try {
+        const response = await fetchClient(`/api/queue/desk/${category}`, {
+          cache: "no-store",
+          retries: isBackground ? 0 : 1,
+          timeoutMs: 10_000,
+          signal: controller.signal,
+          errorContext: "QueueDeskPanel.refresh",
+        });
+        if (!response.ok) {
+          const errorPayload = await readJsonSafely<{ message?: string; error?: string }>(response);
+          throw new Error(
+            extractResponseErrorMessage(errorPayload, "Antrean tidak dapat dimuat."),
+          );
+        }
+        const payload = (await response.json()) as QueueDeskEntry[];
+
+        // Deduplikasi berdasarkan ID saat rekonsiliasi data (§13.1)
+        const seen = new Set<string>();
+        const deduped: QueueDeskEntry[] = [];
+        for (const item of payload) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            deduped.push(item);
+          }
+        }
+        deskCache.set(category, deduped);
+        consecutiveErrorsRef.current = 0;
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setQueues(deduped);
+          setMessage(null);
+        }
+      } catch (error) {
+        if (!isMountedRef.current || controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+
+        consecutiveErrorsRef.current += 1;
+        const friendlyMsg = getFriendlyErrorMessage(
+          error,
+          "Antrean tidak dapat dimuat.",
+          "QueueDeskPanel.refresh",
+        );
+
+        // Pertahankan daftar antrean terakhir pada gangguan polling sesaat;
+        // baru tampilkan peringatan setelah beberapa kali gagal berturut-turut atau saat refresh manual.
+        if (!isBackground || consecutiveErrorsRef.current >= DESK_SILENT_ERROR_THRESHOLD) {
+          setMessage(friendlyMsg);
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          inFlightRef.current = false;
+          abortControllerRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setIsLoading(false);
         }
       }
-      deskCache.set(category, deduped);
-      if (isMountedRef.current) {
-        setQueues(deduped);
-        setMessage(null);
-      }
-    } catch (error) {
-      if (isMountedRef.current) {
-        setMessage(error instanceof Error ? error.message : "Antrean tidak dapat dimuat.");
-      }
-    } finally {
-      inFlightRef.current = false;
-      if (isMountedRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, [category]);
+    },
+    [category],
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 5000);
+
+    const clearPollTimer = () => {
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+
+    const getNextDelay = () => {
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      if (consecutiveErrorsRef.current > 0) {
+        const backoff = Math.min(
+          DESK_POLLING_INTERVAL_MS * 2 ** (consecutiveErrorsRef.current - 1),
+          DESK_MAX_BACKOFF_MS,
+        );
+        return isHidden ? Math.max(backoff, DESK_BACKGROUND_INTERVAL_MS) : backoff;
+      }
+      return isHidden ? DESK_BACKGROUND_INTERVAL_MS : DESK_POLLING_INTERVAL_MS;
+    };
+
+    const scheduleNextPoll = () => {
+      clearPollTimer();
+      if (!isMountedRef.current) return;
+      pollTimerRef.current = setTimeout(async () => {
+        if (!isMountedRef.current) return;
+        await refresh({ isBackground: true });
+        if (isMountedRef.current) {
+          scheduleNextPoll();
+        }
+      }, getNextDelay());
+    };
+
+    void refresh().then(() => {
+      if (isMountedRef.current) {
+        scheduleNextPoll();
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (!isMountedRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        consecutiveErrorsRef.current = 0;
+        clearPollTimer();
+        void refresh({ isBackground: true }).then(() => {
+          if (isMountedRef.current) {
+            scheduleNextPoll();
+          }
+        });
+      } else {
+        scheduleNextPoll();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isMountedRef.current) return;
+      consecutiveErrorsRef.current = 0;
+      clearPollTimer();
+      void refresh({ isBackground: true }).then(() => {
+        if (isMountedRef.current) {
+          scheduleNextPoll();
+        }
+      });
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
+
     return () => {
       isMountedRef.current = false;
-      window.clearInterval(timer);
+      clearPollTimer();
+      safeAbortController(abortControllerRef.current);
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
     };
   }, [refresh]);
 
@@ -185,14 +319,15 @@ export function QueueDeskPanel({
 
     try {
       // Ubah status antrean di backend dan trigger event panggilan terpusat (§2.5.6, §6.1)
-      const response = await fetch(`/api/queue/${queue.id}/call`, {
+      const response = await fetchClient(`/api/queue/${queue.id}/call`, {
         body: JSON.stringify({ category }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        errorContext: "QueueDeskPanel.callQueue",
       });
       if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(payload?.message ?? "Antrean tidak dapat dipanggil.");
+        const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
+        throw new Error(extractResponseErrorMessage(payload, "Antrean tidak dapat dipanggil."));
       }
 
       // Jeda transisi aman (1.2 detik) agar audio panggilan antrean di perangkat lokal
@@ -202,7 +337,9 @@ export function QueueDeskPanel({
       // 3. Buka Form Skrining setelah status berhasil menjadi DIPANGGIL (§2.5.6 butir 4, §6.1 butir 3)
       router.push(formPath(category, queue.id));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Antrean tidak dapat dipanggil.");
+      setMessage(
+        getFriendlyErrorMessage(error, "Antrean tidak dapat dipanggil.", "QueueDeskPanel.callQueue"),
+      );
       await refresh();
     } finally {
       setPendingQueueId(null);
@@ -215,7 +352,8 @@ export function QueueDeskPanel({
   return (
     <section
       aria-labelledby="queue-desk-heading"
-      className="space-y-4 rounded-2xl border border-border/70 bg-card p-3.5 sm:p-5 shadow-sm"
+      style={revealStyle(OP_REVEAL_DELAY.controls)}
+      className="op-reveal space-y-4 rounded-2xl border border-border/70 bg-card p-3.5 sm:p-5 shadow-sm"
     >
       {/* ─── Header Panel ─── */}
       <div className="border-b border-border/60 pb-3">
@@ -234,13 +372,20 @@ export function QueueDeskPanel({
       ) : null}
 
       {isLoading && queues.length === 0 ? (
-        <div className="flex items-center justify-center p-8 text-xs text-muted-foreground">
-          Memuat data antrean…
-        </div>
+        <OperationalCardSkeleton
+          count={4}
+          bodyRows={3}
+          showFooter={true}
+          baseDelayMs={20}
+          gridClassName="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+        />
       ) : null}
 
       {!isLoading && queues.length === 0 ? (
-        <p className="rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground">
+        <p
+          style={revealStyle(40)}
+          className="op-reveal rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground"
+        >
           Belum ada antrean terkonfirmasi hari ini.
         </p>
       ) : null}
@@ -248,7 +393,7 @@ export function QueueDeskPanel({
       {/* ─── §13.2: Responsive Grid Card (4 kolom desktop, 2 kolom tablet/mobile) ─── */}
       {visibleQueues.length > 0 && (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          {visibleQueues.map((queue) => {
+          {visibleQueues.map((queue, idx) => {
             // Aturan Antrean Berurutan: Hanya kartu antrean MENUNGGU pertama yang aktif dipanggil.
             // Kartu berikutnya otomatis disabled sampai antrean pertama diproses/dilewati.
             const isFirstWaiting = queue.id === firstWaitingQueue?.id;
@@ -258,7 +403,8 @@ export function QueueDeskPanel({
               <article
                 key={queue.id}
                 id={`queue-card-${queue.id}`}
-                className="group relative flex flex-col justify-between rounded-2xl border border-border/80 bg-background p-3.5 sm:p-4 shadow-xs transition-all duration-300 ease-in-out hover:z-20 hover:border-emerald-500/40 hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)] hover:-translate-y-1 h-full"
+                style={cardStaggerStyle(idx, { baseDelayMs: 30, stepMs: 35, maxDelayMs: 245, batchSize: 8 })}
+                className="op-reveal group relative flex flex-col justify-between rounded-2xl border border-border/80 bg-background p-3.5 sm:p-4 shadow-xs transition-[box-shadow,transform,border-color,background-color] duration-300 ease-in-out hover:z-20 hover:border-emerald-500/40 hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)] hover:-translate-y-1 h-full"
               >
                 {/* ─── CARD HEADER: Field 1 (nomor_antrean) & Field 2 (nama) (§4.2 & §14.1) ─── */}
                 <div className="flex items-start justify-between gap-2 border-b border-border/50 pb-2.5 min-h-[58px] sm:min-h-[62px]">

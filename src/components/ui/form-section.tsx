@@ -4,9 +4,22 @@ import * as React from "react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { revealStyle } from "./stagger";
 
 /** A screening card may only use its ordinal section label. */
 export type SectionTitle = "Identitas" | "Rujukan" | "Kesimpulan" | `Section ${number}`;
+
+function getSectionOrdinalDelay(title: SectionTitle): number {
+  if (title === "Identitas") return 55;
+  const match = /^Section (\d+)$/.exec(title);
+  if (match) {
+    const order = Math.max(1, Number(match[1]));
+    return 55 + Math.min(order, 7) * 45;
+  }
+  if (title === "Rujukan") return 280;
+  if (title === "Kesimpulan") return 315;
+  return 90;
+}
 
 export interface FormSectionProps extends React.ComponentProps<"section"> {
   /** The canonical, ordinal label shown in the card header. */
@@ -24,7 +37,7 @@ export interface FormSectionProps extends React.ComponentProps<"section"> {
  * collapsed independently without unmounting their inputs or altering values.
  */
 const FormSection = React.forwardRef<HTMLElement, FormSectionProps>(
-  ({ className, title, separator = "divider", children, ...props }, ref) => {
+  ({ className, title, separator = "divider", children, style, ...props }, ref) => {
     const [isExpanded, setIsExpanded] = React.useState(true);
     const headingId = React.useId();
 
@@ -34,7 +47,14 @@ const FormSection = React.forwardRef<HTMLElement, FormSectionProps>(
         aria-labelledby={headingId}
         data-auto-resize="true"
         data-section-title={title}
-        className={cn("screening-form-scope h-auto w-full rounded-lg border bg-white transition-all duration-200", className)}
+        style={{
+          ...revealStyle(getSectionOrdinalDelay(title)),
+          ...style,
+        }}
+        className={cn(
+          "op-reveal screening-form-scope h-auto w-full rounded-lg border bg-white transition-[border-color,box-shadow] duration-200",
+          className
+        )}
         {...props}
       >
         <div

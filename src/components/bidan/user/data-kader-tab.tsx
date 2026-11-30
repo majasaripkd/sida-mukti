@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CardGrid } from "@/components/ui/card-grid";
 import { DataCard, CardFieldConfig } from "@/components/ui/card";
+import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { TambahKaderModal } from "./tambah-kader-modal";
 import { LihatKaderModal } from "./lihat-kader-modal";
 import { EditKaderModal } from "./edit-kader-modal";
@@ -93,7 +94,10 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
       )}
 
       {/* ── AREA PENGELOLAAN / HEADER TAB DATA KADER (§2.2) ── */}
-      <div className="flex items-center justify-between gap-3">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex items-center justify-between gap-3"
+      >
         <h3 className="text-base font-bold text-gray-900 leading-tight">
           Daftar Data Kader Posyandu
         </h3>
@@ -112,7 +116,10 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
       </div>
 
       {/* ── SEARCH & FILTER CONTROLS ── */}
-      <div className="space-y-2">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.controls)}
+        className="op-reveal space-y-2"
+      >
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           {/* Bilah Pencarian — Partial Search (§6.1, §6.2) */}
           <div className="relative flex-1">
@@ -152,7 +159,10 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
 
       {/* ── TAMPILAN DATA KADER: CARD VIEW (§2.3, _Global/03.md §13.2) ── */}
       {filteredKaderList.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center">
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.content)}
+          className="op-reveal flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center"
+        >
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gray-50 text-gray-400 mb-3">
             <UserX className="h-6 w-6 stroke-[1.5]" />
           </div>
@@ -170,6 +180,8 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
         <CardGrid
           isLoading={false}
           hasMore={false}
+          baseDelayMs={OP_REVEAL_DELAY.content}
+          batchSize={16}
           onLoadMore={() => { }}
         >
           {filteredKaderList.map((kader) => {

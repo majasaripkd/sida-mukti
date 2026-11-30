@@ -24,7 +24,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import {
+  OperationalCardSkeleton,
+  cardStaggerStyle,
+  revealStyle,
+  skeletonStaggerStyle,
+} from "@/components/ui/stagger";
 import { cn } from "@/lib/utils";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 import {
   eksekusiRollingAction,
   simpanRevisiRollingAction,
@@ -147,9 +154,11 @@ export function RollingTugasTab({
   // Dynamic fetching saat tab dipilih jika initialFormasi belum dimuat
   useEffect(() => {
     if (initialFormasi.length === 0 && formasi.length === 0) {
+      let isMounted = true;
       setIsLoading(true);
       Promise.all([getFormasiAktifAction(), getBidanProfileAction()])
         .then(([formasiRes, profileRes]) => {
+          if (!isMounted) return;
           if (formasiRes.success && formasiRes.data) {
             setFormasi(formasiRes.data);
           }
@@ -157,7 +166,22 @@ export function RollingTugasTab({
             setNamaBidanState(profileRes.data.nama_bidan);
           }
         })
-        .finally(() => setIsLoading(false));
+        .catch((err) => {
+          if (!isMounted) return;
+          setErrorMessage(
+            getFriendlyErrorMessage(
+              err,
+              "Gagal memuat data formasi rolling.",
+              "bidan/user/rolling-init",
+            )
+          );
+        })
+        .finally(() => {
+          if (isMounted) setIsLoading(false);
+        });
+      return () => {
+        isMounted = false;
+      };
     }
   }, [initialFormasi.length, formasi.length]);
 
@@ -278,7 +302,11 @@ export function RollingTugasTab({
         }
       } catch (err) {
         setErrorMessage(
-          err instanceof Error ? err.message : "Terjadi kesalahan saat memproses rolling."
+          getFriendlyErrorMessage(
+            err,
+            "Terjadi kesalahan saat memproses rolling.",
+            "bidan/user/rolling-eksekusi",
+          )
         );
       } finally {
         setIsFlipping(false);
@@ -300,17 +328,38 @@ export function RollingTugasTab({
     setSuccessModalMessage(null);
 
     // Ambil daftar kader pengganti
-    const res = await getPilihanKaderPenggantiAction();
-    if (res.success && res.data) {
-      setPilihanKader(res.data);
-    } else if (activeKaderList.length > 0) {
-      setPilihanKader(
-        activeKaderList.map((k) => ({
-          id: k.id,
-          nama_kader: k.nama_kader,
-          jabatan: k.jabatan,
-        }))
-      );
+    try {
+      const res = await getPilihanKaderPenggantiAction();
+      if (res.success && res.data) {
+        setPilihanKader(res.data);
+      } else if (activeKaderList.length > 0) {
+        setPilihanKader(
+          activeKaderList.map((k) => ({
+            id: k.id,
+            nama_kader: k.nama_kader,
+            jabatan: k.jabatan,
+          }))
+        );
+      }
+    } catch (err) {
+      if (activeKaderList.length > 0) {
+        setPilihanKader(
+          activeKaderList.map((k) => ({
+            id: k.id,
+            nama_kader: k.nama_kader,
+            jabatan: k.jabatan,
+          }))
+        );
+      } else {
+        setErrorMessage(
+          getFriendlyErrorMessage(
+            err,
+            "Gagal memuat pilihan kader pengganti.",
+            "bidan/user/rolling-kader-options",
+          )
+        );
+        return;
+      }
     }
 
     // Siapkan draft dari formasi saat ini
@@ -392,9 +441,11 @@ export function RollingTugasTab({
         }
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Terjadi kesalahan saat menyimpan revisi rolling."
+          getFriendlyErrorMessage(
+            err,
+            "Terjadi kesalahan saat menyimpan revisi rolling.",
+            "bidan/user/rolling-revisi",
+          )
         );
       }
     });
@@ -662,20 +713,36 @@ export function RollingTugasTab({
 
       {/* ─── KONDISI 0: SKELETON LOADING SAAT DYNAMIC FETCHING ──────────────── */}
       {isLoading && (
-        <div className="space-y-4 animate-pulse p-8 bg-white rounded-3xl border border-gray-100 shadow-sm" aria-busy="true">
-          <div className="h-6 w-48 rounded bg-muted/70" />
-          <div className="h-4 w-72 rounded bg-muted/50" />
-          <div className="space-y-3 pt-4">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-14 rounded-xl bg-muted/40" />
-            ))}
+        <div className="space-y-6" aria-busy="true" aria-label="Memuat jadwal rolling tugas">
+          <div
+            style={skeletonStaggerStyle(0)}
+            className="skeleton-stagger flex items-center justify-between gap-3 bg-white p-3.5 sm:p-5 rounded-2xl border border-gray-100 shadow-sm"
+          >
+            <div className="flex items-center gap-2">
+              <div className="h-5 w-48 rounded shimmer-soft" />
+              <div className="h-5 w-24 rounded-full shimmer-soft" />
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-24 rounded-full shimmer-soft" />
+              <div className="h-8 w-24 rounded-full shimmer-soft" />
+            </div>
           </div>
+          <OperationalCardSkeleton
+            count={6}
+            bodyRows={2}
+            showFooter={true}
+            baseDelayMs={45}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+          />
         </div>
       )}
 
       {/* ─── KONDISI 1: EMPTY STATE SEBELUM ROLLING (§3.14) ──────────────────── */}
       {!isLoading && !hasActiveFormation && !isFlipping && (
-        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-3xl border border-gray-100 shadow-sm text-center">
+        <div
+          style={revealStyle(30)}
+          className="op-reveal flex flex-col items-center justify-center p-12 bg-white rounded-3xl border border-gray-100 shadow-sm text-center"
+        >
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 mb-5 border border-emerald-100 shadow-inner">
             <RefreshCw className="h-8 w-8 stroke-[1.5]" />
           </div>
@@ -721,10 +788,13 @@ export function RollingTugasTab({
       )}
 
       {/* ─── KONDISI 3: TAMPILAN HASIL ROLLING / CARD VIEW (§3.8, §3.9, §3.10) ─── */}
-      {hasActiveFormation && !isFlipping && (
-        <div className="space-y-6 animate-in fade-in duration-500">
+      {!isLoading && hasActiveFormation && !isFlipping && (
+        <div className="space-y-6">
           {/* Header Action Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-3.5 sm:p-5 rounded-2xl border border-gray-100 shadow-sm">
+          <div
+            style={revealStyle(20)}
+            className="op-reveal flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-3.5 sm:p-5 rounded-2xl border border-gray-100 shadow-sm"
+          >
             <div className="flex items-center gap-2 flex-nowrap shrink-0 whitespace-nowrap">
               <h3 className="text-xs sm:text-base font-bold text-gray-900 shrink-0 whitespace-nowrap">
                 Formasi Penugasan Kader Aktif
@@ -827,7 +897,8 @@ export function RollingTugasTab({
                 return (
                   <div
                     key={item.id}
-                    className={`relative bg-white rounded-2xl border p-5 transition-all duration-300 hover:shadow-md hover:-translate-y-0.5 group ${isCadangan
+                    style={cardStaggerStyle(index, { baseDelayMs: 55, stepMs: 38, maxDelayMs: 260, batchSize: 12 })}
+                    className={`op-reveal relative bg-white rounded-2xl border p-5 transition-[box-shadow,transform,border-color,background-color] duration-300 hover:shadow-md hover:-translate-y-0.5 group ${isCadangan
                       ? "border-amber-100 bg-amber-50/20"
                       : "border-gray-100 hover:border-emerald-200"
                       }`}
@@ -873,7 +944,8 @@ export function RollingTugasTab({
                 return (
                   <div
                     key={index}
-                    className={`relative bg-white rounded-2xl border p-5 shadow-sm transition-all duration-300 ${isCadangan
+                    style={cardStaggerStyle(index, { baseDelayMs: 55, stepMs: 38, maxDelayMs: 260, batchSize: 12 })}
+                    className={`op-reveal relative bg-white rounded-2xl border p-5 shadow-sm transition-[box-shadow,border-color,background-color] duration-300 ${isCadangan
                       ? "border-amber-200 bg-amber-50/30"
                       : "border-emerald-200 bg-emerald-50/10"
                       } ${isDropdownOpen ? "z-30 ring-1 ring-emerald-300" : "z-10"}`}

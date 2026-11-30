@@ -3,6 +3,7 @@
 import React from "react";
 import { Calendar, Clock, MapPin } from "lucide-react";
 import { CardActions, type CardActionConfig } from "@/components/ui/card-actions";
+import { cardStaggerStyle } from "@/components/ui/stagger";
 import type { JadwalPosyanduItem } from "@/lib/validations/schema";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +12,8 @@ interface JadwalPosyanduCardProps {
   onEdit: (jadwal: JadwalPosyanduItem) => void;
   onDelete: (jadwal: JadwalPosyanduItem) => void;
   animationIndex?: number;
+  animationBaseDelay?: number;
+  animationBatchSize?: number;
   className?: string;
 }
 
@@ -27,6 +30,8 @@ export function JadwalPosyanduCard({
   onEdit,
   onDelete,
   animationIndex = 0,
+  animationBaseDelay = 0,
+  animationBatchSize = 16,
   className,
 }: JadwalPosyanduCardProps) {
   const actions: CardActionConfig[] = [
@@ -45,10 +50,13 @@ export function JadwalPosyanduCard({
   return (
     <article
       id={`jadwal-card-${jadwal.id}`}
-      style={{ animationDelay: `${animationIndex * 60}ms` }}
+      style={cardStaggerStyle(animationIndex, {
+        baseDelayMs: animationBaseDelay,
+        batchSize: animationBatchSize,
+      })}
       className={cn(
-        "group relative flex flex-col justify-between rounded-2xl border bg-card p-2.5 sm:p-5 shadow-xs",
-        "transition-all duration-300 ease-in-out hover:-translate-y-1 hover:shadow-md",
+        "op-reveal group relative flex flex-col justify-between rounded-2xl border bg-card p-2.5 sm:p-5 shadow-xs",
+        "transition-[box-shadow,transform,border-color,background-color] duration-300 ease-in-out hover:-translate-y-1 hover:shadow-md",
         jadwal.isToday
           ? "border-primary/50 ring-2 ring-primary/20 bg-gradient-to-br from-card via-card to-primary/5"
           : "border-border hover:border-primary/40",

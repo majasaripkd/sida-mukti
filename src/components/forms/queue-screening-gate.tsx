@@ -12,12 +12,19 @@ import { FormDewasaLansia } from "@/components/forms/k3/form-dewasa-lansia";
 import { FormSkilas } from "@/components/forms/k3/form-skilas";
 import { FormAks } from "@/components/forms/k3/form-aks";
 import { type ScreeningIdentity } from "@/components/forms/screening-identity-section";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 import { FormKesehatanJiwa } from "@/components/forms/shared/form-kesehatan-jiwa";
 import { Button } from "@/components/ui/button";
 import { FormField, FormSection } from "@/components/ui/form-section";
 import { Input } from "@/components/ui/input";
 import { PhoneCall, ArrowUp, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import {
   findScreeningErrorTarget,
   highlightScreeningError,
@@ -699,16 +706,29 @@ export function QueueScreeningGate({
     if (context.status !== "DIPANGGIL" || isMutating) return;
     setIsMutating(true);
     try {
-      const response = await fetch(`/api/queue/${context.queueId}/start`, {
+      const response = await fetchClient(`/api/queue/${context.queueId}/start`, {
         body: JSON.stringify({ category }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "screening/start",
       });
-      const payload = (await response.json()) as { message?: string };
-      if (!response.ok) throw new Error(payload.message ?? "Status pemeriksaan tidak dapat diperbarui.");
+      const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
+      if (!response.ok) {
+        throw new Error(
+          extractResponseErrorMessage(payload, "Status pemeriksaan tidak dapat diperbarui."),
+        );
+      }
       setContext((current) => ({ ...current, status: "SEDANG_DIPERIKSA" }));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Status pemeriksaan tidak dapat diperbarui.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Status pemeriksaan tidak dapat diperbarui.",
+          "screening/start",
+        ),
+      );
     } finally {
       setIsMutating(false);
     }
@@ -938,7 +958,7 @@ export function QueueScreeningGate({
           }
           : null;
 
-        const k3Response = await fetch(`/api/queue/${context.queueId}/save`, {
+        const k3Response = await fetchClient(`/api/queue/${context.queueId}/save`, {
           body: JSON.stringify({
             category,
             skipAnnualFollowUp,
@@ -957,11 +977,21 @@ export function QueueScreeningGate({
           }),
           headers: { "Content-Type": "application/json" },
           method: "POST",
+          retries: 0,
+          timeoutMs: 25_000,
+          errorContext: "screening/save-k3",
         });
 
-        const k3Result = await k3Response.json();
-        if (!k3Response.ok) {
-          throw new Error(k3Result.message ?? "Gagal menyimpan hasil skrining.");
+        const k3Result = await readJsonSafely<{
+          message?: string;
+          error?: string;
+          requiresAnnualFollowUp?: boolean;
+          pendingAnnualForms?: string[];
+        }>(k3Response);
+        if (!k3Response.ok || !k3Result) {
+          throw new Error(
+            extractResponseErrorMessage(k3Result, "Gagal menyimpan hasil skrining."),
+          );
         }
 
         if (k3Result.requiresAnnualFollowUp && !skipAnnualFollowUp) {
@@ -970,8 +1000,8 @@ export function QueueScreeningGate({
           setPendingAnnualFormsState(nextPending);
           if (activeSharedForm) {
             // Sudah berada dalam alur skrining susulan: langsung lanjut ke form berikutnya (§11.2)
-            if (nextPending.length > 0) {
-              const nextForm = nextPending[0];
+            const nextForm = nextPending[0];
+            if (nextForm) {
               setActiveSharedForm(nextForm);
               if (context.queueId) {
                 saveScreeningNavigationDraft(context.queueId, {
@@ -1075,7 +1105,7 @@ export function QueueScreeningGate({
         }
         : null;
 
-      const response = await fetch(`/api/queue/${context.queueId}/save`, {
+      const response = await fetchClient(`/api/queue/${context.queueId}/save`, {
         body: JSON.stringify({
           category,
           skipAnnualFollowUp,
@@ -1090,11 +1120,21 @@ export function QueueScreeningGate({
         }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        retries: 0,
+        timeoutMs: 25_000,
+        errorContext: "screening/save-k2",
       });
 
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.message ?? "Gagal menyimpan hasil skrining.");
+      const result = await readJsonSafely<{
+        message?: string;
+        error?: string;
+        requiresAnnualFollowUp?: boolean;
+        pendingAnnualForms?: string[];
+      }>(response);
+      if (!response.ok || !result) {
+        throw new Error(
+          extractResponseErrorMessage(result, "Gagal menyimpan hasil skrining."),
+        );
       }
 
       if (result.requiresAnnualFollowUp && !skipAnnualFollowUp) {
@@ -1102,8 +1142,8 @@ export function QueueScreeningGate({
         const nextPending = result.pendingAnnualForms ?? ["Form Kesehatan Jiwa"];
         setPendingAnnualFormsState(nextPending);
         if (activeSharedForm) {
-          if (nextPending.length > 0) {
-            const nextForm = nextPending[0];
+          const nextForm = nextPending[0];
+          if (nextForm) {
             setActiveSharedForm(nextForm);
             if (context.queueId) {
               saveScreeningNavigationDraft(context.queueId, {
@@ -1132,7 +1172,13 @@ export function QueueScreeningGate({
       setShowSaveSuccessModal(true);
     } catch (error) {
       setUnansweredSections(null);
-      setMessage(error instanceof Error ? error.message : "Gagal menyimpan hasil skrining.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Gagal menyimpan hasil skrining.",
+          "screening/save",
+        ),
+      );
     } finally {
       setIsSaving(false);
     }
@@ -1142,19 +1188,32 @@ export function QueueScreeningGate({
     if (isMutating) return;
     setIsMutating(true);
     try {
-      const response = await fetch(`/api/queue/${context.queueId}/skip`, {
+      const response = await fetchClient(`/api/queue/${context.queueId}/skip`, {
         body: JSON.stringify({ category }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "screening/skip",
       });
-      const payload = (await response.json()) as { message?: string };
-      if (!response.ok) throw new Error(payload.message ?? "Antrean tidak dapat dilewati.");
+      const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
+      if (!response.ok) {
+        throw new Error(
+          extractResponseErrorMessage(payload, "Antrean tidak dapat dilewati."),
+        );
+      }
       if (context.queueId) {
         removeScreeningDraft(context.queueId);
       }
       window.location.assign(category === "KLUSTER_2" ? "/meja-kluster-2/dashboard" : "/meja-kluster-3/dashboard");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Antrean tidak dapat dilewati.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Antrean tidak dapat dilewati.",
+          "screening/skip",
+        ),
+      );
       setIsMutating(false);
     }
   }
@@ -1180,18 +1239,29 @@ export function QueueScreeningGate({
     setIsCallingAudio(true);
     setMessage(null);
     try {
-      const response = await fetch(`/api/queue/${context.queueId}/reannounce`, {
+      const response = await fetchClient(`/api/queue/${context.queueId}/reannounce`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ category }),
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "screening/reannounce",
       });
-      const payload = (await response.json()) as { message?: string };
+      const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
       if (!response.ok) {
-        throw new Error(payload.message ?? "Antrean tidak dapat dipanggil ulang.");
+        throw new Error(
+          extractResponseErrorMessage(payload, "Antrean tidak dapat dipanggil ulang."),
+        );
       }
       setRecallCooldown(5);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Antrean tidak dapat dipanggil ulang.");
+      setMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Antrean tidak dapat dipanggil ulang.",
+          "screening/reannounce",
+        ),
+      );
     } finally {
       setIsCallingAudio(false);
     }
@@ -1205,7 +1275,10 @@ export function QueueScreeningGate({
       onChangeCapture={handleFormInteraction}
     >
       {/* ── Area Identitas Warga dan Nomor Antrean Terintegrasi (§1.3) ── */}
-      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-xl border border-border/70 bg-card p-4 sm:p-5 shadow-xs">
+      <header
+        style={revealStyle(OP_REVEAL_DELAY.header)}
+        className="op-reveal flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-xl border border-border/70 bg-card p-4 sm:p-5 shadow-xs"
+      >
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-bold text-foreground">{context.residentName}</h1>
@@ -1292,7 +1365,10 @@ export function QueueScreeningGate({
         </div>
       </header>
 
-      <div ref={formContainerRef} className="space-y-3">
+      <div
+        ref={formContainerRef}
+        className={cn("space-y-3", !mounted && "[&_.op-reveal]:!animate-none")}
+      >
         {formsToRender.map((form) => (
           <ScreeningFormCard
             key={`${form.jenisForm}_${context.queueId}_${mounted ? "ready" : "init"}`}
@@ -1390,7 +1466,14 @@ export function QueueScreeningGate({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div
+        key={`actions-${activeSharedForm ?? "primary"}-${mounted ? "ready" : "init"}`}
+        style={revealStyle(180)}
+        className={cn(
+          "op-reveal flex flex-wrap items-center gap-3",
+          !mounted && "!animate-none"
+        )}
+      >
         <Button
           id={
             activeSharedForm

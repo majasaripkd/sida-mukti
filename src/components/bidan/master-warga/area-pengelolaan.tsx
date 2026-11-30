@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
+import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 
 export interface AreaPengelolaanProps {
   domisili?: string;
@@ -129,9 +130,10 @@ export function AreaPengelolaan({
 
   return (
     <div
+      style={revealStyle(OP_REVEAL_DELAY.controls)}
       className={cn(
-        "flex flex-col space-y-4 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm",
-        "transition-all duration-300 ease-in-out",
+        "op-reveal flex flex-col space-y-4 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm",
+        "transition-[box-shadow,border-color] duration-300 ease-in-out",
         className,
       )}
     >

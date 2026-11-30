@@ -4,12 +4,40 @@ import React from "react";
 import { Activity, AlertCircle, Clock, Users } from "lucide-react";
 import type { KlusterTigaStatCards as KlusterTigaStatCardsData } from "@/types/queue";
 import { CountUpNumber } from "@/components/ui/count-up-number";
+import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 interface KlusterTigaStatCardsProps {
   statCards?: KlusterTigaStatCardsData;
+  isLoading?: boolean;
 }
 
-export function KlusterTigaStatCards({ statCards }: Readonly<KlusterTigaStatCardsProps>) {
+export function KlusterTigaStatCards({
+  statCards,
+  isLoading = false,
+}: Readonly<KlusterTigaStatCardsProps>) {
+  if (isLoading) {
+    return (
+      <section
+        aria-label="Memuat Statistik Operasional Kluster 3"
+        aria-busy="true"
+        className="grid grid-cols-2 gap-4 lg:grid-cols-4 md:gap-5"
+      >
+        {[0, 1, 2, 3].map((idx) => (
+          <div
+            key={idx}
+            style={skeletonStaggerStyle(idx * 40)}
+            className="skeleton-stagger rounded-xl border border-border/80 bg-card p-5 shadow-xs flex flex-col items-center justify-center gap-2.5"
+          >
+            <div className="h-10 w-10 rounded-lg shimmer-soft" />
+            <div className="h-3.5 w-24 rounded shimmer-soft" />
+            <div className="h-8 w-14 rounded-md shimmer-soft" />
+            <div className="h-4 w-28 rounded shimmer-soft" />
+          </div>
+        ))}
+      </section>
+    );
+  }
+
   const totalAntrean = statCards?.totalAntrean ?? 0;
   const sisaAntrean = statCards?.sisaAntrean ?? 0;
   const wajibDirujuk = statCards?.wajibDirujuk ?? 0;
@@ -23,7 +51,8 @@ export function KlusterTigaStatCards({ statCards }: Readonly<KlusterTigaStatCard
       {/* ─── 1. STAT CARD: TOTAL ANTREAN K3 (§3.2 butir 1) ─── */}
       <article
         id="stat-card-k3-total-antrean"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-300 ease-in-out hover:border-emerald-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 0)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:border-emerald-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -57,7 +86,8 @@ export function KlusterTigaStatCards({ statCards }: Readonly<KlusterTigaStatCard
       {/* ─── 2. STAT CARD: SISA ANTREAN K3 (§3.2 butir 2) ─── */}
       <article
         id="stat-card-k3-sisa-antrean"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-300 ease-in-out hover:border-amber-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 1)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:border-amber-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -91,7 +121,8 @@ export function KlusterTigaStatCards({ statCards }: Readonly<KlusterTigaStatCard
       {/* ─── 3. STAT CARD: JUMLAH SASARAN WAJIB DIRUJUK K3 (§3.2 butir 3) ─── */}
       <article
         id="stat-card-k3-wajib-dirujuk"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-300 ease-in-out hover:border-rose-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 2)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:border-rose-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"
@@ -125,7 +156,8 @@ export function KlusterTigaStatCards({ statCards }: Readonly<KlusterTigaStatCard
       {/* ─── 4. STAT CARD: SKRINING TBC POSITIF K3 (§3.2 butir 4) ─── */}
       <article
         id="stat-card-k3-tbc-positif"
-        className="relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-all duration-300 ease-in-out hover:border-blue-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
+        style={revealStyle(OP_REVEAL_DELAY.statsBase + OP_REVEAL_DELAY.statsStep * 3)}
+        className="op-reveal relative overflow-hidden rounded-xl border border-border/80 bg-card p-5 shadow-xs transition-[box-shadow,border-color] duration-300 ease-in-out hover:border-blue-500/40 hover:shadow-md flex flex-col items-center justify-center text-center"
       >
         <div
           aria-hidden="true"

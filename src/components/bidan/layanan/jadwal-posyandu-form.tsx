@@ -15,6 +15,7 @@ import {
   type JadwalPosyanduItem,
 } from "@/lib/validations/schema";
 import { cn } from "@/lib/utils";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface JadwalPosyanduFormProps {
   initialData?: JadwalPosyanduItem | null;
@@ -128,12 +129,11 @@ export function JadwalPosyanduForm({
     }
 
     setFieldErrors(errors);
+    setFormError(null);
     if (Object.keys(errors).length > 0) {
-      setFormError(Object.values(errors)[0] ?? "Harap periksa kembali input Anda.");
       return false;
     }
 
-    setFormError(null);
     return true;
   };
 
@@ -152,7 +152,7 @@ export function JadwalPosyanduForm({
       });
     } catch (err: unknown) {
       // Retain unsaved draft and display error feedback to Bidan (§3.6)
-      const message = err instanceof Error ? err.message : "Gagal menyimpan jadwal posyandu.";
+      const message = getFriendlyErrorMessage(err, "Gagal menyimpan jadwal posyandu.", "bidan/layanan/jadwal-form");
       setFormError(message);
     }
   };
@@ -160,7 +160,7 @@ export function JadwalPosyanduForm({
   return (
     <div
       className={cn(
-        "rounded-2xl border bg-card p-6 shadow-sm op-slide-fade",
+        "op-reveal rounded-2xl border bg-card p-6 shadow-sm",
         className
       )}
     >

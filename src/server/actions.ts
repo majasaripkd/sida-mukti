@@ -35,11 +35,55 @@ import { deleteUploadedFile } from "@/server/upload-cleanup";
 
 type MejaKluster = "KLUSTER_2" | "KLUSTER_3";
 
-type KodeNotifikasiReferensiAntrean =
+export type KodeNotifikasiReferensiAntrean =
   | "akses-form-ditolak"
   | "antrean-tidak-aktif"
   | "referensi-tidak-valid"
-  | "referensi-tidak-tersedia";
+  | "referensi-tidak-tersedia"
+  | "sasaran-tidak-memenuhi-syarat"
+  | "gangguan-sementara";
+
+const PESAN_ERROR_ANTREAN_TIDAK_AKTIF =
+  "Form skrining hanya dapat dibuka untuk antrean yang telah Dipanggil.";
+
+const PESAN_ERROR_SASARAN_TIDAK_MEMENUHI_SYARAT =
+  "Sasaran tidak memenuhi syarat (eligibility) atau otoritas meja untuk skrining ini.";
+
+const PESAN_ERROR_REFERENSI_TIDAK_VALID = new Set([
+  "Referensi antrean tidak valid untuk meja pelayanan ini.",
+  "Data warga untuk antrean ini tidak tersedia.",
+]);
+
+function isNextRedirectError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof (error as Record<string, unknown>).digest === "string" &&
+    ((error as Record<string, unknown>).digest as string).startsWith("NEXT_REDIRECT")
+  );
+}
+
+/**
+ * Memetakan error saat membuka form skrining ke kode notifikasi dashboard
+ * agar masalah status antrean, perubahan kelayakan sasaran, referensi tidak
+ * valid, dan gangguan koneksi/server sementara tidak disamaratakan.
+ */
+function klasifikasiErrorPembukaanForm(error: unknown): KodeNotifikasiReferensiAntrean {
+  if (error instanceof Error) {
+    if (error.message === PESAN_ERROR_ANTREAN_TIDAK_AKTIF) {
+      return "antrean-tidak-aktif";
+    }
+    if (error.message === PESAN_ERROR_SASARAN_TIDAK_MEMENUHI_SYARAT) {
+      return "sasaran-tidak-memenuhi-syarat";
+    }
+    if (PESAN_ERROR_REFERENSI_TIDAK_VALID.has(error.message)) {
+      return "referensi-tidak-valid";
+    }
+  }
+
+  return "gangguan-sementara";
+}
 
 function dashboardUntuk(meja: MejaKluster): string {
   return meja === "KLUSTER_2"
@@ -68,11 +112,45 @@ export async function validasiReferensiAntreanUntukForm(
   meja: MejaKluster,
   antreanId: string | undefined,
 ): Promise<QueueScreeningContext> {
+  let userModule: string | undefined;
+  try {
+    const session = await auth();
+    userModule = session?.user?.module;
+  } catch (error) {
+    if (isNextRedirectError(error)) {
+      throw error;
+    }
+    console.error("[validasiReferensiAntreanUntukForm] Gagal memverifikasi sesi meja:", {
+      meja,
+      antreanId: antreanId ?? null,
+      error,
+    });
+    redirectReferensiTidakValid(meja, "gangguan-sementara");
+  }
+
+  const modulYangDiizinkan = meja === "KLUSTER_2" ? "Meja Kluster 2" : "Meja Kluster 3";
+  if (userModule !== modulYangDiizinkan) {
+    redirectReferensiTidakValid(meja, "akses-form-ditolak");
+  }
+
   let resolvedAntreanId = antreanId;
 
   if (!resolvedAntreanId) {
     // Cari antrean aktif hari ini di meja ini (DIPANGGIL / SEDANG_DIPERIKSA)
-    const activeQueue = await getActiveDeskQueue(meja);
+    let activeQueue: { id: string } | null = null;
+    try {
+      activeQueue = await getActiveDeskQueue(meja);
+    } catch (error) {
+      if (isNextRedirectError(error)) {
+        throw error;
+      }
+      console.error("[validasiReferensiAntreanUntukForm] Gagal mengambil antrean aktif meja:", {
+        meja,
+        error,
+      });
+      redirectReferensiTidakValid(meja, "gangguan-sementara");
+    }
+
     if (activeQueue) {
       resolvedAntreanId = activeQueue.id;
     } else {
@@ -80,23 +158,23 @@ export async function validasiReferensiAntreanUntukForm(
     }
   }
 
-  const session = await auth();
-  const modulYangDiizinkan = meja === "KLUSTER_2" ? "Meja Kluster 2" : "Meja Kluster 3";
-  if (session?.user?.module !== modulYangDiizinkan) {
-    redirectReferensiTidakValid(meja, "akses-form-ditolak");
-  }
-
   try {
     return await getQueueScreeningContext(resolvedAntreanId, meja);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === "Form skrining hanya dapat dibuka untuk antrean yang telah Dipanggil."
-    ) {
-      redirectReferensiTidakValid(meja, "antrean-tidak-aktif");
+    if (isNextRedirectError(error)) {
+      throw error;
     }
 
-    redirectReferensiTidakValid(meja, "referensi-tidak-valid");
+    const kodeNotifikasi = klasifikasiErrorPembukaanForm(error);
+    if (kodeNotifikasi === "gangguan-sementara") {
+      console.error("[validasiReferensiAntreanUntukForm] Gangguan sementara saat memuat form skrining:", {
+        meja,
+        antreanId: resolvedAntreanId,
+        error,
+      });
+    }
+
+    redirectReferensiTidakValid(meja, kodeNotifikasi);
   }
 }
 

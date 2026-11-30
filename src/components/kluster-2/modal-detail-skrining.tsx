@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronLeft,
@@ -17,6 +17,12 @@ import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { formatJenisKelamin } from "@/lib/utils";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK2Item, KunjunganFormItem } from "@/server/skrining";
+import {
+  fetchClient,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 
 export interface ModalDetailSkriningProps {
   isOpen: boolean;
@@ -112,33 +118,57 @@ function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
   return "Form Bayi/Balita/Apras";
 }
 
+  const historyAbortRef = useRef<AbortController | null>(null);
+
   // Ambil riwayat kunjungan untuk Jenis Form Skrining yang sedang dipilih (§4.2)
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string) => {
+      safeAbortController(historyAbortRef.current);
+      const controller = new AbortController();
+      historyAbortRef.current = controller;
+
       setIsLoadingHistory(true);
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/skrining/warga/${wargaId}/riwayat-form?kategori_form=${encodeURIComponent(canonicalForm)}`,
-          { cache: "no-store" }
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 15_000,
+            signal: controller.signal,
+            errorContext: "kluster-2/detail-skrining-history",
+          }
         );
         if (res.ok) {
-          const data = (await res.json()) as KunjunganFormItem[];
-          setHistoryList(data);
+          const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
+          setHistoryList(Array.isArray(parsed) ? parsed : []);
           setCurrentIndex(0);
         } else {
           setHistoryList([]);
           setCurrentIndex(0);
         }
       } catch (err) {
-        console.error("Gagal memuat histori kunjungan per form:", err);
+        if (isAbortError(err)) return;
+        console.warn("Gagal memuat histori kunjungan per form:", err);
         setHistoryList([]);
         setCurrentIndex(0);
       } finally {
-        setIsLoadingHistory(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingHistory(false);
+        }
       }
     },
     []
   );
+
+  useEffect(() => {
+    if (!isOpen) {
+      safeAbortController(historyAbortRef.current);
+    }
+    return () => {
+      safeAbortController(historyAbortRef.current);
+    };
+  }, [isOpen]);
 
   // Inisialisasi form dropdown dan load data saat modal dibuka
   useEffect(() => {

@@ -15,6 +15,7 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { confirmQueueReceiptAction } from "@/server/actions";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 export interface StrukAntreanData {
   nama: string;
@@ -159,7 +160,11 @@ export function StrukAntreanModal({
     } catch (err) {
       console.error("Error confirming queue receipt:", err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Terjadi kesalahan saat memproses antrean.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat memproses antrean.",
+          "StrukAntreanModal.handleCetakStruk",
+        ),
       );
     } finally {
       setIsSubmitting(false);
@@ -211,7 +216,11 @@ export function StrukAntreanModal({
     } catch (err) {
       console.error("Error confirming queue without printing:", err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan antrean.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan antrean.",
+          "StrukAntreanModal.handleLanjutTanpaCetak",
+        ),
       );
     } finally {
       setIsSubmitting(false);

@@ -30,6 +30,7 @@ import { getAudioManager } from "@/lib/audio-manager";
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useTvAudio } from "@/hooks/use-tv-audio";
 import { useVersionedPolling } from "./use-versioned-polling";
+import { fetchClient, readJsonSafely } from "@/lib/fetch-client";
 
 const DISPLAY_CREDENTIAL_STORAGE_KEY = "sipm.public-display.credentials";
 const EXPIRED_STATE_DURATION_MS = 2_000;
@@ -279,15 +280,18 @@ export function PublicQueueDisplayClient() {
         throw new DisplaySessionError("INVALID_DISPLAY_CREDENTIAL");
       }
 
-      const response = await fetch("/api/v1/public-display/snapshot", {
+      const response = await fetchClient("/api/v1/public-display/snapshot", {
         cache: "no-store",
+        retries: 0,
+        timeoutMs: 10_000,
+        errorContext: "PublicQueueDisplay.snapshot",
         headers: {
           "x-public-display-credential": credentials.credential,
           "x-public-display-id": credentials.displayId
         },
         signal
       });
-      const body = (await response.json().catch(() => null)) as { code?: string } | null;
+      const body = (await readJsonSafely<{ code?: string }>(response));
 
       if (!response.ok) {
         // Bedakan galat autentikasi resmi dari galat jaringan / server sementara:

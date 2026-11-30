@@ -311,12 +311,11 @@ export function SidebarLayout({
         <TopHeader title={title} />
 
         <div className="relative flex-1 flex flex-col min-w-0">
-          {/* §19.2 Modul Operasional — Slide + Fade on each navigation */}
-          {/* key={pathname} ensures re-mount and re-animation on route change */}
+          {/* key={pathname} ensures re-mount and clean top-to-bottom reveal on route change */}
           <main
             ref={mainRef}
             key={pathname}
-            className="flex-1 p-4 md:p-8 pb-24 md:pb-8 op-slide-fade overflow-x-clip"
+            className="flex-1 p-4 md:p-8 pb-24 md:pb-8 overflow-x-clip"
           >
             {children}
           </main>

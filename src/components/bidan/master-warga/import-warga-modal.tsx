@@ -27,6 +27,12 @@ import {
   type ImportWargaValidationResult,
   type ImportWargaRowInput,
 } from "@/lib/validations/schema";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 interface ImportWargaModalProps {
   isOpen: boolean;
@@ -92,11 +98,18 @@ export function ImportWargaModal({
 
     try {
       setIsDownloadingTemplate(true);
-      const res = await fetch("/api/bidan/master-warga/template", {
+      setFileError(null);
+      const res = await fetchClient("/api/bidan/master-warga/template", {
         cache: "no-store",
+        retries: 1,
+        timeoutMs: 30_000,
+        errorContext: "bidan/import-warga-template",
       });
       if (!res.ok) {
-        throw new Error(`Gagal mengunduh template (Status ${res.status}).`);
+        const json = await readJsonSafely<{ error?: string; message?: string }>(res);
+        throw new Error(
+          extractResponseErrorMessage(json, `Gagal mengunduh template (Status ${res.status}).`),
+        );
       }
       const blob = await res.blob();
       const blobUrl = window.URL.createObjectURL(blob);
@@ -109,6 +122,13 @@ export function ImportWargaModal({
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
       console.error("[ImportWargaModal] Gagal mengunduh template:", err);
+      setFileError(
+        getFriendlyErrorMessage(
+          err,
+          "Gagal mengunduh template import warga.",
+          "bidan/import-warga-template",
+        ),
+      );
     } finally {
       setIsDownloadingTemplate(false);
     }
@@ -163,16 +183,24 @@ export function ImportWargaModal({
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch("/api/bidan/master-warga/import", {
+      const res = await fetchClient("/api/bidan/master-warga/import", {
         method: "POST",
         body: formData,
+        retries: 0,
+        timeoutMs: 45_000,
+        errorContext: "bidan/import-warga-validate",
       });
 
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        message?: string;
+        error?: string;
+        result?: ImportWargaValidationResult;
+      }>(res);
 
-      if (!res.ok || !json.success || !json.result) {
+      if (!res.ok || !json?.success || !json.result) {
         setFileError(
-          json.message || "Gagal memproses validasi berkas import warga.",
+          extractResponseErrorMessage(json, "Gagal memproses validasi berkas import warga."),
         );
         setValidationResult(null);
         return;
@@ -191,9 +219,11 @@ export function ImportWargaModal({
     } catch (err) {
       console.error("[ImportWarga] Validation Error:", err);
       setFileError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan internal saat memvalidasi berkas.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan internal saat memvalidasi berkas.",
+          "bidan/import-warga-validate",
+        ),
       );
     } finally {
       setIsValidating(false);
@@ -243,16 +273,26 @@ export function ImportWargaModal({
         }),
       );
 
-      const res = await fetch("/api/bidan/master-warga/import", {
+      const res = await fetchClient("/api/bidan/master-warga/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rows: payloadRows }),
+        retries: 0,
+        timeoutMs: 45_000,
+        errorContext: "bidan/import-warga-execute",
       });
 
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        message?: string;
+        error?: string;
+        count?: number;
+      }>(res);
 
-      if (!res.ok || !json.success) {
-        setSaveError(json.message || "Gagal menyimpan data import warga.");
+      if (!res.ok || !json?.success) {
+        setSaveError(
+          extractResponseErrorMessage(json, "Gagal menyimpan data import warga."),
+        );
         return;
       }
 
@@ -264,9 +304,11 @@ export function ImportWargaModal({
     } catch (err) {
       console.error("[ImportWarga] Execute Error:", err);
       setSaveError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat menyimpan data ke database.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan data ke database.",
+          "bidan/import-warga-execute",
+        ),
       );
     } finally {
       setIsSaving(false);

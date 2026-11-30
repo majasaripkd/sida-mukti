@@ -14,6 +14,7 @@ import {
   ERROR_FOTO_KADER_FORMAT,
 } from "@/lib/validations/kader";
 import type { KaderWithDerived } from "@/server/kader";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface EditKaderModalProps {
   isOpen: boolean;
@@ -236,7 +237,13 @@ export function EditKaderModal({
         setErrorMessage(res.error || "Gagal memperbarui data kader.");
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Terjadi kesalahan pada server.");
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan pada server.",
+          "bidan/user/edit-kader",
+        )
+      );
     } finally {
       setIsSaving(false);
     }

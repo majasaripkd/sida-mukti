@@ -48,7 +48,7 @@ export function BidanLayananContainer() {
 
       {/* Konten Halaman Terpadu Berbasis TabPanel */}
       <div className="min-h-[400px]">
-        <div key={activeTab} className="op-slide-fade">
+        <div key={activeTab}>
           {/* TAB 1: LAYANAN KESEHATAN */}
           {activeTab === "layanan-kesehatan" && <LayananKesehatanTab />}
 

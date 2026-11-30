@@ -79,6 +79,16 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .op-reveal,
+  .op-reveal-fade,
+  .op-slide-fade,
+  .skeleton-stagger {
+    animation: none !important;
+    animation-delay: 0ms !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 /* ─── Keyframes — §18, §19 ───────────────────────────────────────── */
@@ -392,8 +402,39 @@ select.field-error-pulse {
   }
 
   .op-slide-fade {
-    animation: smoothFadeSlide 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: smoothFadeSlide 0.35s cubic-bezier(0.22, 1, 0.36, 1) backwards;
     will-change: opacity, transform;
+  }
+
+  /* §19.3 Kemunculan bertahap atas-ke-bawah (GPU-friendly, backwards fill-mode agar hover/tooltip/modal aman) */
+  @keyframes opRevealUp {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes opRevealFade {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  .op-reveal {
+    animation: opRevealUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) var(--op-delay, 0ms) backwards;
+  }
+
+  .op-reveal-fade {
+    animation: opRevealFade 0.28s cubic-bezier(0.22, 1, 0.36, 1) var(--op-delay, 0ms) backwards;
   }
 
   /* Animasi kemunculan berurutan (sequential staggered entrance) untuk loading skeleton */
@@ -410,7 +451,7 @@ select.field-error-pulse {
   }
 
   .skeleton-stagger {
-    animation: staggeredFadeIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: staggeredFadeIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
     will-change: opacity, transform;
   }
 

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { type QueueDashboardSynchronizationSnapshot, type QueueCategory } from "@/types/queue";
 import { useVersionedPolling, type VersionedPollingState } from "./use-versioned-polling";
+import { fetchClient } from "@/lib/fetch-client";
 
 /**
  * ClusterDeskContext — Context sinkronisasi antrean untuk Meja Kluster 2 & Kluster 3.
@@ -18,9 +19,12 @@ import { useVersionedPolling, type VersionedPollingState } from "./use-versioned
  */
 
 async function fetchDashboardSnapshot(signal: AbortSignal): Promise<QueueDashboardSynchronizationSnapshot> {
-  const response = await fetch("/api/queue/snapshot", {
+  const response = await fetchClient("/api/queue/snapshot", {
     cache: "no-store",
     credentials: "same-origin",
+    retries: 0,
+    timeoutMs: 10_000,
+    errorContext: "ClusterDeskProvider.snapshot",
     signal,
   });
 

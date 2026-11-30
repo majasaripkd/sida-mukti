@@ -15,6 +15,12 @@ const optionalIdentitySchema = z.object({
   noHp: z.string().regex(/^[0-9]+$/).max(15).optional(),
 }).strict();
 
+const PESAN_SESI_ANTREAN_BERAKHIR =
+  "Perubahan data pelengkap identitas tidak dapat disimpan karena sesi antrean sudah selesai atau berganti hari. Silakan kembali ke Dashboard untuk memeriksa antrean aktif hari ini.";
+
+const PESAN_DATA_PELENGKAP_SUDAH_TERISI =
+  "Hanya data pelengkap yang masih kosong yang dapat diisi dari form skrining.";
+
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ queueId: string }> },
@@ -49,7 +55,7 @@ export async function PATCH(
         !isActiveStatus ||
         !queue.riwayat_pendaftaran?.master_warga
       ) {
-        throw new Error("Referensi antrean tidak valid untuk perubahan data pelengkap.");
+        throw new Error(PESAN_SESI_ANTREAN_BERAKHIR);
       }
 
       const warga = queue.riwayat_pendaftaran.master_warga;
@@ -67,7 +73,7 @@ export async function PATCH(
         update.no_hp = parsed.data.noHp;
       }
       if (Object.keys(update).length === 0) {
-        throw new Error("Hanya data pelengkap yang masih kosong yang dapat diisi dari form skrining.");
+        throw new Error(PESAN_DATA_PELENGKAP_SUDAH_TERISI);
       }
 
       const saved = await tx.master_warga.update({
@@ -93,9 +99,21 @@ export async function PATCH(
 
     return NextResponse.json({ identity });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === PESAN_SESI_ANTREAN_BERAKHIR ||
+        error.message === PESAN_DATA_PELENGKAP_SUDAH_TERISI)
+    ) {
+      return NextResponse.json({ message: error.message }, { status: 409 });
+    }
+
+    console.error("[PATCH /api/queue/[queueId]/identity] Gagal memperbarui data pelengkap:", error);
     return NextResponse.json(
-      { message: error instanceof Error ? error.message : "Data identitas tidak dapat diperbarui." },
-      { status: 409 },
+      {
+        message:
+          "Terjadi gangguan sementara saat menyimpan data pelengkap identitas. Silakan coba beberapa saat lagi.",
+      },
+      { status: 500 },
     );
   }
 }

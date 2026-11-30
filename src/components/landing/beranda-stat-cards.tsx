@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Users, Calendar, Clock, MapPin, HeartPulse } from "lucide-react";
 import { CountUpNumber } from "@/components/ui/count-up-number";
+import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type { BerandaStats } from "@/lib/validations/schema";
 
 interface BerandaStatCardsProps {
@@ -57,31 +58,54 @@ function formatIndonesianDate(isoDateString: string): string {
 export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
   const [stats, setStats] = useState<BerandaStats>(initialStats);
   const [backoffDelay, setBackoffDelay] = useState(POLLING_INTERVAL_MS);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
 
   const fetchUpdatedStats = useCallback(async () => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") {
       return;
     }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return;
+    }
+    safeAbortController(abortControllerRef.current);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const res = await fetch("/api/v1/beranda-stats", {
+      const res = await fetchClient("/api/v1/beranda-stats", {
         method: "GET",
         headers: { Accept: "application/json" },
+        retries: 0,
+        timeoutMs: 8_000,
+        signal: controller.signal,
+        errorContext: "BerandaStatCards.fetchUpdatedStats",
       });
       if (!res.ok) {
         throw new Error(`HTTP error ${res.status}`);
       }
       const data: BerandaStats = await res.json();
-      setStats(data);
-      setBackoffDelay(POLLING_INTERVAL_MS); // Reset backoff on success
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setStats(data);
+        setBackoffDelay(POLLING_INTERVAL_MS); // Reset backoff on success
+      }
     } catch (err) {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+        return;
+      }
       console.warn("Real-time polling sync error:", err);
       // Exponential backoff up to max delay (§1.2.6)
       setBackoffDelay((prev) => Math.min(prev * 1.5, MAX_BACKOFF_MS));
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   }, []);
 
   // §1.2.6 & §1.2.7 Real-time polling with reconnect & window focus listener
   useEffect(() => {
+    isMountedRef.current = true;
     let timeoutId: NodeJS.Timeout | null = null;
 
     const schedulePoll = () => {
@@ -94,16 +118,18 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
       }
 
       timeoutId = setTimeout(async () => {
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        if (isMountedRef.current && typeof document !== "undefined" && document.visibilityState === "visible") {
           await fetchUpdatedStats();
-          schedulePoll();
+          if (isMountedRef.current) {
+            schedulePoll();
+          }
         }
       }, backoffDelay);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        fetchUpdatedStats();
+        void fetchUpdatedStats();
         schedulePoll();
       } else {
         if (timeoutId) {
@@ -115,7 +141,8 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
 
     const handleOnline = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchUpdatedStats();
+        setBackoffDelay(POLLING_INTERVAL_MS);
+        void fetchUpdatedStats();
       }
     };
 
@@ -127,10 +154,13 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
     window.addEventListener("online", handleOnline);
 
     return () => {
+      isMountedRef.current = false;
       if (timeoutId) {
         clearTimeout(timeoutId);
         timeoutId = null;
       }
+      safeAbortController(abortControllerRef.current);
+      abortControllerRef.current = null;
       window.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
     };

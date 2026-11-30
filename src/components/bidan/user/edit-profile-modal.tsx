@@ -12,6 +12,7 @@ import {
   validateFotoBidanFile,
 } from "@/lib/validations/bidan";
 import type { BidanWithDerived } from "@/server/bidan-profile";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -207,9 +208,11 @@ export function EditProfileModal({
       }
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat menyimpan data profil.",
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan data profil.",
+          "bidan/user/edit-profile",
+        ),
       );
     } finally {
       setIsSaving(false);

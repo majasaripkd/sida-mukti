@@ -20,6 +20,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import {
+  OP_REVEAL_DELAY,
+  cardStaggerStyle,
+  revealStyle,
+  skeletonStaggerStyle,
+} from "@/components/ui/stagger";
+import {
   getStrukturOrganisasiGroupedAction,
   saveStrukturOrganisasiBatchAction,
   uploadFotoStrukturAction,
@@ -28,6 +34,7 @@ import {
 import type { KelompokOrganisasiGroup } from "@/server/struktur-organisasi";
 import type { BidanWithDerived } from "@/server/bidan-profile";
 import type { KategoriOrganisasi } from "@/lib/validations/struktur-organisasi";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface StrukturOrganisasiTabProps {
   initialPkdGroups?: KelompokOrganisasiGroup[];
@@ -275,7 +282,11 @@ export function StrukturOrganisasiTab({
     } catch (err) {
       setNotification({
         type: "error",
-        message: err instanceof Error ? err.message : "Terjadi kesalahan pada server.",
+        message: getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan pada server.",
+          "bidan/user/struktur-save",
+        ),
       });
       return false;
     }
@@ -562,8 +573,14 @@ export function StrukturOrganisasiTab({
       } else {
         alert(res.error || "Gagal mengunggah foto.");
       }
-    } catch {
-      alert("Terjadi kesalahan saat mengunggah foto.");
+    } catch (err) {
+      alert(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat mengunggah foto.",
+          "bidan/user/struktur-photo",
+        )
+      );
     } finally {
       setIsUploadingPhoto(false);
     }
@@ -584,7 +601,10 @@ export function StrukturOrganisasiTab({
       )}
 
       {/* ── HEADER PENGELOLAAN STRUKTUR ORGANISASI ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
         <div className="flex items-center gap-2.5">
           <h3 className="text-base font-bold text-gray-900 leading-tight">
             Pengelolaan Struktur Organisasi
@@ -637,7 +657,10 @@ export function StrukturOrganisasiTab({
       </div>
 
       {/* ── KONTROL TINGKAT 1: PEMILIHAN LEMBAGA (PKD vs FKD) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 sm:p-3.5 bg-white rounded-2xl border border-gray-100 shadow-xs">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.controls)}
+        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 sm:p-3.5 bg-white rounded-2xl border border-gray-100 shadow-xs"
+      >
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-bold text-gray-700">Pilih Lembaga:</span>
           <div className="flex items-center gap-1.5">
@@ -671,11 +694,56 @@ export function StrukturOrganisasiTab({
         </div>
       </div>
 
+      {/* ── SKELETON LOADING SAAT MEMUAT DATA STRUKTUR ── */}
+      {!isLoaded && (
+        <div
+          className="space-y-5"
+          aria-busy="true"
+          aria-label="Memuat struktur organisasi"
+        >
+          {[0, 1].map((g) => (
+            <div
+              key={g}
+              style={skeletonStaggerStyle(g * 60)}
+              className="skeleton-stagger rounded-2xl border border-gray-200/90 bg-white shadow-xs overflow-hidden"
+            >
+              <div className="flex items-center justify-between p-4 bg-gray-50/80 border-b border-gray-200/70">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-6 w-6 rounded-lg shimmer-soft" />
+                  <div className="space-y-1.5">
+                    <div className="h-4 w-36 rounded shimmer-soft" />
+                    <div className="h-3 w-28 rounded shimmer-soft" />
+                  </div>
+                </div>
+                <div className="h-8 w-28 rounded-lg shimmer-soft" />
+              </div>
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[0, 1, 2].map((m) => (
+                  <div
+                    key={m}
+                    className="rounded-xl border border-gray-100 p-3 flex items-center gap-3"
+                  >
+                    <div className="h-11 w-11 rounded-full shimmer-soft shrink-0" />
+                    <div className="space-y-1.5 flex-1">
+                      <div className="h-3.5 w-3/4 rounded shimmer-soft" />
+                      <div className="h-3 w-1/2 rounded shimmer-soft" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ── VIEW 1: BUILDER MODE ── */}
-      {viewMode === "builder" && (
+      {isLoaded && viewMode === "builder" && (
         <div className="space-y-6">
           {currentGroups.length === 0 ? (
-            <div className="p-12 text-center bg-white rounded-2xl border border-dashed border-gray-200">
+            <div
+              style={revealStyle(30)}
+              className="op-reveal p-12 text-center bg-white rounded-2xl border border-dashed border-gray-200"
+            >
               <Users className="h-10 w-10 text-gray-400 mx-auto mb-2" />
               <p className="text-sm font-bold text-gray-800">
                 Belum ada kelompok pengurus pada {activeKategori}
@@ -696,8 +764,9 @@ export function StrukturOrganisasiTab({
           ) : (
             currentGroups.map((group, groupIdx) => (
               <div
-                key={group.tempId}
-                className="bg-white rounded-2xl border border-gray-200/90 shadow-xs overflow-hidden transition-all duration-200 hover:border-emerald-200"
+                key={`${activeKategori}-${group.tempId}`}
+                style={cardStaggerStyle(groupIdx, { baseDelayMs: 20, stepMs: 55, maxDelayMs: 200 })}
+                className="op-reveal bg-white rounded-2xl border border-gray-200/90 shadow-xs overflow-hidden transition-[border-color,box-shadow] duration-200 hover:border-emerald-200"
               >
                 {/* Header Blok Kelompok */}
                 <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-gray-50/80 border-b border-gray-200/70">
@@ -872,8 +941,12 @@ export function StrukturOrganisasiTab({
       )}
 
       {/* ── VIEW 2: LIVE PREVIEW MODE ── */}
-      {viewMode === "preview" && (
-        <div className="p-6 bg-gradient-to-br from-emerald-50/30 via-white to-green-50/20 rounded-2xl border border-emerald-100 shadow-sm space-y-8">
+      {isLoaded && viewMode === "preview" && (
+        <div
+          key={`preview-${activeKategori}`}
+          style={revealStyle(20)}
+          className="op-reveal p-6 bg-gradient-to-br from-emerald-50/30 via-white to-green-50/20 rounded-2xl border border-emerald-100 shadow-sm space-y-8"
+        >
           <div className="text-center max-w-xl mx-auto">
             <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 uppercase tracking-wider mb-2">
               Pratinjau Langsung Publik
@@ -897,7 +970,11 @@ export function StrukturOrganisasiTab({
           ) : (
             <div className="flex flex-col items-center gap-8">
               {currentGroups.map((group, gIdx) => (
-                <div key={group.tempId} className="w-full flex flex-col items-center">
+                <div
+                  key={group.tempId}
+                  style={cardStaggerStyle(gIdx, { baseDelayMs: 40, stepMs: 55, maxDelayMs: 200 })}
+                  className="op-reveal w-full flex flex-col items-center"
+                >
                   {/* Label Kelompok */}
                   <div className="mb-4">
                     <span className="inline-block px-4 py-1.5 rounded-full text-xs font-bold bg-white border border-emerald-200 text-emerald-800 shadow-xs">

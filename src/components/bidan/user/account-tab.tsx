@@ -11,13 +11,13 @@ import {
   ShieldCheck,
   Clock,
   Mail,
-  CheckCircle2,
-  AlertCircle,
 } from "lucide-react";
 import { CardGrid } from "@/components/ui/card-grid";
 import { CardActions, CardActionConfig } from "@/components/ui/card-actions";
+import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { FormUbahSandiModal } from "./form-ubah-sandi-modal";
 import type { AkunModulItem } from "@/lib/validations/account";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface AccountTabProps {
   initialAkunList: AkunModulItem[];
@@ -106,22 +106,30 @@ export function AccountTab({ initialAkunList = [] }: AccountTabProps) {
   const [isLoading, setIsLoading] = useState<boolean>(initialAkunList.length === 0);
   const [selectedAccount, setSelectedAccount] = useState<AkunModulItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [notification, setNotification] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
 
   // Pemuatan bertahap (dynamic fetching) saat tab dipilih jika initial data kosong
   useEffect(() => {
     if (initialAkunList.length === 0 && akunList.length === 0) {
+      let isMounted = true;
       setIsLoading(true);
       listAkunModulAction()
         .then((res) => {
-          if (res.success && res.data) {
+          if (isMounted && res.success && res.data) {
             setAkunList(res.data);
           }
         })
-        .finally(() => setIsLoading(false));
+        .catch((err) => {
+          console.warn(
+            "[AccountTab] Gagal memuat daftar akun modul:",
+            getFriendlyErrorMessage(err, "Gagal memuat data akun modul.", "bidan/user/account-list"),
+          );
+        })
+        .finally(() => {
+          if (isMounted) setIsLoading(false);
+        });
+      return () => {
+        isMounted = false;
+      };
     }
   }, [initialAkunList.length, akunList.length]);
 
@@ -134,33 +142,15 @@ export function AccountTab({ initialAkunList = [] }: AccountTabProps) {
     setAkunList((prev) =>
       prev.map((acc) => (acc.id === updatedAccount.id ? updatedAccount : acc))
     );
-    setNotification({
-      type: "success",
-      message: `Kata sandi akun modul '${updatedAccount.nama_modul}' berhasil diperbarui.`,
-    });
   };
 
   return (
     <div className="space-y-4">
-      {/* ── NOTIFIKASI BANNER ── */}
-      {notification && (
-        <div
-          className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl text-xs font-medium transition-all duration-300 ${notification.type === "success"
-            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-            : "bg-red-50 text-red-800 border border-red-200"
-            }`}
-        >
-          {notification.type === "success" ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-          ) : (
-            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
-          )}
-          <span>{notification.message}</span>
-        </div>
-      )}
-
       {/* ── HEADER TAB ACCOUNT ── */}
-      <div className="flex items-center justify-between">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex items-center justify-between"
+      >
         <h3 className="text-base font-bold text-gray-900 leading-tight">
           Akun operasional
         </h3>
@@ -168,16 +158,17 @@ export function AccountTab({ initialAkunList = [] }: AccountTabProps) {
 
       {/* ── CARD VIEW INFORMASI AKUN / MODUL (§4.1) ── */}
       {isLoading && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-pulse">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-44 rounded-2xl border border-border/60 bg-card p-6 shadow-xs" />
-          ))}
-        </div>
+        <OperationalCardSkeleton
+          count={4}
+          bodyRows={3}
+          baseDelayMs={25}
+          gridClassName="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        />
       )}
 
       {!isLoading && (
-        <CardGrid onLoadMore={() => { }} hasMore={false} isLoading={false}>
-          {akunList.map((account, idx) => {
+        <CardGrid onLoadMore={() => { }} hasMore={false} isLoading={false} baseDelayMs={25} batchSize={16}>
+          {akunList.map((account) => {
             const style = getModuleIconAndStyle(account.nama_modul);
 
             const actions: CardActionConfig[] = [
@@ -194,10 +185,7 @@ export function AccountTab({ initialAkunList = [] }: AccountTabProps) {
               <div
                 key={account.id}
                 id={`account-card-${account.id}`}
-                className="relative flex flex-col justify-between rounded-2xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm transition-all duration-300 ease-in-out hover:shadow-md hover:border-gray-300"
-                style={{
-                  animationDelay: `${idx * 60}ms`,
-                }}
+                className="relative flex flex-col justify-between rounded-2xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm transition-[box-shadow,border-color] duration-300 ease-in-out hover:shadow-md hover:border-gray-300"
               >
                 <div>
                   {/* Header Card: ID Badge + Module Icon (§4.2) */}

@@ -5,9 +5,7 @@ import { createPortal } from "react-dom";
 import {
   Plus,
   Calendar,
-  Loader2,
   AlertCircle,
-  CheckCircle2,
   FileDown,
   Check,
   ArrowLeft,
@@ -17,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CardGrid } from "@/components/ui/card-grid";
 import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
+import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { JadwalPosyanduCard } from "./jadwal-posyandu-card";
 import { JadwalPosyanduForm } from "./jadwal-posyandu-form";
 import { cn } from "@/lib/utils";
@@ -28,6 +27,13 @@ import {
   type DokumenPdfPosyandu,
 } from "@/lib/pdf";
 import type { JadwalPosyanduItem, RwSasaran } from "@/lib/validations/schema";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 const MODAL_UKURAN_OPTIONS: UkuranKertasPdf[] = ["A4", "A5"];
 
@@ -71,7 +77,6 @@ export function JadwalPosyanduTab() {
   const [namaBidan, setNamaBidan] = useState<string>("Bidan Desa Sida Mukti");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // State Ekspor PDF Modal & Ukuran Kertas
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -92,14 +97,24 @@ export function JadwalPosyanduTab() {
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   // Fetch data dari API backend
-  const fetchJadwal = useCallback(async () => {
+  const fetchJadwal = useCallback(async (signal?: AbortSignal) => {
     try {
       setIsLoading(true);
       setErrorMessage(null);
-      const res = await fetch("/api/bidan/layanan/jadwal", {
+      const res = await fetchClient("/api/bidan/layanan/jadwal", {
         cache: "no-store",
+        retries: 1,
+        timeoutMs: 12_000,
+        signal,
+        errorContext: "bidan/layanan/jadwal-list",
       });
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: JadwalPosyanduItem[];
+        namaBidan?: string;
+        error?: string;
+        message?: string;
+      }>(res);
       if (json?.success && Array.isArray(json.data)) {
         const sorted = sortJadwalList(json.data);
         setJadwalList(sorted);
@@ -107,18 +122,31 @@ export function JadwalPosyanduTab() {
           setNamaBidan(json.namaBidan);
         }
       } else {
-        setErrorMessage(json?.error || "Gagal memuat jadwal posyandu.");
+        setErrorMessage(
+          extractResponseErrorMessage(json, "Gagal memuat jadwal posyandu."),
+        );
       }
     } catch (err) {
+      if (isAbortError(err)) return;
       console.error("Error fetching jadwal posyandu:", err);
-      setErrorMessage("Koneksi gagal saat memuat jadwal posyandu.");
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Koneksi gagal saat memuat jadwal posyandu.",
+          "bidan/layanan/jadwal-list",
+        ),
+      );
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchJadwal();
+    const controller = new AbortController();
+    void fetchJadwal(controller.signal);
+    return () => controller.abort();
   }, [fetchJadwal]);
 
   // Trigger sinkronisasi real-time ke landing page publik (§3.6, §5.2)
@@ -137,7 +165,6 @@ export function JadwalPosyanduTab() {
   const handleOpenAddForm = () => {
     setEditingItem(null);
     setViewMode("form");
-    setSuccessMessage(null);
     setErrorMessage(null);
   };
 
@@ -145,7 +172,6 @@ export function JadwalPosyanduTab() {
   const handleOpenEditForm = (item: JadwalPosyanduItem) => {
     setEditingItem(item);
     setViewMode("form");
-    setSuccessMessage(null);
     setErrorMessage(null);
   };
 
@@ -163,16 +189,26 @@ export function JadwalPosyanduTab() {
       const url = "/api/bidan/layanan/jadwal";
       const method = isEdit ? "PUT" : "POST";
 
-      const res = await fetch(url, {
+      const res = await fetchClient(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "bidan/layanan/jadwal-save",
       });
 
-      const result = await res.json();
+      const result = await readJsonSafely<{
+        success?: boolean;
+        data?: JadwalPosyanduItem;
+        error?: string;
+        message?: string;
+      }>(res);
 
-      if (!res.ok || !result.success) {
-        throw new Error(result.error || "Penyimpanan pada backend gagal.");
+      if (!res.ok || !result?.success || !result.data) {
+        throw new Error(
+          extractResponseErrorMessage(result, "Penyimpanan pada backend gagal."),
+        );
       }
 
       // Sukses: perbarui state lokal dengan auto-sort canonical (§3.7)
@@ -190,11 +226,6 @@ export function JadwalPosyanduTab() {
       notifyPublicSync();
       setViewMode("list");
       setEditingItem(null);
-      setSuccessMessage(
-        isEdit
-          ? "Jadwal posyandu berhasil diperbarui dan disinkronkan ke Landing Page."
-          : "Jadwal posyandu baru berhasil ditambahkan dan disinkronkan ke Landing Page."
-      );
     } finally {
       setIsSaving(false);
     }
@@ -204,25 +235,38 @@ export function JadwalPosyanduTab() {
   const handleConfirmDelete = async () => {
     if (!deletingItem) return;
     setIsDeleting(true);
+    setErrorMessage(null);
     try {
-      const res = await fetch(`/api/bidan/layanan/jadwal?id=${deletingItem.id}`, {
+      const res = await fetchClient(`/api/bidan/layanan/jadwal?id=${deletingItem.id}`, {
         method: "DELETE",
+        retries: 0,
+        timeoutMs: 15_000,
+        errorContext: "bidan/layanan/jadwal-delete",
       });
-      const result = await res.json();
+      const result = await readJsonSafely<{
+        success?: boolean;
+        error?: string;
+        message?: string;
+      }>(res);
 
-      if (!res.ok || !result.success) {
-        throw new Error(result.error || "Gagal menghapus jadwal posyandu.");
+      if (!res.ok || !result?.success) {
+        throw new Error(
+          extractResponseErrorMessage(result, "Gagal menghapus jadwal posyandu."),
+        );
       }
 
       // Hapus dari state lokal
       setJadwalList((prev) => prev.filter((it) => it.id !== deletingItem.id));
       notifyPublicSync();
       setDeletingItem(null);
-      setSuccessMessage("Jadwal posyandu berhasil dihapus dari sistem.");
     } catch (err) {
       console.error("Error deleting jadwal:", err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Terjadi kesalahan saat menghapus jadwal."
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menghapus jadwal.",
+          "bidan/layanan/jadwal-delete",
+        )
       );
     } finally {
       setIsDeleting(false);
@@ -323,13 +367,16 @@ export function JadwalPosyanduTab() {
   return (
     <section
       aria-label="Panel Jadwal Posyandu"
-      className="space-y-6 op-slide-fade"
+      className="space-y-6"
       id="panel-jadwal-posyandu"
       role="tabpanel"
       tabIndex={0}
     >
       {/* ─── HEADER TAB DENGAN TOMBOL TAMBAH JADWAL & EKSPOR PDF DI KANAN ATAS (§3.3, §3.10) ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
+      >
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0 shadow-xs">
             <Calendar className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
@@ -376,23 +423,6 @@ export function JadwalPosyanduTab() {
         )}
       </div>
 
-      {/* Pesan Sukses Notifikasi Sinkronisasi */}
-      {successMessage && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 text-emerald-800 text-sm animate-in fade-in duration-300">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMessage(null)}
-            className="text-xs font-semibold text-emerald-700 hover:underline"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
-
       {/* Pesan Error */}
       {errorMessage && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive text-sm animate-in fade-in duration-300">
@@ -426,17 +456,18 @@ export function JadwalPosyanduTab() {
         /* Tampilan Daftar Jadwal Aktif (§3.2) */
         <div className="space-y-4">
           {isLoading ? (
-            <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed bg-muted/20">
-              <Loader2 className="h-8 w-8 animate-spin text-primary mb-3" />
-              <p className="text-sm font-medium text-foreground">
-                Memuat data jadwal posyandu aktif...
-              </p>
-            </div>
+            <OperationalCardSkeleton
+              count={4}
+              bodyRows={2}
+              baseDelayMs={20}
+              gridClassName="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            />
           ) : jadwalList.length === 0 ? (
             /* Empty State Ramah Kanonikal */
             <div
               id="empty-jadwal-container"
-              className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed bg-card/60 shadow-xs"
+              style={revealStyle(45)}
+              className="op-reveal flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed bg-card/60 shadow-xs"
             >
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary mb-4">
                 <Calendar className="h-7 w-7" />
@@ -460,7 +491,7 @@ export function JadwalPosyanduTab() {
             </div>
           ) : (
             /* Card Grid 4 kolom desktop, 2 kolom mobile/tablet (_Global/03.md §13.2) */
-            <CardGrid onLoadMore={() => { }} hasMore={false}>
+            <CardGrid onLoadMore={() => { }} hasMore={false} baseDelayMs={25} batchSize={16}>
               {jadwalList.map((item, idx) => (
                 <JadwalPosyanduCard
                   key={item.id}

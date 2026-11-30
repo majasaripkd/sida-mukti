@@ -16,11 +16,11 @@ const bidanNavigation = [
 
 export default function BidanLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <SidebarLayout items={bidanNavigation} title="Bidan">
+    <>
+      <SidebarLayout items={bidanNavigation} title="Bidan">
+        {children}
+      </SidebarLayout>
       <PushNotificationBanner />
-      {children}
-    </SidebarLayout>
+    </>
   );
 }
-
-

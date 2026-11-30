@@ -15,7 +15,9 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { EditProfileModal } from "./edit-profile-modal";
+import { revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 import type { BidanWithDerived } from "@/server/bidan-profile";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface ProfileTabProps {
   initialProfile: BidanWithDerived | null;
@@ -82,14 +84,26 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
   // Pemuatan bertahap (dynamic fetching) saat tab dipilih jika initial data kosong
   useEffect(() => {
     if (!initialProfile && !profile) {
+      let isMounted = true;
       setIsLoading(true);
       getBidanProfileAction()
         .then((res) => {
-          if (res.success && res.data) {
+          if (isMounted && res.success && res.data) {
             setProfile(res.data);
           }
         })
-        .finally(() => setIsLoading(false));
+        .catch((err) => {
+          console.warn(
+            "[ProfileTab] Gagal memuat profil Bidan:",
+            getFriendlyErrorMessage(err, "Gagal memuat profil Bidan.", "bidan/user/profile-load"),
+          );
+        })
+        .finally(() => {
+          if (isMounted) setIsLoading(false);
+        });
+      return () => {
+        isMounted = false;
+      };
     }
   }, [initialProfile, profile]);
 
@@ -99,15 +113,29 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
 
   if (isLoading) {
     return (
-      <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Memuat data Profil Bidan">
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4">
-          <div className="h-16 w-full rounded-xl bg-muted/60" />
-          <div className="flex flex-col sm:flex-row gap-4 pt-2">
-            <div className="h-28 w-28 rounded-2xl bg-muted/50 shrink-0" />
-            <div className="space-y-2.5 flex-1">
-              <div className="h-6 w-48 rounded-md bg-muted/70" />
-              <div className="h-4 w-32 rounded-md bg-muted/50" />
-              <div className="h-4 w-64 rounded-md bg-muted/40" />
+      <div className="space-y-6" aria-busy="true" aria-label="Memuat data Profil Bidan">
+        <div
+          style={skeletonStaggerStyle(0)}
+          className="skeleton-stagger bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm"
+        >
+          <div className="h-20 w-full shimmer-soft" />
+          <div className="p-6 space-y-6">
+            <div className="flex flex-col md:flex-row gap-6">
+              <div className="h-32 w-32 md:h-36 md:w-36 rounded-2xl shimmer-soft shrink-0" />
+              <div className="space-y-4 flex-1">
+                <div className="space-y-2 border-b border-gray-100 pb-4">
+                  <div className="h-3 w-16 rounded shimmer-soft" />
+                  <div className="h-7 w-52 rounded-md shimmer-soft" />
+                  <div className="h-4 w-72 rounded shimmer-soft" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="h-28 rounded-xl shimmer-soft" />
+                  <div className="h-28 rounded-xl shimmer-soft" />
+                </div>
+              </div>
+            </div>
+            <div className="pt-4 border-t border-gray-100 flex justify-end">
+              <div className="h-10 w-32 rounded-xl shimmer-soft" />
             </div>
           </div>
         </div>
@@ -117,7 +145,10 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
 
   if (!profile) {
     return (
-      <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center">
+      <div
+        style={revealStyle(20)}
+        className="op-reveal flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center"
+      >
         <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gray-50 text-gray-400 mb-3">
           <UserRound className="h-6 w-6 stroke-[1.5]" />
         </div>
@@ -134,7 +165,10 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
   return (
     <div className="space-y-6">
       {/* ── CARD VIEW PROFIL KOMPREHENSIF (§5.1) ── */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden transition-all duration-200 hover:shadow-md">
+      <div
+        style={revealStyle(20)}
+        className="op-reveal bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden transition-[box-shadow] duration-200 hover:shadow-md"
+      >
         {/* Top Header Banner Card */}
         <div className="bg-gradient-to-r from-emerald-600 via-green-600 to-emerald-700 px-6 py-5 text-white flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
@@ -182,7 +216,7 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
             {/* Rincian Informasi Data Diri Terstruktur (§5.1) */}
             <div className="flex-1 min-w-0 space-y-5">
               {/* Identitas Nama: Label "Nama" per _Global/03.md §14.2 */}
-              <div className="border-b border-gray-100 pb-4">
+              <div style={revealStyle(65)} className="op-reveal border-b border-gray-100 pb-4">
                 <div className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">
                   Nama
                 </div>
@@ -210,7 +244,10 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
               {/* Grid 2 Kolom: Kontak & Domisili Terstruktur */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 {/* Kontak */}
-                <div className="space-y-3 p-3.5 rounded-xl bg-gray-50/70 border border-gray-100">
+                <div
+                  style={revealStyle(115)}
+                  className="op-reveal space-y-3 p-3.5 rounded-xl bg-gray-50/70 border border-gray-100"
+                >
                   <div className="font-semibold text-gray-900 flex items-center gap-1.5">
                     <Phone className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Kontak & Komunikasi</span>
@@ -232,7 +269,10 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
                 </div>
 
                 {/* Domisili */}
-                <div className="space-y-3 p-3.5 rounded-xl bg-gray-50/70 border border-gray-100">
+                <div
+                  style={revealStyle(155)}
+                  className="op-reveal space-y-3 p-3.5 rounded-xl bg-gray-50/70 border border-gray-100"
+                >
                   <div className="font-semibold text-gray-900 flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Domisili & Wilayah</span>
@@ -270,7 +310,10 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
           {/* ── TOMBOL AKSI EDIT PROFIL RESPONSIVE (§5.2) ──
               - Desktop: ditempatkan di pojok kanan bawah
               - Tablet & Mobile: membentang memenuhi lebar bawah kartu */}
-          <div className="mt-6 pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:justify-end gap-2.5">
+          <div
+            style={revealStyle(195)}
+            className="op-reveal mt-6 pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:justify-end gap-2.5"
+          >
             <Button
               id="btn-edit-profil"
               type="button"

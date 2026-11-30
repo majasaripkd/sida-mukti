@@ -55,11 +55,26 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import {
+  OperationalCardSkeleton,
+  OP_REVEAL_DELAY,
+  cardStaggerStyle,
+  revealStyle,
+  skeletonStaggerStyle,
+} from "@/components/ui/stagger";
+import {
   StrukAntreanModal,
   type StrukAntreanData,
 } from "@/components/pendaftaran/struk-antrean-modal";
 import type { QueueStatus } from "@/types/queue";
 import type { QueueDeskEntry } from "@/server/data";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
 
 interface CardActionButtonProps {
@@ -362,7 +377,9 @@ const STATUS_BADGE_VARIANTS: Record<
 
 // Interval polling sinkronisasi real-time (3 detik per _Global/01.md §1.2)
 const POLLING_INTERVAL_MS = 3000;
+const BACKGROUND_POLLING_INTERVAL_MS = 20000;
 const MAX_BACKOFF_MS = 30000;
+const SILENT_POLL_ERROR_THRESHOLD = 3;
 
 export function RiwayatPendaftaranContainer() {
   const [activeTab, setActiveTab] =
@@ -403,9 +420,13 @@ export function RiwayatPendaftaranContainer() {
     PERIODE_PENDAFTARAN_OPTIONS.find((opt) => opt.value === arsipPeriodeFilter)
       ?.label || "MTD (Month-to-Date)";
 
-  // Mekanisme pembatalan request (AbortController) & request sequencing arsip
+  // Mekanisme pembatalan request (AbortController) & request sequencing arsip + polling
   const archiveAbortControllerRef = useRef<AbortController | null>(null);
   const archiveRequestIdRef = useRef<number>(0);
+  const dataAbortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const inFlightDataRef = useRef<boolean>(false);
+  const consecutiveErrorCountRef = useRef<number>(0);
 
   // Modal Cetak Ulang Struk state (§13.3)
   const [cetakUlangModalOpen, setCetakUlangModalOpen] =
@@ -477,49 +498,104 @@ export function RiwayatPendaftaranContainer() {
 
   // Fetch data antrean operasional hari berjalan (_Global/01.md §1.2)
   const fetchData = useCallback(
-    async (isManualRefresh = false) => {
+    async (isManualRefresh = false, isBackgroundPoll = false) => {
+      if (isBackgroundPoll && typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+
+      if (inFlightDataRef.current) {
+        if (isBackgroundPoll) {
+          return;
+        }
+        safeAbortController(dataAbortControllerRef.current);
+      }
+
+      const controller = new AbortController();
+      dataAbortControllerRef.current = controller;
+      inFlightDataRef.current = true;
+
       if (isManualRefresh) setIsRefreshing(true);
       try {
-        const responseToday = await fetch("/api/queue/registration/history", {
+        const responseToday = await fetchClient("/api/queue/registration/history", {
           cache: "no-store",
+          retries: isBackgroundPoll ? 0 : 1,
+          timeoutMs: 10_000,
+          signal: controller.signal,
+          errorContext: "RiwayatPendaftaran.fetchToday",
         });
         if (!responseToday.ok) {
-          throw new Error("Gagal memuat antrean hari berjalan.");
+          const errPayload = await readJsonSafely<{ message?: string; error?: string }>(responseToday);
+          throw new Error(
+            extractResponseErrorMessage(errPayload, "Gagal memuat antrean hari berjalan."),
+          );
         }
         const dataToday = (await responseToday.json()) as QueueDeskEntry[];
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
         setQueues(dataToday);
 
         // Fetch arsip jika bukan tab arsip aktif untuk counter badge awal.
         // Menggunakan activeTabRef untuk mencegah penimpaan state arsip akibat stale closure.
         if (activeTabRef.current !== "arsip-pendaftaran") {
-          const responseArchive = await fetch(
+          const responseArchive = await fetchClient(
             "/api/queue/registration/history?tab=arsip",
-            { cache: "no-store" }
+            {
+              cache: "no-store",
+              retries: 0,
+              timeoutMs: 10_000,
+              signal: controller.signal,
+              errorContext: "RiwayatPendaftaran.fetchArchiveCounter",
+            },
           );
-          if (responseArchive.ok && activeTabRef.current !== "arsip-pendaftaran") {
+          if (
+            responseArchive.ok &&
+            !controller.signal.aborted &&
+            isMountedRef.current &&
+            activeTabRef.current !== "arsip-pendaftaran"
+          ) {
             const dataArchive =
               (await responseArchive.json()) as QueueDeskEntry[];
-            if (activeTabRef.current !== "arsip-pendaftaran") {
+            if (isMountedRef.current && activeTabRef.current !== "arsip-pendaftaran") {
               setArchiveQueues(dataArchive);
             }
           }
         }
 
-        setErrorMessage(null);
+        consecutiveErrorCountRef.current = 0;
         backoffRef.current = POLLING_INTERVAL_MS;
+        setErrorMessage(null);
       } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Terjadi gangguan koneksi saat sinkronisasi data."
-        );
+        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+
+        consecutiveErrorCountRef.current += 1;
         backoffRef.current = Math.min(
           backoffRef.current * 1.5,
-          MAX_BACKOFF_MS
+          MAX_BACKOFF_MS,
         );
+
+        const friendlyMsg = getFriendlyErrorMessage(
+          err,
+          "Terjadi gangguan koneksi saat sinkronisasi data.",
+          "RiwayatPendaftaran.fetchData",
+        );
+
+        // Jangan langsung tampilkan banner merah pada 1x gagal polling latar belakang;
+        // pertahankan data terakhir di layar sampai beberapa kali gagal berturut-turut atau manual refresh.
+        if (!isBackgroundPoll || consecutiveErrorCountRef.current >= SILENT_POLL_ERROR_THRESHOLD) {
+          setErrorMessage(friendlyMsg);
+        }
       } finally {
-        setIsLoading(false);
-        if (isManualRefresh) setIsRefreshing(false);
+        if (dataAbortControllerRef.current === controller) {
+          inFlightDataRef.current = false;
+          dataAbortControllerRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setIsLoading(false);
+          if (isManualRefresh) setIsRefreshing(false);
+        }
       }
     },
     []
@@ -529,9 +605,7 @@ export function RiwayatPendaftaranContainer() {
   const fetchArchiveData = useCallback(
     async (isManualRefresh = false) => {
       // Mekanisme pembatalan (AbortController) & request sequencing untuk mencegah race condition
-      if (archiveAbortControllerRef.current) {
-        archiveAbortControllerRef.current.abort();
-      }
+      safeAbortController(archiveAbortControllerRef.current);
       const controller = new AbortController();
       archiveAbortControllerRef.current = controller;
       const currentRequestId = ++archiveRequestIdRef.current;
@@ -549,37 +623,45 @@ export function RiwayatPendaftaranContainer() {
         if (arsipSasaran) params.set("sasaran", arsipSasaran);
         if (arsipPeriodeFilter) params.set("periode", arsipPeriodeFilter);
 
-        const responseArchive = await fetch(
+        const responseArchive = await fetchClient(
           `/api/queue/registration/history?${params.toString()}`,
           {
             cache: "no-store",
+            retries: 1,
+            timeoutMs: 12_000,
             signal: controller.signal,
+            errorContext: "RiwayatPendaftaran.fetchArchiveData",
           }
         );
         if (!responseArchive.ok) {
-          throw new Error("Gagal memuat arsip pendaftaran.");
+          const errPayload = await readJsonSafely<{ message?: string; error?: string }>(responseArchive);
+          throw new Error(
+            extractResponseErrorMessage(errPayload, "Gagal memuat arsip pendaftaran."),
+          );
         }
         const dataArchive = (await responseArchive.json()) as QueueDeskEntry[];
 
         // Hanya request sequence terbaru yang diizinkan memperbarui state
-        if (currentRequestId === archiveRequestIdRef.current) {
+        if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
           setArchiveQueues(dataArchive);
           setErrorMessage(null);
         }
       } catch (err) {
         // Abaikan AbortError karena request sengaja dibatalkan saat filter berubah
-        if (err instanceof Error && err.name === "AbortError") {
+        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
         }
         if (currentRequestId === archiveRequestIdRef.current) {
           setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : "Terjadi kesalahan saat memuat arsip pendaftaran."
+            getFriendlyErrorMessage(
+              err,
+              "Terjadi kesalahan saat memuat arsip pendaftaran.",
+              "RiwayatPendaftaran.fetchArchiveData",
+            ),
           );
         }
       } finally {
-        if (currentRequestId === archiveRequestIdRef.current) {
+        if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
           setIsArchiveLoading(false);
           if (isManualRefresh) setIsRefreshing(false);
         }
@@ -604,21 +686,81 @@ export function RiwayatPendaftaranContainer() {
 
   // Polling loop real-time untuk antrean operasional (_Global/01.md §1.2)
   useEffect(() => {
-    void fetchData();
+    isMountedRef.current = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    let timeoutId: NodeJS.Timeout;
-    const scheduleNextPoll = () => {
-      timeoutId = setTimeout(() => {
-        void fetchData().then(() => {
-          scheduleNextPoll();
-        });
-      }, backoffRef.current);
+    const clearPollTimer = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
     };
 
-    scheduleNextPoll();
+    const getPollDelay = () => {
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      return isHidden
+        ? Math.max(backoffRef.current, BACKGROUND_POLLING_INTERVAL_MS)
+        : backoffRef.current;
+    };
+
+    const scheduleNextPoll = () => {
+      clearPollTimer();
+      if (!isMountedRef.current) return;
+      timeoutId = setTimeout(() => {
+        if (!isMountedRef.current) return;
+        void fetchData(false, true).then(() => {
+          if (isMountedRef.current) {
+            scheduleNextPoll();
+          }
+        });
+      }, getPollDelay());
+    };
+
+    void fetchData(false, false).then(() => {
+      if (isMountedRef.current) {
+        scheduleNextPoll();
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (!isMountedRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        consecutiveErrorCountRef.current = 0;
+        backoffRef.current = POLLING_INTERVAL_MS;
+        clearPollTimer();
+        void fetchData(false, true).then(() => {
+          if (isMountedRef.current) {
+            scheduleNextPoll();
+          }
+        });
+      } else {
+        scheduleNextPoll();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!isMountedRef.current) return;
+      consecutiveErrorCountRef.current = 0;
+      backoffRef.current = POLLING_INTERVAL_MS;
+      clearPollTimer();
+      void fetchData(false, true).then(() => {
+        if (isMountedRef.current) {
+          scheduleNextPoll();
+        }
+      });
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
 
     return () => {
-      clearTimeout(timeoutId);
+      isMountedRef.current = false;
+      clearPollTimer();
+      safeAbortController(dataAbortControllerRef.current);
+      dataAbortControllerRef.current = null;
+      inFlightDataRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
     };
   }, [fetchData]);
 
@@ -786,17 +928,24 @@ export function RiwayatPendaftaranContainer() {
   async function handleRecall(queueId: string) {
     setPendingRecallId(queueId);
     try {
-      const response = await fetch(`/api/queue/${queueId}/recall`, {
+      const response = await fetchClient(`/api/queue/${queueId}/recall`, {
         method: "POST",
+        errorContext: "RiwayatPendaftaran.handleRecall",
       });
-      const payload = (await response.json()) as { message?: string };
+      const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
       if (!response.ok) {
-        throw new Error(payload.message ?? "Antrean tidak dapat dipanggil ulang.");
+        throw new Error(
+          extractResponseErrorMessage(payload, "Antrean tidak dapat dipanggil ulang."),
+        );
       }
       await fetchData(true);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : "Antrean tidak dapat dipanggil ulang."
+        getFriendlyErrorMessage(
+          err,
+          "Antrean tidak dapat dipanggil ulang.",
+          "RiwayatPendaftaran.handleRecall",
+        ),
       );
     } finally {
       setPendingRecallId(null);
@@ -857,18 +1006,6 @@ export function RiwayatPendaftaranContainer() {
 
   return (
     <div className="space-y-6">
-      {/* Animated list entry keyframes (_Global/03.md §18.7) */}
-      <style>{`
-        @keyframes slideInFade {
-          from { opacity: 0; transform: translateY(4px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-        .queue-card-animated {
-          animation: slideInFade 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
-          will-change: opacity, transform;
-        }
-      `}</style>
-
       {/* ─── Navigasi Tingkat Kedua: Tabbed Interface (_Global/03.md §5.4, §4.1) ─── */}
       <TabNavigation
         activeTab={activeTab}
@@ -882,7 +1019,10 @@ export function RiwayatPendaftaranContainer() {
       />
 
       {/* ─── Kontrol Navigasi: Kolom Pencarian & Filter Status (§1.2, §8.1, §8.2, §8.3, §12.1) ─── */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-4 shadow-xs">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-4 shadow-xs"
+      >
         {/* Baris 1: Pencarian, Filter Status Antrean Hari Ini/Dilewati, dan Tombol Muat Ulang */}
         <div
           className={`flex ${activeTab === "arsip-pendaftaran"
@@ -1260,19 +1400,28 @@ export function RiwayatPendaftaranContainer() {
         </div>
       )}
 
-      {/* Loading Indicator Awal */}
+      {/* Loading Indicator Awal (Skeleton Shimmer Bertahap) */}
       {isLoading && (
-        <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 size={18} className="animate-spin text-primary" />
-          <span>Memuat data riwayat pendaftaran…</span>
+        <div className="space-y-4 min-h-[360px]" aria-busy="true" aria-label="Memuat data riwayat pendaftaran">
+          <div style={skeletonStaggerStyle(0)} className="skeleton-stagger h-4 w-56 rounded shimmer-soft" />
+          <OperationalCardSkeleton
+            count={8}
+            bodyRows={3}
+            showFooter={true}
+            baseDelayMs={40}
+            gridClassName="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-2 lg:grid-cols-4"
+          />
         </div>
       )}
 
       {/* ─── TABEL / CARD VIEW KONTEN TAB (§1.1, §2.3, §3.2, §6.1, §9.1) ─── */}
       {!isLoading && (
-        <div key={activeTab} className="space-y-4 op-slide-fade min-h-[360px]">
+        <div key={activeTab} className="space-y-4 min-h-[360px]">
           {/* Header Info Status Tab */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-muted-foreground">
+          <div
+            style={revealStyle(20)}
+            className="op-reveal flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-muted-foreground"
+          >
             <p className="leading-relaxed">
               Menampilkan{" "}
               <strong className="font-semibold text-foreground">
@@ -1292,8 +1441,19 @@ export function RiwayatPendaftaranContainer() {
             </p>
           </div>
 
-          {filteredDataset.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-12 text-center">
+          {activeTab === "arsip-pendaftaran" && isArchiveLoading && filteredDataset.length === 0 ? (
+            <OperationalCardSkeleton
+              count={8}
+              bodyRows={3}
+              showFooter={true}
+              baseDelayMs={20}
+              gridClassName="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-2 lg:grid-cols-4"
+            />
+          ) : filteredDataset.length === 0 ? (
+            <div
+              style={revealStyle(45)}
+              className="op-reveal flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-12 text-center"
+            >
               <Clock3 size={36} className="text-muted-foreground/60 mb-2" />
               <p className="text-sm font-medium text-foreground">
                 Tidak ada data antrean yang sesuai.
@@ -1316,8 +1476,13 @@ export function RiwayatPendaftaranContainer() {
                   return (
                     <div
                       key={queue.id}
-                      className="queue-card-animated flex flex-col justify-between rounded-lg border border-border/80 bg-card p-3 sm:p-4 shadow-xs transition-all duration-200 ease-in-out hover:border-primary/30 hover:shadow-md hover:bg-primary/5 hover:ring-1 hover:ring-primary/20"
-                      style={{ animationDelay: `${cardIdx * 40}ms` }}
+                      className="op-reveal flex flex-col justify-between rounded-lg border border-border/80 bg-card p-3 sm:p-4 shadow-xs transition-[border-color,box-shadow,background-color] duration-200 ease-in-out hover:border-primary/30 hover:shadow-md hover:bg-primary/5 hover:ring-1 hover:ring-primary/20"
+                      style={cardStaggerStyle(cardIdx, {
+                        baseDelayMs: 40,
+                        stepMs: 32,
+                        maxDelayMs: 256,
+                        batchSize: 16,
+                      })}
                     >
                       {/* Header Card: Nomor Antrean & Badge Status / Panggilan Ulang */}
                       <div className="space-y-1">

@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Image as ImageIcon, Loader2, RefreshCw, AlertCircle } from "lucide-react";
+import { Image as ImageIcon, RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { DokumentasiCard } from "./dokumentasi-card";
 import { DokumentasiWarningModal } from "./dokumentasi-warning-modal";
 import { DokumentasiNotificationModal } from "./dokumentasi-notification-modal";
 import { ERROR_DOKUMENTASI_SIZE } from "@/lib/validations/schema";
 import type { dokumentasi_beranda } from "@prisma/client";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+} from "@/lib/fetch-client";
 
 const DEFAULT_SLOTS: dokumentasi_beranda[] = [
   {
@@ -65,35 +73,57 @@ export function DokumentasiTab() {
   const [successModalOpen, setSuccessModalOpen] = useState(false);
 
   // Mengambil data 3 slot dokumentasi dari backend API
-  const fetchDokumentasi = useCallback(async (quiet = false) => {
+  const fetchDokumentasi = useCallback(async (quiet = false, signal?: AbortSignal) => {
     try {
       if (!quiet) setIsLoading(true);
       else setIsRefreshing(true);
       setErrorMessage(null);
 
-      const res = await fetch("/api/bidan/layanan/dokumentasi", {
+      const res = await fetchClient("/api/bidan/layanan/dokumentasi", {
         cache: "no-store",
+        retries: 1,
+        timeoutMs: 12_000,
+        signal,
+        errorContext: "bidan/layanan/dokumentasi-list",
       });
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: dokumentasi_beranda[];
+        error?: string;
+        message?: string;
+      }>(res);
 
       if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
         // Pastikan terurut berdasarkan slot_urutan 1, 2, 3 (§23.3)
         const sorted = [...json.data].sort((a, b) => a.slot_urutan - b.slot_urutan);
         setItems(sorted);
       } else {
-        setErrorMessage(json?.error || "Gagal memuat dokumentasi beranda.");
+        setErrorMessage(
+          extractResponseErrorMessage(json, "Gagal memuat dokumentasi beranda."),
+        );
       }
     } catch (err) {
+      if (isAbortError(err)) return;
       console.error("Error fetching dokumentasi:", err);
-      setErrorMessage("Koneksi gagal saat memuat foto dokumentasi.");
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Koneksi gagal saat memuat foto dokumentasi.",
+          "bidan/layanan/dokumentasi-list",
+        ),
+      );
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchDokumentasi();
+    const controller = new AbortController();
+    void fetchDokumentasi(false, controller.signal);
+    return () => controller.abort();
   }, [fetchDokumentasi]);
 
   // Handler peringatan file (misal melebihi 1 MB) -> tampilkan pop-up §4.6
@@ -109,15 +139,23 @@ export function DokumentasiTab() {
       formData.append("slot_urutan", slot_urutan.toString());
       formData.append("file", file);
 
-      const res = await fetch("/api/bidan/layanan/dokumentasi", {
+      const res = await fetchClient("/api/bidan/layanan/dokumentasi", {
         method: "POST",
         body: formData,
+        retries: 0,
+        timeoutMs: 30_000,
+        errorContext: "bidan/layanan/dokumentasi-save",
       });
 
-      const json = await res.json();
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: dokumentasi_beranda;
+        error?: string;
+        message?: string;
+      }>(res);
 
-      if (!res.ok || !json?.success) {
-        const errorText = json?.error || "Gagal menyimpan foto ke server.";
+      if (!res.ok || !json?.success || !json.data) {
+        const errorText = extractResponseErrorMessage(json, "Gagal menyimpan foto ke server.");
         if (errorText.includes(ERROR_DOKUMENTASI_SIZE)) {
           handleWarningSize(ERROR_DOKUMENTASI_SIZE);
         } else {
@@ -152,20 +190,29 @@ export function DokumentasiTab() {
       return true;
     } catch (err) {
       console.error("Error in handleSaveSlot:", err);
-      return false;
+      const friendly = getFriendlyErrorMessage(
+        err,
+        "Gagal menyimpan foto ke server.",
+        "bidan/layanan/dokumentasi-save",
+      );
+      setErrorMessage(friendly);
+      throw new Error(friendly);
     }
   };
 
   return (
     <section
       aria-label="Panel Dokumentasi"
-      className="space-y-6 op-slide-fade"
+      className="space-y-6"
       id="panel-dokumentasi"
       role="tabpanel"
       tabIndex={0}
     >
       {/* Header Info Panel */}
-      <div className="flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 sm:px-5 sm:py-3.5 shadow-xs">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
+      >
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 shadow-inner shrink-0">
             <ImageIcon className="h-4.5 w-4.5 sm:h-5 sm:w-5 stroke-[1.75]" />
@@ -215,18 +262,20 @@ export function DokumentasiTab() {
 
       {/* Tampilan 3 Layout Card View Sejajar (§4.2, _Global/03.md §13.2 Responsive Grid) */}
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-200 bg-white py-16 shadow-xs">
-          <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
-          <p className="mt-3 text-xs font-medium text-muted-foreground">
-            Memuat slot dokumentasi beranda...
-          </p>
-        </div>
+        <OperationalCardSkeleton
+          count={3}
+          bodyRows={4}
+          baseDelayMs={20}
+          gridClassName="grid grid-cols-1 md:grid-cols-3 gap-6"
+          cardClassName="min-h-[290px]"
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {items.map((item) => (
+          {items.map((item, idx) => (
             <DokumentasiCard
               key={item.slot_urutan}
               item={item}
+              animationIndex={idx}
               onSave={handleSaveSlot}
               onWarningSize={handleWarningSize}
             />

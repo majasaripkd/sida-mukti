@@ -10,6 +10,7 @@ import { TambahWargaModal } from "./tambah-warga-modal";
 import { ImportWargaModal } from "./import-warga-modal";
 import { DownloadSasaranModal } from "./download-sasaran-modal";
 import { ModalEksporLaporan } from "./modal-ekspor-laporan";
+import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type {
   HasilJumlahSasaranIndividu,
   WargaWithDerived,
@@ -91,12 +92,21 @@ export function MasterWargaContainer({
   const backoffDelayRef = useRef<number>(INITIAL_BACKOFF_MS);
   const timeoutIdRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const wargaAbortControllerRef = useRef<AbortController | null>(null);
   const lastUserActivityRef = useRef<number>(Date.now());
   const isTabVisibleRef = useRef<boolean>(true);
 
   // ─── Fetch Warga Data (Initial / Filter Changed) ───
   const fetchWargaData = useCallback(
     async (resetOffset = true) => {
+      if (resetOffset) {
+        safeAbortController(wargaAbortControllerRef.current);
+      }
+      const controller = new AbortController();
+      if (resetOffset) {
+        wargaAbortControllerRef.current = controller;
+      }
+
       try {
         if (resetOffset) {
           setIsRefreshing(true);
@@ -115,8 +125,12 @@ export function MasterWargaContainer({
         params.set("offset", currentOffset.toString());
         params.set("limit", PAGE_SIZE.toString());
 
-        const res = await fetch(`/api/bidan/master-warga/warga?${params.toString()}`, {
+        const res = await fetchClient(`/api/bidan/master-warga/warga?${params.toString()}`, {
           cache: "no-store",
+          retries: 1,
+          timeoutMs: MAX_ACCEPTABLE_DELAY_MS,
+          signal: controller.signal,
+          errorContext: "MasterWarga.fetchWargaData",
         });
 
         if (!res.ok) {
@@ -124,6 +138,8 @@ export function MasterWargaContainer({
         }
 
         const json = await res.json();
+        if (controller.signal.aborted) return;
+
         if (json.success) {
           const incomingWarga: WargaWithDerived[] = json.data;
           const incomingVersion = Number(json.version) || Date.now();
@@ -140,8 +156,14 @@ export function MasterWargaContainer({
           setHasMore(json.hasMore);
         }
       } catch (error) {
-        console.error("Failed to fetch warga list:", error);
+        if (controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+        console.warn("[MasterWarga.fetchWargaData] Gagal memuat daftar warga:", error);
       } finally {
+        if (resetOffset && wargaAbortControllerRef.current === controller) {
+          wargaAbortControllerRef.current = null;
+        }
         setIsRefreshing(false);
         setIsLoadingMore(false);
       }
@@ -151,15 +173,14 @@ export function MasterWargaContainer({
 
   // ─── Fetch Sasaran Counts Real-Time (§1.2, §3.1, §23.3) ───
   const fetchSasaranCounts = useCallback(async () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setIsOnline(false);
+      return;
     }
+
+    safeAbortController(abortControllerRef.current);
     const controller = new AbortController();
     abortControllerRef.current = controller;
-
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, MAX_ACCEPTABLE_DELAY_MS);
 
     try {
       setIsSyncing(true);
@@ -167,21 +188,24 @@ export function MasterWargaContainer({
       if (rw) params.set("rw", rw);
       if (statusKeaktifan) params.set("status", statusKeaktifan);
 
-      const res = await fetch(
+      const res = await fetchClient(
         `/api/bidan/master-warga/sasaran?${params.toString()}`,
         {
           cache: "no-store",
+          retries: 0,
+          timeoutMs: MAX_ACCEPTABLE_DELAY_MS,
           signal: controller.signal,
+          errorContext: "MasterWarga.fetchSasaranCounts",
         },
       );
-
-      clearTimeout(timeoutId);
 
       if (!res.ok) {
         throw new Error(`Sync error status: ${res.status}`);
       }
 
       const json = await res.json();
+      if (controller.signal.aborted) return;
+
       if (json.success && json.data) {
         setSasaranData(json.data);
       }
@@ -200,8 +224,7 @@ export function MasterWargaContainer({
         }),
       );
     } catch (err: unknown) {
-      clearTimeout(timeoutId);
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (controller.signal.aborted || isAbortError(err)) {
         return;
       }
       setIsOnline(false);
@@ -211,6 +234,9 @@ export function MasterWargaContainer({
         MAX_BACKOFF_MS,
       );
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setIsSyncing(false);
     }
   }, [rw, statusKeaktifan]);
@@ -311,7 +337,8 @@ export function MasterWargaContainer({
     return () => {
       isMounted = false;
       if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
-      if (abortControllerRef.current) abortControllerRef.current.abort();
+      safeAbortController(abortControllerRef.current);
+      safeAbortController(wargaAbortControllerRef.current);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);

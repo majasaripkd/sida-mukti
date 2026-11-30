@@ -18,6 +18,12 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { fetchLogAktivitasAction } from "@/server/actions";
+import {
+  OP_REVEAL_DELAY,
+  cardStaggerStyle,
+  revealStyle,
+  skeletonStaggerStyle,
+} from "@/components/ui/stagger";
 import type {
   LogAktivitasItem,
   KategoriFilterOption,
@@ -163,8 +169,8 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
   const [selectedKategori, setSelectedKategori] =
     useState<KategoriFilterOption>("Semua");
 
-  // Loading states
-  const [isLoadingInitial, setIsLoadingInitial] = useState(false);
+  // Loading states (hindari flash empty-state saat data awal belum disiapkan dari server)
+  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(!initialLogResult);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // Sentinel ref untuk Infinite Scroll IntersectionObserver (§6.10, _Global/03.md §13.1)
@@ -271,7 +277,10 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
   return (
     <div className="space-y-6">
       {/* ── AREA HEADER TAB LOG AKTIVITAS ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-gray-100">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.banner)}
+        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-gray-100"
+      >
         <div>
           <h3 className="text-base font-bold text-gray-900 leading-tight">
             Riwayat Log Aktivitas
@@ -291,7 +300,10 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
       </div>
 
       {/* ── SEARCH & FILTER CONTROLS ── */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.controls)}
+        className="op-reveal flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4"
+      >
         {/* Bilah Pencarian — Partial Search (§6.8, _Global/03.md §6.1, §6.2) */}
         <div className="relative flex-1 max-w-md">
           <Input
@@ -340,14 +352,31 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
 
       {/* ── VERTICAL CARD STACK LAYOUT (§6.2, §6.6) ── */}
       {isLoadingInitial ? (
-        <div className="flex flex-col items-center justify-center p-16 bg-white rounded-2xl border border-gray-100 text-center">
-          <Loader2 className="h-8 w-8 text-primary animate-spin mb-3" />
-          <p className="text-xs font-medium text-gray-500">
-            Memuat riwayat log aktivitas...
-          </p>
+        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Memuat riwayat log aktivitas">
+          {[0, 1, 2, 3, 4].map((idx) => (
+            <div
+              key={idx}
+              style={skeletonStaggerStyle(idx * 45)}
+              className="skeleton-stagger flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4 p-4 sm:p-5 bg-white rounded-2xl border border-gray-200 shadow-sm"
+            >
+              <div className="h-10 w-10 rounded-xl shimmer-soft shrink-0" />
+              <div className="flex-1 w-full space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="h-4 w-28 rounded shimmer-soft" />
+                  <div className="h-5 w-20 rounded-md shimmer-soft" />
+                  <div className="h-5 w-24 rounded-full shimmer-soft" />
+                  <div className="h-3.5 w-24 rounded shimmer-soft sm:ml-auto" />
+                </div>
+                <div className="h-3.5 w-5/6 rounded shimmer-soft" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : logs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-14 bg-white rounded-2xl border border-dashed border-gray-200 text-center">
+        <div
+          style={revealStyle(30)}
+          className="op-reveal flex flex-col items-center justify-center p-14 bg-white rounded-2xl border border-dashed border-gray-200 text-center"
+        >
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-50 text-gray-400 mb-3 border border-gray-100">
             <History className="h-6 w-6 stroke-[1.5]" />
           </div>
@@ -362,10 +391,11 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {logs.map((log) => (
+          {logs.map((log, idx) => (
             <div
               key={log.id}
-              className="group relative flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4 p-4 sm:p-5 bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md hover:border-gray-300 transition-all duration-200"
+              style={cardStaggerStyle(idx, { baseDelayMs: 25, stepMs: 32, maxDelayMs: 220, batchSize: 15 })}
+              className="op-reveal group relative flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4 p-4 sm:p-5 bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md hover:border-gray-300 transition-[box-shadow,border-color] duration-200"
             >
               {/* Outline Icon dengan Latar Adaptif sesuai jenis_ikon_status (§6.6, §6.7, §22) */}
               <div className="self-start sm:self-center shrink-0">

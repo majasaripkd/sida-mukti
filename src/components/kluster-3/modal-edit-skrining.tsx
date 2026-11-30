@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronLeft,
@@ -22,6 +22,14 @@ import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { formatJenisKelamin } from "@/lib/utils";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK3Item, KunjunganFormItem } from "@/server/skrining";
+import {
+  extractResponseErrorMessage,
+  fetchClient,
+  getFriendlyErrorMessage,
+  isAbortError,
+  readJsonSafely,
+  safeAbortController,
+} from "@/lib/fetch-client";
 
 export interface ModalEditSkriningK3Props {
   isOpen: boolean;
@@ -122,16 +130,29 @@ export function ModalEditSkrining({
     });
   }, [originalFields, formFields]);
 
+  const historyAbortRef = useRef<AbortController | null>(null);
+
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string) => {
+      safeAbortController(historyAbortRef.current);
+      const controller = new AbortController();
+      historyAbortRef.current = controller;
+
       setIsLoadingHistory(true);
       try {
-        const res = await fetch(
+        const res = await fetchClient(
           `/api/skrining/warga/${wargaId}/riwayat-form?kategori_form=${encodeURIComponent(canonicalForm)}`,
-          { cache: "no-store" }
+          {
+            cache: "no-store",
+            retries: 1,
+            timeoutMs: 15_000,
+            signal: controller.signal,
+            errorContext: "kluster-3/edit-skrining-history",
+          }
         );
         if (res.ok) {
-          const data = (await res.json()) as KunjunganFormItem[];
+          const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
+          const data = Array.isArray(parsed) ? parsed : [];
           setHistoryList(data);
           setCurrentIndex(0);
 
@@ -146,17 +167,29 @@ export function ModalEditSkrining({
           setFormFields({});
         }
       } catch (err) {
-        console.error("Gagal memuat histori kunjungan per form:", err);
+        if (isAbortError(err)) return;
+        console.warn("Gagal memuat histori kunjungan per form:", err);
         setHistoryList([]);
         setCurrentIndex(0);
         setOriginalFields({});
         setFormFields({});
       } finally {
-        setIsLoadingHistory(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingHistory(false);
+        }
       }
     },
     []
   );
+
+  useEffect(() => {
+    if (!isOpen) {
+      safeAbortController(historyAbortRef.current);
+    }
+    return () => {
+      safeAbortController(historyAbortRef.current);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && initialItem) {
@@ -279,25 +312,36 @@ export function ModalEditSkrining({
     setErrorMessage(null);
 
     try {
-      const res = await fetch("/api/skrining/kluster-3/riwayat", {
+      const res = await fetchClient("/api/skrining/kluster-3/riwayat", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           hasilSkriningId: targetHasilId,
           updatedFields: formFields,
         }),
+        retries: 0,
+        timeoutMs: 20_000,
+        errorContext: "kluster-3/edit-skrining-save",
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.message || "Gagal memperbarui riwayat hasil skrining.");
+        const errorData = await readJsonSafely<{ message?: string; error?: string }>(res);
+        throw new Error(
+          extractResponseErrorMessage(errorData, "Gagal memperbarui riwayat hasil skrining."),
+        );
       }
 
       setOriginalFields(formFields);
       setConfirmSaveOpen(false);
       setShowSuccessModal(true);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan.");
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan.",
+          "kluster-3/edit-skrining-save",
+        ),
+      );
       setConfirmSaveOpen(false);
     } finally {
       setIsSaving(false);

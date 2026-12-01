@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
-import { Plus, Search, UserX, CheckCircle2, AlertCircle } from "lucide-react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import { Plus, Search, UserX, CheckCircle2, AlertCircle, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CardGrid } from "@/components/ui/card-grid";
@@ -10,10 +10,16 @@ import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { TambahKaderModal } from "./tambah-kader-modal";
 import { LihatKaderModal } from "./lihat-kader-modal";
 import { EditKaderModal } from "./edit-kader-modal";
+import { reorderKaderAction } from "@/server/actions";
 import type { KaderWithDerived } from "@/server/kader";
+import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 
 interface DataKaderTabProps {
   initialKaderList: KaderWithDerived[];
+}
+
+function sortKaderList(list: KaderWithDerived[]): KaderWithDerived[] {
+  return [...list].sort((a, b) => a.urutan_tampil - b.urutan_tampil || a.id - b.id);
 }
 
 export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
@@ -22,19 +28,35 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"Semua" | "Aktif" | "Nonaktif">("Semua");
 
+  const lastConfirmedListRef = useRef<KaderWithDerived[]>(initialKaderList);
+  const reorderSeqRef = useRef(0);
+  const inFlightReorderCountRef = useRef(0);
+
   // Modal states
   const [isTambahOpen, setIsTambahOpen] = useState(false);
   const [viewingKader, setViewingKader] = useState<KaderWithDerived | null>(null);
   const [editingKader, setEditingKader] = useState<KaderWithDerived | null>(null);
 
-  // Success message banner
+  // Notification banner
   const [notification, setNotification] = useState<{
     type: "success" | "error";
     message: string;
   } | null>(null);
 
+  // Sync with server revalidation when no reorder request is currently in flight
+  useEffect(() => {
+    if (inFlightReorderCountRef.current === 0) {
+      setKaderList(initialKaderList);
+      lastConfirmedListRef.current = initialKaderList;
+    }
+  }, [initialKaderList]);
+
   // Debounce search query 350ms (_Global/03.md §6.2)
   useEffect(() => {
+    if (!searchQuery.trim()) {
+      setDebouncedQuery("");
+      return;
+    }
     const handler = setTimeout(() => {
       setDebouncedQuery(searchQuery.trim().toLowerCase());
     }, 350);
@@ -63,15 +85,78 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
     });
   }, [kaderList, debouncedQuery, statusFilter]);
 
+  const isReorderBlocked =
+    Boolean(searchQuery.trim()) ||
+    Boolean(debouncedQuery) ||
+    statusFilter !== "Semua";
+
   // Handlers
   const handleTambahSuccess = (newKader: KaderWithDerived) => {
-    setKaderList((prev) => [newKader, ...prev]);
+    setKaderList((prev) => {
+      const next = sortKaderList([...prev.filter((k) => k.id !== newKader.id), newKader]);
+      lastConfirmedListRef.current = next;
+      return next;
+    });
   };
 
   const handleEditSuccess = (updatedKader: KaderWithDerived) => {
-    setKaderList((prev) =>
-      prev.map((k) => (k.id === updatedKader.id ? updatedKader : k))
-    );
+    setKaderList((prev) => {
+      const next = sortKaderList(
+        prev.map((k) => (k.id === updatedKader.id ? updatedKader : k)),
+      );
+      lastConfirmedListRef.current = next;
+      return next;
+    });
+  };
+
+  const handleMoveKader = async (index: number, direction: "up" | "down") => {
+    if (isReorderBlocked) return;
+
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= kaderList.length) return;
+
+    const updated = [...kaderList];
+    const currentItem = updated[index]!;
+    updated[index] = updated[targetIdx]!;
+    updated[targetIdx] = currentItem;
+
+    const reindexed = updated.map((k, idx) => ({
+      ...k,
+      urutan_tampil: idx + 1,
+    }));
+
+    setKaderList(reindexed);
+    const seq = ++reorderSeqRef.current;
+    inFlightReorderCountRef.current += 1;
+
+    try {
+      const res = await reorderKaderAction(reindexed.map((k) => k.id));
+      if (seq !== reorderSeqRef.current) return;
+
+      if (res.success && res.data) {
+        lastConfirmedListRef.current = res.data;
+        setKaderList(res.data);
+      } else {
+        setKaderList(lastConfirmedListRef.current);
+        setNotification({
+          type: "error",
+          message: res.error || "Gagal menyimpan perubahan urutan kader ke database.",
+        });
+      }
+    } catch (err) {
+      if (seq !== reorderSeqRef.current) return;
+      setKaderList(lastConfirmedListRef.current);
+      setNotification({
+        type: "error",
+        message: getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyimpan urutan kader.",
+          "bidan/user/kader-reorder",
+        ),
+      });
+    } finally {
+      inFlightReorderCountRef.current = Math.max(0, inFlightReorderCountRef.current - 1);
+    }
   };
 
   return (
@@ -184,7 +269,7 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
           batchSize={16}
           onLoadMore={() => { }}
         >
-          {filteredKaderList.map((kader) => {
+          {filteredKaderList.map((kader, idx) => {
             // Tepat 5 field pada kartu depan (§2.3 Dokumen Spesifik):
             // 1. ID
             // 2. NIK
@@ -195,6 +280,10 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
               { key: "nama", label: "Nama", value: kader.nama_kader, slot: "nama" },
             ];
 
+            const filterTooltip = isReorderBlocked
+              ? "Kosongkan pencarian dan pilih filter 'Semua' untuk mengubah urutan"
+              : undefined;
+
             return (
               <DataCard
                 key={kader.id}
@@ -202,6 +291,34 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
                 status={kader.status_keaktifan_kader}
                 entityType="kader"
                 avatarUrl={kader.foto_profil}
+                leftActions={[
+                  {
+                    type: "move-up",
+                    label: "Urutan ke atas",
+                    tooltip:
+                      filterTooltip ??
+                      (idx === 0 ? "Sudah di urutan paling atas" : "Urutan ke atas"),
+                    icon: <ArrowUp className="h-3.5 w-3.5" />,
+                    disabled: isReorderBlocked || idx === 0,
+                    onClick: () => void handleMoveKader(idx, "up"),
+                    className:
+                      "h-7 w-7 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-800",
+                  },
+                  {
+                    type: "move-down",
+                    label: "Urutan ke bawah",
+                    tooltip:
+                      filterTooltip ??
+                      (idx === filteredKaderList.length - 1
+                        ? "Sudah di urutan paling bawah"
+                        : "Urutan ke bawah"),
+                    icon: <ArrowDown className="h-3.5 w-3.5" />,
+                    disabled: isReorderBlocked || idx === filteredKaderList.length - 1,
+                    onClick: () => void handleMoveKader(idx, "down"),
+                    className:
+                      "h-7 w-7 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-800",
+                  },
+                ]}
                 actions={[
                   {
                     type: "lihat",

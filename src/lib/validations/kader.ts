@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
+import { isValidCalendarDate } from "./warga";
 
 // ─── Constants & Enums ────────────────────────────────────────────────────────
 export const STATUS_KEAKTIFAN_KADER_VALUES = ["Aktif", "Nonaktif"] as const;
+export const KATEGORI_KADER_VALUES = ["Kader K2", "Kader K3"] as const;
+export type KategoriKader = (typeof KATEGORI_KADER_VALUES)[number];
 export const TUGAS_KADER_VALUES = [
   "Meja Pendaftaran",
   "Meja Kluster 2",
@@ -58,11 +61,34 @@ export const rtRwSchema = z
   );
 
 /**
- * Validasi Tanggal Lahir.
+ * Validasi Jabatan Kader: Wajib diisi, maksimal 50 karakter.
+ */
+export const jabatanKaderSchema = z
+  .string()
+  .trim()
+  .min(1, "Jabatan wajib diisi.")
+  .max(50, "Jabatan maksimal 50 karakter.");
+
+/**
+ * Validasi Kategori Kader: Wajib dipilih ('Kader K2' atau 'Kader K3').
+ */
+export const kategoriKaderSchema = z.enum(KATEGORI_KADER_VALUES, {
+  errorMap: () => ({
+    message: "Kategori kader wajib dipilih ('Kader K2' atau 'Kader K3').",
+  }),
+});
+
+/**
+ * Validasi Tanggal Lahir (format non-kosong YYYY-MM-DD, tidak melebihi hari ini Asia/Jakarta).
  */
 export const tanggalLahirKaderSchema = z
   .string()
+  .trim()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal lahir harus YYYY-MM-DD.")
+  .refine(
+    (val) => isValidCalendarDate(val),
+    "Tanggal lahir tidak valid secara kalender."
+  )
   .refine(
     (val) => {
       const today = todayJakartaString();
@@ -73,6 +99,31 @@ export const tanggalLahirKaderSchema = z
         "Tanggal lahir tidak boleh berada setelah tanggal hari ini (Asia/Jakarta).",
     }
   );
+
+/**
+ * Validasi Tanggal Lahir opsional: boleh kosong/null/undefined (menjadi null),
+ * namun jika diisi wajib berformat YYYY-MM-DD valid dan tidak melebihi hari ini (Asia/Jakarta).
+ */
+export const tanggalLahirKaderOptionalSchema = z.union([
+  z
+    .string()
+    .trim()
+    .refine(
+      (val) => val === "" || /^\d{4}-\d{2}-\d{2}$/.test(val),
+      "Format tanggal lahir harus YYYY-MM-DD."
+    )
+    .refine(
+      (val) => val === "" || isValidCalendarDate(val),
+      "Tanggal lahir tidak valid secara kalender."
+    )
+    .refine(
+      (val) => val === "" || val <= todayJakartaString(),
+      "Tanggal lahir tidak boleh berada setelah tanggal hari ini (Asia/Jakarta)."
+    )
+    .transform((val) => (val === "" ? null : val)),
+  z.null(),
+  z.undefined(),
+]);
 
 // ─── Foto Profil Constants & Validation ────────────────────────────────────────
 export const MAX_FOTO_KADER_SIZE = 1 * 1024 * 1024; // 1 MB (_Global/02.md §6.9)
@@ -140,11 +191,12 @@ export function validateFotoKaderFile(file: {
  */
 export const createKaderSchema = z.object({
   nik: nikKaderOptionalSchema.default(null),
-  nama_kader: z.string().min(1, "Nama kader wajib diisi.").max(100),
-  tanggal_lahir: tanggalLahirKaderSchema,
+  nama_kader: z.string().trim().min(1, "Nama kader wajib diisi.").max(100),
+  tanggal_lahir: tanggalLahirKaderOptionalSchema.default(null),
   rt_rw: rtRwSchema,
   no_hp: z.string().max(15).nullable().optional(),
-  jabatan: z.string().max(50).optional().default("Kader"),
+  jabatan: jabatanKaderSchema,
+  kategori_kader: kategoriKaderSchema,
   foto_profil: fotoProfilSchema,
   status_keaktifan_kader: z
     .enum(STATUS_KEAKTIFAN_KADER_VALUES)
@@ -158,15 +210,30 @@ export type CreateKaderInput = z.infer<typeof createKaderSchema>;
  */
 export const updateKaderSchema = z.object({
   nik: nikKaderOptionalSchema,
-  nama_kader: z.string().min(1).max(100).optional(),
-  tanggal_lahir: tanggalLahirKaderSchema.optional(),
+  nama_kader: z.string().trim().min(1, "Nama kader wajib diisi.").max(100).optional(),
+  tanggal_lahir: tanggalLahirKaderOptionalSchema,
   rt_rw: rtRwSchema.optional(),
   no_hp: z.string().max(15).nullable().optional(),
-  jabatan: z.string().max(50).optional(),
+  jabatan: jabatanKaderSchema.optional(),
+  kategori_kader: kategoriKaderSchema.optional(),
   foto_profil: fotoProfilSchema,
   status_keaktifan_kader: z.enum(STATUS_KEAKTIFAN_KADER_VALUES).optional(),
 });
 export type UpdateKaderInput = z.infer<typeof updateKaderSchema>;
+
+/**
+ * Schema perubahan urutan tampil data kader.
+ */
+export const reorderKaderSchema = z.object({
+  orderedIds: z
+    .array(z.number().int().positive("ID kader tidak valid."))
+    .min(1, "Daftar urutan kader tidak boleh kosong.")
+    .refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Daftar urutan kader tidak boleh mengandung ID duplikat."
+    ),
+});
+export type ReorderKaderInput = z.infer<typeof reorderKaderSchema>;
 
 /**
  * Schema update status keaktifan kader.

@@ -53,6 +53,9 @@ export interface DataCardProps {
   /** Tombol aksi yang dirender di pojok kanan bawah (§16.1) */
   actions?: CardActionConfig[];
 
+  /** Tombol aksi opsional di pojok kiri bawah kartu (mis. pengurutan) */
+  leftActions?: CardActionConfig[];
+
   /** URL foto profil jika tersedia (§2.3 Dokumen Spesifik) */
   avatarUrl?: string | null;
 
@@ -263,6 +266,7 @@ export function DataCard({
   fields,
   entityType = "warga",
   actions = [],
+  leftActions = [],
   avatarUrl,
   className,
   onClick,
@@ -532,14 +536,18 @@ export function DataCard({
       )}
 
       {/* ── FOOTER — Action Buttons pojok kanan bawah — §16.1 ─────────── */}
-      {actions.length > 0 && (
+      {(actions.length > 0 || leftActions.length > 0) && (
         <div
           className={cn(
-            "mt-auto flex justify-end px-2.5 pb-2.5 sm:px-4 sm:pb-3",
+            "mt-auto flex items-center px-2.5 pb-2.5 sm:px-4 sm:pb-3",
+            leftActions.length > 0 ? "justify-between gap-2" : "justify-end",
             bodyFields.length === 0 && "pt-2.5 sm:pt-3"
           )}
         >
-          <CardActions actions={actions} />
+          {leftActions.length > 0 && (
+            <CardActions actions={leftActions} tooltipAlign="left" />
+          )}
+          {actions.length > 0 && <CardActions actions={actions} />}
         </div>
       )}
     </div>

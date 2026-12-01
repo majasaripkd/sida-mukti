@@ -861,6 +861,7 @@ import {
   updateKader,
   softDeleteKader,
   deleteKader,
+  reorderKader,
   checkNikKaderUniqueness,
   saveUploadedFotoKader,
   type KaderWithDerived,
@@ -868,6 +869,7 @@ import {
 import {
   createKaderSchema,
   updateKaderSchema,
+  reorderKaderSchema,
   validateFotoKaderFile,
 } from "@/lib/validations/kader";
 import { revalidatePath } from "next/cache";
@@ -875,6 +877,12 @@ import { revalidatePath } from "next/cache";
 export type KaderActionResult = {
   success: boolean;
   data?: KaderWithDerived;
+  error?: string;
+};
+
+export type ReorderKaderActionResult = {
+  success: boolean;
+  data?: KaderWithDerived[];
   error?: string;
 };
 
@@ -908,10 +916,11 @@ export async function createKaderAction(
       payload = {
         nik: (formData.get("nik") as string)?.trim() || null,
         nama_kader: (formData.get("nama_kader") as string) || "",
-        tanggal_lahir: (formData.get("tanggal_lahir") as string) || "",
+        tanggal_lahir: ((formData.get("tanggal_lahir") as string) || "").trim() || null,
         rt_rw: (formData.get("rt_rw") as string) || "",
-        no_hp: (formData.get("no_hp") as string) || null,
-        jabatan: (formData.get("jabatan") as string) || "Kader",
+        no_hp: ((formData.get("no_hp") as string) || "").trim() || null,
+        jabatan: (formData.get("jabatan") as string) || "",
+        kategori_kader: (formData.get("kategori_kader") as string) || "",
         status_keaktifan_kader:
           (formData.get("status_keaktifan_kader") as string) || "Aktif",
       };
@@ -935,9 +944,6 @@ export async function createKaderAction(
       }
     } else if (typeof rawInput === "object" && rawInput !== null) {
       payload = { ...(rawInput as Record<string, unknown>) };
-      if (!payload.jabatan) {
-        payload.jabatan = "Kader";
-      }
     }
 
     const parsed = createKaderSchema.safeParse(payload);
@@ -960,6 +966,7 @@ export async function createKaderAction(
       deskripsi_aktivitas: `Menambahkan kader baru: ${created.nama_kader}`,
     });
     try {
+      revalidatePath("/");
       revalidatePath("/bidan/user");
     } catch {
       // revalidatePath fallback di non-runtime context
@@ -1015,13 +1022,16 @@ export async function updateKaderAction(
         return val !== null ? (val as string) : undefined;
       };
 
+      const rawTanggalLahir = getField("tanggal_lahir");
+      const rawNoHp = getField("no_hp");
       payload = {
         nik: getField("nik") !== undefined ? ((getField("nik") as string)?.trim() || null) : undefined,
         nama_kader: getField("nama_kader"),
-        tanggal_lahir: getField("tanggal_lahir"),
+        tanggal_lahir: rawTanggalLahir !== undefined ? (rawTanggalLahir.trim() || null) : undefined,
         rt_rw: getField("rt_rw"),
-        no_hp: getField("no_hp") ?? null,
+        no_hp: rawNoHp !== undefined ? (rawNoHp.trim() || null) : undefined,
         jabatan: getField("jabatan"),
+        kategori_kader: getField("kategori_kader"),
         status_keaktifan_kader: getField("status_keaktifan_kader"),
       };
 
@@ -1066,6 +1076,7 @@ export async function updateKaderAction(
       deskripsi_aktivitas: `Memperbarui data kader: ${updated.nama_kader}`,
     });
     try {
+      revalidatePath("/");
       revalidatePath("/bidan/user");
     } catch {
       // revalidatePath fallback di non-runtime context
@@ -1120,6 +1131,7 @@ export async function deleteKaderAction(
       deskripsi_aktivitas: `Menghapus data kader: ${deleted.nama_kader}`,
     });
     try {
+      revalidatePath("/");
       revalidatePath("/bidan/user");
     } catch {
       // revalidatePath fallback di non-runtime context
@@ -1141,6 +1153,66 @@ export async function deleteKaderAction(
 }
 
 export const softDeleteKaderAction = deleteKaderAction;
+
+/**
+ * Server Action Menyimpan Urutan Tampil Data Kader Secara Otomatis.
+ */
+export async function reorderKaderAction(
+  orderedIds: unknown,
+): Promise<ReorderKaderActionResult> {
+  const session = await auth();
+  if (!session?.user) {
+    return {
+      success: false,
+      error: "Unauthorized: Sesi tidak valid atau belum login.",
+    };
+  }
+  if (session.user.module !== "Bidan") {
+    return {
+      success: false,
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengatur urutan data kader.",
+    };
+  }
+
+  try {
+    const parsed = reorderKaderSchema.safeParse({ orderedIds });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.errors[0]?.message ?? "Data urutan kader tidak valid.",
+      };
+    }
+
+    const data = await reorderKader(parsed.data);
+    await recordLogAktivitas({
+      kategori_aktivitas: "Sistem",
+      jenis_ikon_status: "Info",
+      nama_aktor_snapshot: "Bidan Desa",
+      jabatan_aktor_snapshot: "Bidan",
+      deskripsi_aktivitas: "Memperbarui urutan tampil data kader posyandu",
+    });
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/bidan/user");
+    } catch {
+      // revalidatePath fallback di non-runtime context
+    }
+
+    return {
+      success: true,
+      data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Gagal menyimpan perubahan urutan kader.",
+    };
+  }
+}
 
 /**
  * Server Action Pengecekan Keunikan NIK Kader Real-Time.

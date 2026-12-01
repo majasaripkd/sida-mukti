@@ -52,8 +52,24 @@ export function LihatKaderModal({
     // ID Kader disembunyikan dari tampilan
     { label: "NIK", value: kader.nik },
     { label: "Nama Lengkap", value: kader.nama_kader },
+    { label: "Jabatan", value: kader.jabatan },
+    {
+      label: "Kategori Kader",
+      value: (
+        <Badge
+          variant="outline"
+          className="bg-emerald-50 text-emerald-800 border-emerald-200"
+        >
+          {kader.kategori_kader}
+        </Badge>
+      ),
+    },
     { label: "Tanggal Lahir", value: tglLahirFormatted },
-    { label: "Usia", value: `${kader.usia} tahun` },
+    {
+      label: "Usia",
+      value:
+        kader.usia !== null && kader.usia !== undefined ? `${kader.usia} tahun` : "-",
+    },
     { label: "RT / RW", value: kader.rt_rw },
     { label: "Nomor HP", value: kader.no_hp || "-" },
     {

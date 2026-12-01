@@ -24,6 +24,8 @@ interface CardActionsProps {
   actions: CardActionConfig[];
   className?: string;
   idPrefix?: string;
+  /** Arah alignment tooltip: 'auto' (default) atau 'left' untuk grup tombol sisi kiri kartu. */
+  tooltipAlign?: "auto" | "left";
 }
 
 /**
@@ -33,7 +35,12 @@ interface CardActionsProps {
  * - Menggunakan outline icon + tooltip (§16.1).
  * - Jumlah dan jenis tombol dinamis sesuai konfigurasi menu (§16.2).
  */
-export function CardActions({ actions, className, idPrefix }: CardActionsProps) {
+export function CardActions({
+  actions,
+  className,
+  idPrefix,
+  tooltipAlign = "auto",
+}: CardActionsProps) {
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
 
   // Default icon per aksi standar jika tidak disuplai
@@ -61,7 +68,8 @@ export function CardActions({ actions, className, idPrefix }: CardActionsProps) 
         const isLast = idx === visibleActions.length - 1;
         const tooltipText = action.tooltip ?? action.label;
         const isLongText = tooltipText.length >= 18;
-        const alignRight = isLast || isLongText;
+        const alignLeft = tooltipAlign === "left" && (idx === 0 || isLongText);
+        const alignRight = !alignLeft && (isLast || isLongText);
 
         return (
           <div
@@ -108,7 +116,11 @@ export function CardActions({ actions, className, idPrefix }: CardActionsProps) 
                 role="tooltip"
                 className={cn(
                   "absolute bottom-full z-50 mb-1.5 pointer-events-none",
-                  alignRight ? "right-0" : "left-1/2 -translate-x-1/2"
+                  alignLeft
+                    ? "left-0"
+                    : alignRight
+                      ? "right-0"
+                      : "left-1/2 -translate-x-1/2"
                 )}
               >
                 <div
@@ -123,7 +135,11 @@ export function CardActions({ actions, className, idPrefix }: CardActionsProps) 
                   <span
                     className={cn(
                       "absolute top-full border-4 border-transparent border-t-gray-800",
-                      alignRight ? "right-3" : "left-1/2 -translate-x-1/2"
+                      alignLeft
+                        ? "left-3"
+                        : alignRight
+                          ? "right-3"
+                          : "left-1/2 -translate-x-1/2"
                     )}
                   />
                 </div>

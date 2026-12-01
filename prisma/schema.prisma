@@ -493,14 +493,17 @@ enum tugas_kader {
 // ─── kader ───────────────────────────────────────────────────────────────────
 //
 // Kolom `usia` tidak disertakan karena merupakan Derived Attribute.
+// tanggal_lahir bersifat opsional; jika null maka usia bernilai null.
 model kader {
   id                     Int                    @id @default(autoincrement())
   nik                    String?                @unique @db.VarChar(16)
   nama_kader             String                 @db.VarChar(100)
-  tanggal_lahir          DateTime               @db.Date
+  tanggal_lahir          DateTime?              @db.Date
   rt_rw                  String                 @db.VarChar(10)
   no_hp                  String?                @db.VarChar(15)
-  jabatan                String                 @default("Kader") @db.VarChar(50)
+  jabatan                String                 @db.VarChar(50)
+  kategori_kader         String                 @default("Kader K2") @db.VarChar(20)
+  urutan_tampil          Int                    @default(1)
   foto_profil            String?                @db.VarChar(255)
   status_keaktifan_kader status_keaktifan_kader @default(AKTIF)
   created_at             DateTime               @default(now())

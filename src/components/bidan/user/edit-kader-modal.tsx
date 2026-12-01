@@ -7,14 +7,27 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { updateKaderAction, checkNikKaderUniquenessAction } from "@/server/actions";
+import { cn } from "@/lib/utils";
+import { TIMEZONE_CANONICAL } from "@/lib/usia";
 import {
+  KATEGORI_KADER_VALUES,
   MAX_FOTO_KADER_SIZE,
   ALLOWED_FOTO_KADER_EXTENSIONS,
   ERROR_FOTO_KADER_SIZE,
   ERROR_FOTO_KADER_FORMAT,
+  type KategoriKader,
 } from "@/lib/validations/kader";
 import type { KaderWithDerived } from "@/server/kader";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+
+function todayJakartaStr(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIMEZONE_CANONICAL,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 interface EditKaderModalProps {
   isOpen: boolean;
@@ -32,6 +45,8 @@ export function EditKaderModal({
   const [formData, setFormData] = useState({
     nik: "",
     nama_kader: "",
+    jabatan: "",
+    kategori_kader: "Kader K2" as KategoriKader,
     tanggal_lahir: "",
     rt_rw: "",
     no_hp: "",
@@ -62,6 +77,8 @@ export function EditKaderModal({
       setFormData({
         nik: kader.nik || "",
         nama_kader: kader.nama_kader,
+        jabatan: kader.jabatan || "",
+        kategori_kader: kader.kategori_kader === "Kader K3" ? "Kader K3" : "Kader K2",
         tanggal_lahir: birthDateStr || "",
         rt_rw: kader.rt_rw,
         no_hp: kader.no_hp || "",
@@ -203,7 +220,12 @@ export function EditKaderModal({
 
     setErrorMessage(null);
 
-    if (!formData.nama_kader || !formData.tanggal_lahir || !formData.rt_rw) {
+    if (
+      !formData.nama_kader.trim() ||
+      !formData.jabatan.trim() ||
+      !formData.kategori_kader ||
+      !formData.rt_rw.trim()
+    ) {
       setErrorMessage("Semua kolom wajib diisi.");
       return;
     }
@@ -218,6 +240,8 @@ export function EditKaderModal({
       const dataPayload = new FormData();
       dataPayload.append("nik", formData.nik.trim());
       dataPayload.append("nama_kader", formData.nama_kader.trim());
+      dataPayload.append("jabatan", formData.jabatan.trim());
+      dataPayload.append("kategori_kader", formData.kategori_kader);
       dataPayload.append("tanggal_lahir", formData.tanggal_lahir);
       dataPayload.append("rt_rw", formData.rt_rw.trim());
       dataPayload.append("no_hp", formData.no_hp.trim() || "");
@@ -261,9 +285,10 @@ export function EditKaderModal({
 
   const isSubmitDisabled =
     isSaving ||
-    !formData.nama_kader ||
-    !formData.tanggal_lahir ||
-    !formData.rt_rw ||
+    !formData.nama_kader.trim() ||
+    !formData.jabatan.trim() ||
+    !formData.kategori_kader ||
+    !formData.rt_rw.trim() ||
     (Boolean(formData.nik.trim()) && !nikValid) ||
     nikChecking;
 
@@ -316,7 +341,9 @@ export function EditKaderModal({
                   <Lock className="h-3 w-3 text-gray-400" />
                   Usia Saat Ini (Dihitung)
                 </span>
-                <p className="text-xs font-bold text-gray-800">{kader.usia} tahun</p>
+                <p className="text-xs font-bold text-gray-800">
+                  {kader.usia !== null && kader.usia !== undefined ? `${kader.usia} tahun` : "-"}
+                </p>
               </div>
             </div>
 
@@ -362,22 +389,60 @@ export function EditKaderModal({
               />
             </div>
 
+            {/* Jabatan */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Jabatan <span className="text-red-500">*</span>
+              </label>
+              <Input
+                type="text"
+                maxLength={50}
+                placeholder="Contoh: Ketua, Sekretaris, Anggota"
+                value={formData.jabatan}
+                onChange={(e) => setFormData({ ...formData, jabatan: e.target.value })}
+                required
+              />
+            </div>
+
+            {/* Kategori Kader */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Kategori Kader <span className="text-red-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {KATEGORI_KADER_VALUES.map((kategori) => (
+                  <button
+                    key={kategori}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, kategori_kader: kategori })}
+                    className={cn(
+                      "flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer",
+                      formData.kategori_kader === kategori
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-200"
+                        : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                    )}
+                  >
+                    {kategori}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Tanggal Lahir & RT/RW (2 kolom) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="edit-kader-tanggal-lahir" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Tanggal Lahir <span className="text-red-500">*</span>
+                  Tanggal Lahir (Opsional)
                 </label>
                 <DatepickerDMY
                   id="edit-kader-tanggal-lahir"
                   name="tanggal_lahir"
-                  max={new Date().toISOString().split("T")[0]}
+                  max={todayJakartaStr()}
                   value={formData.tanggal_lahir}
                   onChange={(newVal) =>
                     setFormData((prev) => ({ ...prev, tanggal_lahir: newVal }))
                   }
                   disabled={isSaving}
-                  hasError={Boolean(errorMessage && !formData.tanggal_lahir)}
                   triggerClassName="h-10 rounded-xl text-sm"
                   placeholder="Pilih tanggal lahir (HH/BB/TTTT)"
                 />

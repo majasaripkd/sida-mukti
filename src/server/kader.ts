@@ -13,13 +13,16 @@ import {
   createKaderSchema,
   updateKaderSchema,
   updateStatusKeaktifanKaderSchema,
+  reorderKaderSchema,
   MAX_FOTO_KADER_SIZE,
   ALLOWED_FOTO_KADER_EXTENSIONS,
   ERROR_FOTO_KADER_SIZE,
   ERROR_FOTO_KADER_FORMAT,
+  type KategoriKader,
   type CreateKaderInput,
   type UpdateKaderInput,
   type UpdateStatusKeaktifanKaderInput,
+  type ReorderKaderInput,
 } from "@/lib/validations/kader";
 import {
   status_keaktifan_kader,
@@ -32,16 +35,18 @@ export interface KaderWithDerived {
   id: number;
   nik: string | null;
   nama_kader: string;
-  tanggal_lahir: Date;
+  tanggal_lahir: Date | null;
   rt_rw: string;
   no_hp: string | null;
   jabatan: string;
+  kategori_kader: KategoriKader;
+  urutan_tampil: number;
   foto_profil: string | null;
   status_keaktifan_kader: "Aktif" | "Nonaktif";
   created_at: Date;
   updated_at: Date | null;
   // Derived attribute (tidak ada di database)
-  usia: number;
+  usia: number | null;
 }
 
 export interface ListKaderFilter {
@@ -62,11 +67,15 @@ function toPrismaStatus(status?: string): status_keaktifan_kader {
   return status_keaktifan_kader.AKTIF;
 }
 
+function normalizeKategoriKader(kategori?: string | null): KategoriKader {
+  return kategori === "Kader K3" ? "Kader K3" : "Kader K2";
+}
+
 function withDerivedKader(
   row: Awaited<ReturnType<typeof prisma.kader.findUniqueOrThrow>>,
 ): KaderWithDerived {
   const refDate = getRefDate();
-  const usia = hitungUsia(row.tanggal_lahir, refDate);
+  const usia = row.tanggal_lahir ? hitungUsia(row.tanggal_lahir, refDate) : null;
   const statusNormalized =
     row.status_keaktifan_kader === "NONAKTIF" ||
     (row.status_keaktifan_kader as string) === "Nonaktif"
@@ -75,6 +84,7 @@ function withDerivedKader(
 
   return {
     ...row,
+    kategori_kader: normalizeKategoriKader(row.kategori_kader),
     status_keaktifan_kader: statusNormalized,
     usia,
   };
@@ -159,17 +169,28 @@ export async function createKader(
 
   const prismaStatus = toPrismaStatus(validated.status_keaktifan_kader);
 
-  const row = await prisma.kader.create({
-    data: {
-      nik: validated.nik ?? null,
-      nama_kader: validated.nama_kader,
-      tanggal_lahir: new Date(validated.tanggal_lahir),
-      rt_rw: validated.rt_rw,
-      no_hp: validated.no_hp ?? null,
-      jabatan: validated.jabatan,
-      foto_profil: validated.foto_profil ?? null,
-      status_keaktifan_kader: prismaStatus,
-    },
+  const row = await prisma.$transaction(async (tx) => {
+    const agg = await tx.kader.aggregate({
+      _max: { urutan_tampil: true },
+    });
+    const nextUrutan = (agg._max.urutan_tampil ?? 0) + 1;
+
+    return tx.kader.create({
+      data: {
+        nik: validated.nik ?? null,
+        nama_kader: validated.nama_kader,
+        tanggal_lahir: validated.tanggal_lahir
+          ? new Date(validated.tanggal_lahir)
+          : null,
+        rt_rw: validated.rt_rw,
+        no_hp: validated.no_hp ?? null,
+        jabatan: validated.jabatan,
+        kategori_kader: validated.kategori_kader,
+        urutan_tampil: nextUrutan,
+        foto_profil: validated.foto_profil ?? null,
+        status_keaktifan_kader: prismaStatus,
+      },
+    });
   });
 
   return withDerivedKader(row);
@@ -220,7 +241,7 @@ export async function listKader(
         ? { nama_kader: { startsWith: nama_kader, mode: "insensitive" } }
         : {}),
     },
-    orderBy: { id: "asc" },
+    orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
     take: limit,
     skip: offset,
   });
@@ -259,11 +280,18 @@ export async function updateKader(
       ...(validated.nik !== undefined ? { nik: validated.nik ?? null } : {}),
       ...(validated.nama_kader !== undefined ? { nama_kader: validated.nama_kader } : {}),
       ...(validated.tanggal_lahir !== undefined
-        ? { tanggal_lahir: new Date(validated.tanggal_lahir) }
+        ? {
+            tanggal_lahir: validated.tanggal_lahir
+              ? new Date(validated.tanggal_lahir)
+              : null,
+          }
         : {}),
       ...(validated.rt_rw !== undefined ? { rt_rw: validated.rt_rw } : {}),
       ...(validated.no_hp !== undefined ? { no_hp: validated.no_hp } : {}),
       ...(validated.jabatan !== undefined ? { jabatan: validated.jabatan } : {}),
+      ...(validated.kategori_kader !== undefined
+        ? { kategori_kader: validated.kategori_kader }
+        : {}),
       ...(validated.foto_profil !== undefined ? { foto_profil: validated.foto_profil } : {}),
       ...(validated.status_keaktifan_kader !== undefined
         ? { status_keaktifan_kader: toPrismaStatus(validated.status_keaktifan_kader) }
@@ -346,19 +374,77 @@ export async function deleteKader(id: number): Promise<KaderWithDerived> {
   return withDerivedKader(row);
 }
 
+// ─── Reorder Urutan Tampil Kader ──────────────────────────────────────────────
+
+/**
+ * Memperbarui kolom `urutan_tampil` seluruh data kader secara atomik
+ * sesuai array ID berurutan.
+ */
+export async function reorderKader(
+  payload: ReorderKaderInput,
+): Promise<KaderWithDerived[]> {
+  const validated = reorderKaderSchema.parse(payload);
+
+  const rows = await prisma.$transaction(
+    async (tx) => {
+      const existingRows = await tx.kader.findMany({
+        select: { id: true, urutan_tampil: true },
+        orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
+      });
+
+      const existingMap = new Map(existingRows.map((r) => [r.id, r.urutan_tampil]));
+      for (const id of validated.orderedIds) {
+        if (!existingMap.has(id)) {
+          throw new Error(
+            "Sebagian data kader tidak ditemukan. Muat ulang halaman sebelum mengurutkan ulang.",
+          );
+        }
+      }
+
+      const orderedIdSet = new Set(validated.orderedIds);
+      const remainingIds = existingRows
+        .map((r) => r.id)
+        .filter((id) => !orderedIdSet.has(id));
+      const finalOrderedIds = [...validated.orderedIds, ...remainingIds];
+
+      for (let idx = 0; idx < finalOrderedIds.length; idx++) {
+        const id = finalOrderedIds[idx]!;
+        const targetUrutan = idx + 1;
+        if (existingMap.get(id) !== targetUrutan) {
+          await tx.kader.update({
+            where: { id },
+            data: { urutan_tampil: targetUrutan },
+          });
+        }
+      }
+
+      return tx.kader.findMany({
+        orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
+      });
+    },
+    {
+      maxWait: 15000,
+      timeout: 30000,
+    },
+  );
+
+  return rows.map(withDerivedKader);
+}
+
 // ─── Organogram Kader Aktif (Landing Page Section 4.2) ─────────────────────────
 
 export interface KaderOrganogramItem {
   id: number;
   nama_kader: string;
   jabatan: string;
+  kategori_kader: KategoriKader;
   foto_profil: string | null;
 }
 
 /**
  * §4.2.1 Sumber Data dan Filtering:
- * Mengambil hanya kader aktif (status_keaktifan_kader = 'Aktif') untuk Bagan Hierarki Organogram.
- * Proyeksi kolom hanya mencakup 3 atribut kartu kader (§4.2.4): foto_profil, nama_kader, jabatan.
+ * Mengambil hanya kader aktif (status_keaktifan_kader = 'Aktif') untuk Bagan Organogram.
+ * Diurutkan berdasarkan urutan_tampil ASC, id ASC.
  */
 export async function getActiveKaderOrganogram(): Promise<KaderOrganogramItem[]> {
   const rows = await prisma.kader.findMany({
@@ -369,10 +455,17 @@ export async function getActiveKaderOrganogram(): Promise<KaderOrganogramItem[]>
       id: true,
       nama_kader: true,
       jabatan: true,
+      kategori_kader: true,
       foto_profil: true,
     },
-    orderBy: { id: "asc" },
+    orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
   });
 
-  return rows;
+  return rows.map((row) => ({
+    id: row.id,
+    nama_kader: row.nama_kader,
+    jabatan: row.jabatan,
+    kategori_kader: normalizeKategoriKader(row.kategori_kader),
+    foto_profil: row.foto_profil,
+  }));
 }

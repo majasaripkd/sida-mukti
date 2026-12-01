@@ -486,8 +486,9 @@ export function OrganogramChart({
 
         {/* ══════════════════════════════════════════════════════════════════
             TAB 3: KADER POSYANDU
-            Format: Susunan Grid Card (5 per baris di Desktop, 2 di Ponsel/Tablet)
-            Konten: HANYA Foto Profil dan Nama (revisi.md A.2 Tab 3)
+            Format: Terbagi atas kelompok Kader K2 & Kader K3
+            Grid Card Responsif: 5 per baris di Desktop, 2 di Ponsel/Tablet
+            Konten kartu: HANYA Foto Profil dan Nama Lengkap
             ══════════════════════════════════════════════════════════════════ */}
         {activeTab === "kader" && (
           <div className="animate-in fade-in duration-300">
@@ -502,27 +503,48 @@ export function OrganogramChart({
                 </p>
               </div>
             ) : (
-              <div>
-                <div className="text-center mb-4 sm:mb-5">
-                  <p className="text-xs sm:text-sm text-gray-500 font-medium">
-                    Menampilkan {kaderList.length} kader aktif Posyandu Sida Mukti Desa Majasari
-                  </p>
-                </div>
+              (() => {
+                const kaderK2 = kaderList.filter((k) => k.kategori_kader !== "Kader K3");
+                const kaderK3 = kaderList.filter((k) => k.kategori_kader === "Kader K3");
+                const kaderGroups = [
+                  { label: "Kader K2", items: kaderK2 },
+                  { label: "Kader K3", items: kaderK3 },
+                ];
 
-                {/* Grid Card Responsif:
-                    Desktop / Laptop: 5 kartu per baris (lg:grid-cols-5)
-                    Tablet & Ponsel: 2 kartu per baris (grid-cols-2)
-                    revisi.md A.2 Tab 3 */}
-                <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-5">
-                  {kaderList.map((kader) => (
-                    <KaderPosyanduCard
-                      key={kader.id}
-                      nama={kader.nama_kader}
-                      fotoProfil={kader.foto_profil}
-                    />
-                  ))}
-                </div>
-              </div>
+                return (
+                  <div className="w-full space-y-8 sm:space-y-10">
+                    {kaderGroups.map((group) => (
+                      <div key={group.label} className="w-full flex flex-col items-center">
+                        {/* Label Pill Hijau di Tengah (sama dengan kelompok PKD) */}
+                        <div className="mb-3.5 sm:mb-4">
+                          <span className="inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs">
+                            {group.label}
+                          </span>
+                        </div>
+
+                        {group.items.length === 0 ? (
+                          <div className="w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500">
+                            Belum ada kader aktif yang terdaftar pada kelompok ini.
+                          </div>
+                        ) : (
+                          /* Grid Card Responsif:
+                              Desktop / Laptop: 5 kartu per baris (lg:grid-cols-5)
+                              Tablet & Ponsel: 2 kartu per baris (grid-cols-2) */
+                          <div className="w-full grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-5">
+                            {group.items.map((kader) => (
+                              <KaderPosyanduCard
+                                key={kader.id}
+                                nama={kader.nama_kader}
+                                fotoProfil={kader.foto_profil}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()
             )}
           </div>
         )}

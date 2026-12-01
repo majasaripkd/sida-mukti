@@ -1,6 +1,11 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
+import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+// @ts-expect-error jsdom does not bundle TypeScript declaration files
+import { JSDOM } from "jsdom";
 import {
   berandaStatsSchema,
 } from "../src/lib/validations/schema";
@@ -368,4 +373,476 @@ console.log("\nTest 8: §1.2, §19.5, §20.2, §24.1 — Backend Layering, API R
   console.log("  ✓ Test 8 passed: Backend server-only, query canonical, API real-time, dan skema Zod terpusat terverifikasi (§1.2, §19.5, §20.2, §24.1)");
 }
 
+// ── Test 9: Animasi Progress Bar & Count-Up Kartu Sasaran Individu ────────────
+console.log("\nTest 9: Animasi Progress Bar & Count-Up Kartu Sasaran Individu");
+{
+  const statCardsCode = fs.readFileSync(berandaStatCardsPath, "utf-8");
+
+  assert.ok(
+    statCardsCode.includes("useCountUp"),
+    "Kartu Sasaran Individu wajib menggunakan hook useCountUp agar animasi konsisten dengan Total Warga Terdaftar"
+  );
+  assert.ok(
+    statCardsCode.includes("1600"),
+    "Durasi animasi kartu Sasaran Individu harus 1600 ms agar selaras dengan kartu Total Warga Terdaftar"
+  );
+  assert.ok(
+    statCardsCode.includes("tabular-nums") && statCardsCode.includes('toLocaleString("id-ID")'),
+    "Angka jiwa dan persentase pada kartu Sasaran Individu wajib memakai tabular-nums dan format id-ID"
+  );
+  assert.ok(
+    statCardsCode.includes("prefers-reduced-motion: reduce"),
+    "Kartu Sasaran Individu wajib menghormati preferensi aksesibilitas prefers-reduced-motion: reduce"
+  );
+  assert.ok(
+    statCardsCode.includes('role="progressbar"'),
+    "Progress bar Kluster 2 dan Kluster 3 wajib memiliki atribut aksesibilitas role='progressbar'"
+  );
+
+  console.log("  ✓ Test 9 passed: Penggunaan useCountUp, durasi 1600ms, id-ID, tabular-nums, dan reduced-motion terverifikasi");
+}
+
 console.log("\n=== All Landing Page Section 3 (Beranda) Tests Passed Successfully! ===");
+
+test("Test 10: Runtime DOM animasi progress bar, count-up, zero-state, reduced-motion, dan polling pada #card-sasaran-individu", async (t) => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "http://localhost/",
+  });
+
+  const savedDescriptors = {
+    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
+    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
+    navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"),
+    IntersectionObserver: Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver"),
+    requestAnimationFrame: Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame"),
+    cancelAnimationFrame: Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame"),
+    matchMedia: Object.getOwnPropertyDescriptor(globalThis, "matchMedia"),
+    fetch: Object.getOwnPropertyDescriptor(globalThis, "fetch"),
+    React: Object.getOwnPropertyDescriptor(globalThis, "React"),
+    IS_REACT_ACT_ENVIRONMENT: Object.getOwnPropertyDescriptor(
+      globalThis,
+      "IS_REACT_ACT_ENVIRONMENT"
+    ),
+  };
+  const originalPerfNow = performance.now.bind(performance);
+
+  let mockNow = 1000;
+  let reducedMotionEnabled = false;
+  let nextRafId = 1;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  const observerRecords: Array<{
+    target: Element;
+    callback: IntersectionObserverCallback;
+    observer: IntersectionObserver;
+    disconnected: boolean;
+  }> = [];
+
+  class MockIntersectionObserver implements IntersectionObserver {
+    readonly root: Element | Document | null = null;
+    readonly rootMargin = "0px";
+    readonly thresholds: ReadonlyArray<number> = [0.2];
+    private readonly callback: IntersectionObserverCallback;
+
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+    }
+
+    observe(target: Element): void {
+      observerRecords.push({
+        target,
+        callback: this.callback,
+        observer: this,
+        disconnected: false,
+      });
+    }
+
+    unobserve(): void {}
+
+    disconnect(): void {
+      for (const rec of observerRecords) {
+        if (rec.observer === this) {
+          rec.disconnected = true;
+        }
+      }
+    }
+
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+
+  const mockMatchMedia = (query: string): MediaQueryList => ({
+    matches: query === "(prefers-reduced-motion: reduce)" ? reducedMotionEnabled : false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  });
+
+  const mockRaf = (cb: FrameRequestCallback): number => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+
+  const mockCancelRaf = (id: number): void => {
+    rafQueue.delete(id);
+  };
+
+  let polledStats = {
+    totalWarga: 200,
+    jadwalTerdekat: null,
+    sasaranSummary: {
+      k2Count: 110,
+      k2Percentage: 55,
+      k3Count: 90,
+      k3Percentage: 45,
+    },
+  };
+
+  const fetchCalls: string[] = [];
+  const mockFetch = (async (input: RequestInfo | URL) => {
+    fetchCalls.push(typeof input === "string" ? input : input.toString());
+    return new Response(JSON.stringify(polledStats), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    value: "visible",
+    configurable: true,
+  });
+  Object.defineProperty(dom.window, "matchMedia", { value: mockMatchMedia, configurable: true });
+  Object.defineProperty(dom.window, "IntersectionObserver", {
+    value: MockIntersectionObserver,
+    configurable: true,
+  });
+  Object.defineProperty(dom.window, "requestAnimationFrame", { value: mockRaf, configurable: true });
+  Object.defineProperty(dom.window, "cancelAnimationFrame", {
+    value: mockCancelRaf,
+    configurable: true,
+  });
+
+  Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", {
+    value: dom.window.document,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    value: dom.window.navigator,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    value: MockIntersectionObserver,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    value: mockRaf,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", {
+    value: mockCancelRaf,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "matchMedia", {
+    value: mockMatchMedia,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "fetch", { value: mockFetch, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "React", { value: React, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
+    value: true,
+    configurable: true,
+    writable: true,
+  });
+  performance.now = () => mockNow;
+
+  const { BerandaStatCards } = await import("../src/components/landing/beranda-stat-cards");
+
+  let host: HTMLDivElement | null = null;
+  let root: ReturnType<typeof createRoot> | null = null;
+
+  const createMountedHost = (): HTMLDivElement => {
+    const el = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(el);
+    host = el;
+    root = createRoot(el);
+    return el;
+  };
+
+  const unmountIfMounted = async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    if (host) {
+      host.remove();
+      host = null;
+    }
+    observerRecords.length = 0;
+    rafQueue.clear();
+  };
+
+  const triggerViewportEntry = async (elementId: string) => {
+    const matches = observerRecords.filter(
+      (rec) => !rec.disconnected && rec.target.id === elementId
+    );
+    assert.ok(matches.length > 0, `Observer untuk #${elementId} harus terdaftar`);
+    await act(async () => {
+      for (const rec of matches) {
+        rec.callback(
+          [
+            {
+              isIntersecting: true,
+              intersectionRatio: 0.5,
+              target: rec.target,
+            } as IntersectionObserverEntry,
+          ],
+          rec.observer
+        );
+      }
+    });
+  };
+
+  const advanceAnimationTo = async (timestamp: number) => {
+    mockNow = timestamp;
+    const pending = Array.from(rafQueue.entries());
+    rafQueue.clear();
+    await act(async () => {
+      for (const [, cb] of pending) {
+        cb(timestamp);
+      }
+    });
+  };
+
+  const getProgressBars = () =>
+    Array.from(
+      dom.window.document.querySelectorAll('#card-sasaran-individu [role="progressbar"] > div')
+    ) as HTMLElement[];
+
+  try {
+    await t.test("10.1 Progress bar & angka mulai dari 0 lalu bergerak sinkron saat masuk viewport", async () => {
+      reducedMotionEnabled = false;
+      mockNow = 1000;
+      createMountedHost();
+
+      await act(async () => {
+        root!.render(
+          React.createElement(BerandaStatCards, {
+            initialStats: {
+              totalWarga: 150,
+              jadwalTerdekat: null,
+              sasaranSummary: {
+                k2Count: 60,
+                k2Percentage: 40,
+                k3Count: 90,
+                k3Percentage: 60,
+              },
+            },
+          })
+        );
+      });
+
+      const card = dom.window.document.getElementById("card-sasaran-individu");
+      assert.ok(card, "Kartu #card-sasaran-individu harus dirender");
+
+      const barsInitial = getProgressBars();
+      assert.equal(barsInitial.length, 2, "Harus terdapat 2 progress bar pada #card-sasaran-individu");
+      assert.equal(barsInitial[0]?.style.width, "0%", "Bar Kluster 2 wajib dimulai dari 0% sebelum masuk viewport");
+      assert.equal(barsInitial[1]?.style.width, "0%", "Bar Kluster 3 wajib dimulai dari 0% sebelum masuk viewport");
+      assert.ok(
+        card.textContent?.includes("Kluster 2 (Ibu & Anak)") &&
+          card.textContent?.includes("0 jiwa (0%)") &&
+          card.textContent?.includes("Kluster 3 (Dewasa & Lansia)"),
+        "Sebelum masuk viewport, angka harus mulai dari 0 jiwa (0%)"
+      );
+
+      // Masuk viewport -> animasi dimulai
+      await triggerViewportEntry("card-sasaran-individu");
+      // Titik tengah 800ms (progress 0.5 -> ease-out quad = 0.75)
+      await advanceAnimationTo(1800);
+
+      const barsMid = getProgressBars();
+      assert.equal(barsMid[0]?.style.width, "30%", "Pada 800ms, bar Kluster 2 terisi 30% (75% dari 40%)");
+      assert.equal(barsMid[1]?.style.width, "45%", "Pada 800ms, bar Kluster 3 terisi 45% (75% dari 60%)");
+      assert.ok(card.textContent?.includes("45 jiwa (30%)"), "Angka Kluster 2 sinkron di 45 jiwa (30%)");
+      assert.ok(card.textContent?.includes("68 jiwa (45%)"), "Angka Kluster 3 sinkron di 68 jiwa (45%)");
+
+      // Selesai 1600ms (progress 1 -> ease-out quad = 1)
+      await advanceAnimationTo(2600);
+
+      const barsEnd = getProgressBars();
+      assert.equal(barsEnd[0]?.style.width, "40%", "Bar Kluster 2 mencapai target akhir 40%");
+      assert.equal(barsEnd[1]?.style.width, "60%", "Bar Kluster 3 mencapai target akhir 60%");
+      assert.ok(card.textContent?.includes("60 jiwa (40%)"), "Angka Kluster 2 mencapai 60 jiwa (40%)");
+      assert.ok(card.textContent?.includes("90 jiwa (60%)"), "Angka Kluster 3 mencapai 90 jiwa (60%)");
+
+      await unmountIfMounted();
+    });
+
+    await t.test("10.2 Zero-state aman (0 jiwa (0%) dan width 0% tanpa NaN) serta format ribuan id-ID", async () => {
+      reducedMotionEnabled = false;
+      mockNow = 1000;
+      createMountedHost();
+
+      await act(async () => {
+        root!.render(
+          React.createElement(BerandaStatCards, {
+            initialStats: {
+              totalWarga: 0,
+              jadwalTerdekat: null,
+              sasaranSummary: {
+                k2Count: 0,
+                k2Percentage: 0,
+                k3Count: 0,
+                k3Percentage: 0,
+              },
+            },
+          })
+        );
+      });
+
+      try {
+        await triggerViewportEntry("card-sasaran-individu");
+        await advanceAnimationTo(2600);
+
+        const card = dom.window.document.getElementById("card-sasaran-individu");
+        const barsZero = getProgressBars();
+        assert.equal(barsZero[0]?.style.width, "0%");
+        assert.equal(barsZero[1]?.style.width, "0%");
+        assert.ok(!card?.textContent?.includes("NaN"), "Zero-state tidak boleh memunculkan NaN");
+        assert.ok(card?.textContent?.includes("0 jiwa (0%)"), "Zero-state harus menampilkan 0 jiwa (0%)");
+      } finally {
+        await unmountIfMounted();
+      }
+
+      // Verifikasi format angka ribuan id-ID & polling update
+      mockNow = 1000;
+      createMountedHost();
+      try {
+        await act(async () => {
+          root!.render(
+            React.createElement(BerandaStatCards, {
+              initialStats: {
+                totalWarga: 2700,
+                jadwalTerdekat: null,
+                sasaranSummary: {
+                  k2Count: 1200,
+                  k2Percentage: 44,
+                  k3Count: 1500,
+                  k3Percentage: 56,
+                },
+              },
+            })
+          );
+        });
+
+        await triggerViewportEntry("card-sasaran-individu");
+        await advanceAnimationTo(2600);
+
+        const cardFormatted = dom.window.document.getElementById("card-sasaran-individu");
+        assert.ok(cardFormatted?.textContent?.includes("1.200 jiwa (44%)"));
+        assert.ok(cardFormatted?.textContent?.includes("1.500 jiwa (56%)"));
+        assert.ok(
+          (cardFormatted?.querySelectorAll(".tabular-nums").length ?? 0) >= 4,
+          "Keempat angka count-up harus memakai class tabular-nums"
+        );
+
+        // Simulasikan pembaruan data via polling visibilitychange
+        polledStats = {
+          totalWarga: 200,
+          jadwalTerdekat: null,
+          sasaranSummary: {
+            k2Count: 110,
+            k2Percentage: 55,
+            k3Count: 90,
+            k3Percentage: 45,
+          },
+        };
+        await act(async () => {
+          dom.window.dispatchEvent(new dom.window.Event("visibilitychange"));
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        });
+
+        assert.ok(
+          fetchCalls.includes("/api/v1/beranda-stats"),
+          "Polling harus memanggil endpoint /api/v1/beranda-stats"
+        );
+        const barsPolled = getProgressBars();
+        assert.equal(barsPolled[0]?.style.width, "55%");
+        assert.equal(barsPolled[1]?.style.width, "45%");
+        assert.ok(cardFormatted?.textContent?.includes("110 jiwa (55%)"));
+        assert.ok(cardFormatted?.textContent?.includes("90 jiwa (45%)"));
+      } finally {
+        await unmountIfMounted();
+      }
+    });
+
+    await t.test("10.3 prefers-reduced-motion: reduce langsung menampilkan nilai akhir tanpa animasi", async () => {
+      reducedMotionEnabled = true;
+      mockNow = 1000;
+      createMountedHost();
+
+      await act(async () => {
+        root!.render(
+          React.createElement(BerandaStatCards, {
+            initialStats: {
+              totalWarga: 150,
+              jadwalTerdekat: null,
+              sasaranSummary: {
+                k2Count: 60,
+                k2Percentage: 40,
+                k3Count: 90,
+                k3Percentage: 60,
+              },
+            },
+          })
+        );
+      });
+
+      const card = dom.window.document.getElementById("card-sasaran-individu");
+      const barsReduced = getProgressBars();
+      assert.equal(barsReduced[0]?.style.width, "40%", "Reduced motion: bar K2 langsung 40%");
+      assert.equal(barsReduced[1]?.style.width, "60%", "Reduced motion: bar K3 langsung 60%");
+      assert.ok(card?.textContent?.includes("60 jiwa (40%)"));
+      assert.ok(card?.textContent?.includes("90 jiwa (60%)"));
+
+      await unmountIfMounted();
+    });
+  } finally {
+    await unmountIfMounted();
+    performance.now = originalPerfNow;
+    const restore = (
+      key: keyof typeof savedDescriptors,
+      descriptor: PropertyDescriptor | undefined
+    ) => {
+      if (descriptor) {
+        Object.defineProperty(globalThis, key, descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, key);
+      }
+    };
+    restore("window", savedDescriptors.window);
+    restore("document", savedDescriptors.document);
+    restore("navigator", savedDescriptors.navigator);
+    restore("IntersectionObserver", savedDescriptors.IntersectionObserver);
+    restore("requestAnimationFrame", savedDescriptors.requestAnimationFrame);
+    restore("cancelAnimationFrame", savedDescriptors.cancelAnimationFrame);
+    restore("matchMedia", savedDescriptors.matchMedia);
+    restore("fetch", savedDescriptors.fetch);
+    restore("React", savedDescriptors.React);
+    restore("IS_REACT_ACT_ENVIRONMENT", savedDescriptors.IS_REACT_ACT_ENVIRONMENT);
+  }
+});

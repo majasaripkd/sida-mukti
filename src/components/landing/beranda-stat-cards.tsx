@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Users, Calendar, Clock, MapPin, HeartPulse } from "lucide-react";
 import { CountUpNumber } from "@/components/ui/count-up-number";
+import { useCountUp } from "@/hooks/use-count-up";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type { BerandaStats } from "@/lib/validations/schema";
 
@@ -12,6 +13,29 @@ interface BerandaStatCardsProps {
 
 const POLLING_INTERVAL_MS = 30000; // 30s polling interval (§1.2)
 const MAX_BACKOFF_MS = 60000; // 60s max acceptable delay
+const SASARAN_ANIMATION_DURATION_MS = 1600; // Konsisten dengan durasi CountUpNumber Total Warga
+
+function sanitizeCount(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return Math.round(value);
+}
+
+function sanitizePercentage(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return Math.min(100, value);
+}
+
+function formatAnimatedStatNumber(target: number, progress: number): string {
+  const decimals = Number.isInteger(target) ? 0 : 1;
+  const factor = Math.pow(10, decimals);
+  const current = Math.round(target * progress * factor) / factor;
+  return decimals > 0
+    ? current.toLocaleString("id-ID", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })
+    : current.toLocaleString("id-ID");
+}
 
 function formatIndonesianDate(isoDateString: string): string {
   if (!isoDateString) return "";
@@ -166,7 +190,54 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
     };
   }, [fetchUpdatedStats, backoffDelay]);
 
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  // Gunakan satu progres animasi (0 -> 1) yang terikat ke kartu #card-sasaran-individu
+  // agar angka jumlah jiwa, persentase, dan progress bar selalu bergerak sinkron.
+  const { value: sasaranAnimProgress, elementRef: sasaranCardRef } = useCountUp({
+    target: 1,
+    duration: SASARAN_ANIMATION_DURATION_MS,
+    decimals: 4,
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(mediaQuery.matches);
+
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", handleMotionChange);
+      return () => mediaQuery.removeEventListener("change", handleMotionChange);
+    }
+  }, []);
+
   const { totalWarga, jadwalTerdekat, sasaranSummary } = stats;
+  const effectiveSasaranProgress = prefersReducedMotion ? 1 : sasaranAnimProgress;
+  const sasaranRows = [
+    {
+      key: "k2",
+      label: "Kluster 2 (Ibu & Anak)",
+      textColorClass: "text-primary",
+      barColorClass: "bg-primary",
+      count: sanitizeCount(sasaranSummary?.k2Count ?? 0),
+      percentage: sanitizePercentage(sasaranSummary?.k2Percentage ?? 0),
+    },
+    {
+      key: "k3",
+      label: "Kluster 3 (Dewasa & Lansia)",
+      textColorClass: "text-emerald-800",
+      barColorClass: "bg-emerald-600",
+      count: sanitizeCount(sasaranSummary?.k3Count ?? 0),
+      percentage: sanitizePercentage(sasaranSummary?.k3Percentage ?? 0),
+    },
+  ];
 
   return (
     <div
@@ -253,6 +324,7 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
 
       {/* ── KARTU 3: Sasaran Individu (§3.6 & §3.12) ──────────────────── */}
       <div
+        ref={sasaranCardRef as React.RefObject<HTMLDivElement>}
         className="p-5 sm:p-6 rounded-2xl bg-white soft-shadow border border-gray-100/90 micro-hover magic-bento-hover flex flex-col justify-between"
         id="card-sasaran-individu"
       >
@@ -267,35 +339,47 @@ export function BerandaStatCards({ initialStats }: BerandaStatCardsProps) {
 
         {/* Breakdown Kluster 2 vs Kluster 3 (§3.6 & _Spesifik/Bidan_Dashboard.md §3.1.2) */}
         <div className="flex-1 flex flex-col justify-center space-y-2.5 sm:space-y-3 py-1">
-          <div>
-            <div className="flex justify-between text-[11px] sm:text-xs font-bold text-gray-800 mb-1">
-              <span>Kluster 2 (Ibu & Anak)</span>
-              <span className="text-primary font-extrabold">
-                {sasaranSummary.k2Count} jiwa ({sasaranSummary.k2Percentage}%)
-              </span>
-            </div>
-            <div className="w-full bg-gray-100 rounded-full h-1.5 sm:h-2 overflow-hidden">
-              <div
-                className="bg-primary h-1.5 sm:h-2 rounded-full transition-all duration-700 ease-in-out"
-                style={{ width: `${sasaranSummary.k2Percentage}%` }}
-              />
-            </div>
-          </div>
+          {sasaranRows.map((row) => {
+            const barWidth = Number((row.percentage * effectiveSasaranProgress).toFixed(2));
+            const targetCountText = formatAnimatedStatNumber(row.count, 1);
+            const targetPercentageText = formatAnimatedStatNumber(row.percentage, 1);
+            const displayedCount = formatAnimatedStatNumber(row.count, effectiveSasaranProgress);
+            const displayedPercentage = formatAnimatedStatNumber(
+              row.percentage,
+              effectiveSasaranProgress
+            );
 
-          <div>
-            <div className="flex justify-between text-[11px] sm:text-xs font-bold text-gray-800 mb-1">
-              <span>Kluster 3 (Dewasa & Lansia)</span>
-              <span className="text-emerald-800 font-extrabold">
-                {sasaranSummary.k3Count} jiwa ({sasaranSummary.k3Percentage}%)
-              </span>
-            </div>
-            <div className="w-full bg-gray-100 rounded-full h-1.5 sm:h-2 overflow-hidden">
-              <div
-                className="bg-emerald-600 h-1.5 sm:h-2 rounded-full transition-all duration-700 ease-in-out"
-                style={{ width: `${sasaranSummary.k3Percentage}%` }}
-              />
-            </div>
-          </div>
+            return (
+              <div key={row.key}>
+                <div className="flex justify-between text-[11px] sm:text-xs font-bold text-gray-800 mb-1">
+                  <span>{row.label}</span>
+                  <span className={`${row.textColorClass} font-extrabold`}>
+                    <span className="tabular-nums" aria-label={targetCountText}>
+                      {displayedCount}
+                    </span>{" "}
+                    jiwa (
+                    <span className="tabular-nums" aria-label={targetPercentageText}>
+                      {displayedPercentage}
+                    </span>
+                    %)
+                  </span>
+                </div>
+                <div
+                  className="w-full bg-gray-100 rounded-full h-1.5 sm:h-2 overflow-hidden"
+                  role="progressbar"
+                  aria-label={`Persentase ${row.label}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Number(row.percentage.toFixed(1))}
+                >
+                  <div
+                    className={`${row.barColorClass} h-1.5 sm:h-2 rounded-full`}
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

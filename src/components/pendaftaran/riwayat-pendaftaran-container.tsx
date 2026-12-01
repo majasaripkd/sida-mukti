@@ -381,6 +381,174 @@ const BACKGROUND_POLLING_INTERVAL_MS = 20000;
 const MAX_BACKOFF_MS = 30000;
 const SILENT_POLL_ERROR_THRESHOLD = 3;
 
+export const RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS = 10_000;
+
+export const RIWAYAT_HISTORY_ERROR_MESSAGES = {
+  UNAUTHENTICATED:
+    "Sesi login Anda telah berakhir. Silakan muat ulang halaman atau masuk kembali.",
+  FORBIDDEN:
+    "Sesi aktif di browser saat ini bukan akun Meja Pendaftaran. Silakan gunakan tombol Keluar di kanan atas lalu masuk kembali sebagai Meja Pendaftaran.",
+  SERVER_ERROR_TODAY:
+    "Data Antrean Hari Ini belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
+  SERVER_ERROR_ARCHIVE:
+    "Data Arsip Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
+  GATEWAY_UNAVAILABLE:
+    "Server sedang sibuk atau dalam proses pemulihan. Sistem akan mencoba memuat ulang secara otomatis.",
+  FALLBACK_TODAY:
+    "Data Antrean Hari Ini belum dapat dimuat saat ini. Silakan coba tekan tombol Muat Ulang.",
+  FALLBACK_ARCHIVE:
+    "Data Arsip Pendaftaran belum dapat dimuat saat ini. Silakan coba tekan tombol Muat Ulang.",
+} as const;
+
+export interface HistoryErrorPayload {
+  code?: unknown;
+  error?: unknown;
+  message?: unknown;
+}
+
+export interface MappedHistoryError {
+  message: string;
+  errorKey: string;
+}
+
+export class RegistrationHistoryHttpError extends Error {
+  readonly status: number;
+  readonly errorKey: string;
+
+  constructor(status: number, message: string, errorKey: string) {
+    super(message);
+    this.name = "RegistrationHistoryHttpError";
+    this.status = status;
+    this.errorKey = errorKey;
+  }
+}
+
+/**
+ * Memetakan respons HTTP gagal dari endpoint riwayat antrean ke pesan ramah bahasa Indonesia.
+ */
+export function mapRegistrationHistoryHttpError(
+  status: number,
+  payload: unknown,
+  scope: "today" | "archive" = "today",
+): MappedHistoryError {
+  const record =
+    payload && typeof payload === "object"
+      ? (payload as HistoryErrorPayload)
+      : null;
+  const code =
+    typeof record?.code === "string" ? record.code.trim().toUpperCase() : "";
+
+  if (status === 401 || code === "UNAUTHENTICATED") {
+    return {
+      message: RIWAYAT_HISTORY_ERROR_MESSAGES.UNAUTHENTICATED,
+      errorKey: "http:401",
+    };
+  }
+
+  if (status === 403 || code === "FORBIDDEN") {
+    return {
+      message: RIWAYAT_HISTORY_ERROR_MESSAGES.FORBIDDEN,
+      errorKey: "http:403",
+    };
+  }
+
+  if (status === 502 || status === 503 || status === 504) {
+    return {
+      message: RIWAYAT_HISTORY_ERROR_MESSAGES.GATEWAY_UNAVAILABLE,
+      errorKey: "http:gateway",
+    };
+  }
+
+  if (status === 500 || code === "INTERNAL_ERROR") {
+    return {
+      message:
+        scope === "archive"
+          ? RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_ARCHIVE
+          : RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_TODAY,
+      errorKey: `http:500:${scope}`,
+    };
+  }
+
+  const backendMessage = extractResponseErrorMessage(payload, "").trim();
+  if (backendMessage.length > 0) {
+    return {
+      message: backendMessage,
+      errorKey: `http:${status}:business:${backendMessage}`,
+    };
+  }
+
+  return {
+    message:
+      scope === "archive"
+        ? RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_ARCHIVE
+        : RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
+    errorKey: `http:${status}:fallback:${scope}`,
+  };
+}
+
+/**
+ * Mengubah exception di sisi klien (HTTP terpetakan maupun error jaringan/timeout)
+ * menjadi pesan siap tampil beserta kunci identitas error untuk anti-spam polling.
+ */
+export function resolveHistoryClientError(
+  err: unknown,
+  fallbackMessage: string,
+  context: string,
+): MappedHistoryError {
+  if (err instanceof RegistrationHistoryHttpError) {
+    console.warn(`[${context}]`, err);
+    return {
+      message: err.message,
+      errorKey: err.errorKey,
+    };
+  }
+
+  const friendlyMessage = getFriendlyErrorMessage(err, fallbackMessage, context);
+  return {
+    message: friendlyMessage,
+    errorKey: `client:${friendlyMessage}`,
+  };
+}
+
+export interface PollErrorToastDecisionInput {
+  isBackgroundPoll: boolean;
+  forceOnReconnect: boolean;
+  consecutiveErrorCount: number;
+  silentThreshold: number;
+  lastNotifiedErrorKey: string | null;
+  nextErrorKey: string;
+}
+
+/**
+ * Menentukan apakah toast error perlu dimunculkan atau ditekan untuk mencegah spam polling.
+ */
+export function shouldTriggerPollingErrorToast(
+  input: PollErrorToastDecisionInput,
+): boolean {
+  const {
+    isBackgroundPoll,
+    forceOnReconnect,
+    consecutiveErrorCount,
+    silentThreshold,
+    lastNotifiedErrorKey,
+    nextErrorKey,
+  } = input;
+
+  if (!isBackgroundPoll || forceOnReconnect) {
+    return true;
+  }
+
+  if (lastNotifiedErrorKey !== null && lastNotifiedErrorKey !== nextErrorKey) {
+    return true;
+  }
+
+  if (lastNotifiedErrorKey === nextErrorKey) {
+    return false;
+  }
+
+  return consecutiveErrorCount >= silentThreshold;
+}
+
 export function RiwayatPendaftaranContainer() {
   const [activeTab, setActiveTab] =
     useState<RiwayatPendaftaranTabId>("antrean-hari-ini");
@@ -395,7 +563,12 @@ export function RiwayatPendaftaranContainer() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isArchiveLoading, setIsArchiveLoading] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<{
+    id: number;
+    message: string;
+    errorKey: string;
+  } | null>(null);
+  const [isToastPaused, setIsToastPaused] = useState<boolean>(false);
   const [pendingRecallId, setPendingRecallId] = useState<string | null>(null);
 
   // Search & Filter State (§1.2, §12.1)
@@ -427,6 +600,87 @@ export function RiwayatPendaftaranContainer() {
   const isMountedRef = useRef<boolean>(true);
   const inFlightDataRef = useRef<boolean>(false);
   const consecutiveErrorCountRef = useRef<number>(0);
+
+  // State & refs kontrol floating toast error + anti-spam polling
+  const toastSeqRef = useRef<number>(0);
+  const activeToastIdRef = useRef<number | null>(null);
+  const lastPollErrorKeyRef = useRef<string | null>(null);
+  const forceNotifyOnOnlineRef = useRef<boolean>(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastRemainingMsRef = useRef<number>(RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS);
+  const toastStartedAtRef = useRef<number | null>(null);
+  const lastToastTouchAtRef = useRef<number>(0);
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissErrorToast = useCallback(() => {
+    clearToastTimer();
+    activeToastIdRef.current = null;
+    toastStartedAtRef.current = null;
+    toastRemainingMsRef.current = RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS;
+    setIsToastPaused(false);
+    setErrorToast(null);
+  }, [clearToastTimer]);
+
+  const presentErrorToast = useCallback(
+    (message: string, errorKey: string) => {
+      clearToastTimer();
+      toastStartedAtRef.current = null;
+      toastRemainingMsRef.current = RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS;
+      setIsToastPaused(false);
+      setErrorToast({
+        id: ++toastSeqRef.current,
+        message,
+        errorKey,
+      });
+    },
+    [clearToastTimer],
+  );
+
+  // Timer auto-dismiss 10 detik dengan fitur jeda saat hover / sentuh
+  useEffect(() => {
+    if (!errorToast) {
+      clearToastTimer();
+      activeToastIdRef.current = null;
+      toastStartedAtRef.current = null;
+      toastRemainingMsRef.current = RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS;
+      return;
+    }
+
+    if (activeToastIdRef.current !== errorToast.id) {
+      activeToastIdRef.current = errorToast.id;
+      toastRemainingMsRef.current = RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS;
+    }
+
+    if (isToastPaused) {
+      return;
+    }
+
+    const remaining = Math.max(0, toastRemainingMsRef.current);
+    toastStartedAtRef.current = Date.now();
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      toastStartedAtRef.current = null;
+      activeToastIdRef.current = null;
+      toastRemainingMsRef.current = RIWAYAT_ERROR_TOAST_AUTO_DISMISS_MS;
+      setIsToastPaused(false);
+      setErrorToast(null);
+    }, remaining);
+
+    return () => {
+      clearToastTimer();
+      if (toastStartedAtRef.current !== null) {
+        const elapsed = Date.now() - toastStartedAtRef.current;
+        toastRemainingMsRef.current = Math.max(0, toastRemainingMsRef.current - elapsed);
+        toastStartedAtRef.current = null;
+      }
+    };
+  }, [errorToast, isToastPaused, clearToastTimer]);
 
   // Modal Cetak Ulang Struk state (§13.3)
   const [cetakUlangModalOpen, setCetakUlangModalOpen] =
@@ -524,9 +778,16 @@ export function RiwayatPendaftaranContainer() {
           errorContext: "RiwayatPendaftaran.fetchToday",
         });
         if (!responseToday.ok) {
-          const errPayload = await readJsonSafely<{ message?: string; error?: string }>(responseToday);
-          throw new Error(
-            extractResponseErrorMessage(errPayload, "Gagal memuat antrean hari berjalan."),
+          const errPayload = await readJsonSafely<HistoryErrorPayload>(responseToday);
+          const mappedError = mapRegistrationHistoryHttpError(
+            responseToday.status,
+            errPayload,
+            "today",
+          );
+          throw new RegistrationHistoryHttpError(
+            responseToday.status,
+            mappedError.message,
+            mappedError.errorKey,
           );
         }
         const dataToday = (await responseToday.json()) as QueueDeskEntry[];
@@ -564,7 +825,11 @@ export function RiwayatPendaftaranContainer() {
 
         consecutiveErrorCountRef.current = 0;
         backoffRef.current = POLLING_INTERVAL_MS;
-        setErrorMessage(null);
+        forceNotifyOnOnlineRef.current = false;
+        if (activeTabRef.current !== "arsip-pendaftaran") {
+          lastPollErrorKeyRef.current = null;
+          dismissErrorToast();
+        }
       } catch (err) {
         if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
@@ -576,16 +841,30 @@ export function RiwayatPendaftaranContainer() {
           MAX_BACKOFF_MS,
         );
 
-        const friendlyMsg = getFriendlyErrorMessage(
+        const resolvedError = resolveHistoryClientError(
           err,
-          "Terjadi gangguan koneksi saat sinkronisasi data.",
+          RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
           "RiwayatPendaftaran.fetchData",
         );
 
-        // Jangan langsung tampilkan banner merah pada 1x gagal polling latar belakang;
-        // pertahankan data terakhir di layar sampai beberapa kali gagal berturut-turut atau manual refresh.
-        if (!isBackgroundPoll || consecutiveErrorCountRef.current >= SILENT_POLL_ERROR_THRESHOLD) {
-          setErrorMessage(friendlyMsg);
+        const shouldShowToast = shouldTriggerPollingErrorToast({
+          isBackgroundPoll,
+          forceOnReconnect: forceNotifyOnOnlineRef.current,
+          consecutiveErrorCount: consecutiveErrorCountRef.current,
+          silentThreshold: SILENT_POLL_ERROR_THRESHOLD,
+          lastNotifiedErrorKey: lastPollErrorKeyRef.current,
+          nextErrorKey: resolvedError.errorKey,
+        });
+
+        if (forceNotifyOnOnlineRef.current) {
+          forceNotifyOnOnlineRef.current = false;
+        }
+
+        // Jangan langsung tampilkan notifikasi pada 1x gagal polling latar belakang
+        // maupun mengulang toast untuk error yang sama persis selama polling berlangsung.
+        if (shouldShowToast) {
+          lastPollErrorKeyRef.current = resolvedError.errorKey;
+          presentErrorToast(resolvedError.message, resolvedError.errorKey);
         }
       } finally {
         if (dataAbortControllerRef.current === controller) {
@@ -598,7 +877,7 @@ export function RiwayatPendaftaranContainer() {
         }
       }
     },
-    []
+    [dismissErrorToast, presentErrorToast]
   );
 
   // Fetch data arsip pendaftaran dengan filter khusus (§8.1, §8.2, §8.3)
@@ -634,9 +913,16 @@ export function RiwayatPendaftaranContainer() {
           }
         );
         if (!responseArchive.ok) {
-          const errPayload = await readJsonSafely<{ message?: string; error?: string }>(responseArchive);
-          throw new Error(
-            extractResponseErrorMessage(errPayload, "Gagal memuat arsip pendaftaran."),
+          const errPayload = await readJsonSafely<HistoryErrorPayload>(responseArchive);
+          const mappedError = mapRegistrationHistoryHttpError(
+            responseArchive.status,
+            errPayload,
+            "archive",
+          );
+          throw new RegistrationHistoryHttpError(
+            responseArchive.status,
+            mappedError.message,
+            mappedError.errorKey,
           );
         }
         const dataArchive = (await responseArchive.json()) as QueueDeskEntry[];
@@ -644,7 +930,9 @@ export function RiwayatPendaftaranContainer() {
         // Hanya request sequence terbaru yang diizinkan memperbarui state
         if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
           setArchiveQueues(dataArchive);
-          setErrorMessage(null);
+          forceNotifyOnOnlineRef.current = false;
+          lastPollErrorKeyRef.current = null;
+          dismissErrorToast();
         }
       } catch (err) {
         // Abaikan AbortError karena request sengaja dibatalkan saat filter berubah
@@ -652,13 +940,13 @@ export function RiwayatPendaftaranContainer() {
           return;
         }
         if (currentRequestId === archiveRequestIdRef.current) {
-          setErrorMessage(
-            getFriendlyErrorMessage(
-              err,
-              "Terjadi kesalahan saat memuat arsip pendaftaran.",
-              "RiwayatPendaftaran.fetchArchiveData",
-            ),
+          const resolvedError = resolveHistoryClientError(
+            err,
+            RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_ARCHIVE,
+            "RiwayatPendaftaran.fetchArchiveData",
           );
+          lastPollErrorKeyRef.current = resolvedError.errorKey;
+          presentErrorToast(resolvedError.message, resolvedError.errorKey);
         }
       } finally {
         if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
@@ -674,6 +962,8 @@ export function RiwayatPendaftaranContainer() {
       arsipTanggalSampai,
       arsipSasaran,
       arsipPeriodeFilter,
+      dismissErrorToast,
+      presentErrorToast,
     ]
   );
 
@@ -742,6 +1032,8 @@ export function RiwayatPendaftaranContainer() {
       if (!isMountedRef.current) return;
       consecutiveErrorCountRef.current = 0;
       backoffRef.current = POLLING_INTERVAL_MS;
+      lastPollErrorKeyRef.current = null;
+      forceNotifyOnOnlineRef.current = true;
       clearPollTimer();
       void fetchData(false, true).then(() => {
         if (isMountedRef.current) {
@@ -932,21 +1224,33 @@ export function RiwayatPendaftaranContainer() {
         method: "POST",
         errorContext: "RiwayatPendaftaran.handleRecall",
       });
-      const payload = await readJsonSafely<{ message?: string; error?: string }>(response);
+      const payload = await readJsonSafely<HistoryErrorPayload>(response);
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403 || response.status >= 500) {
+          const mappedError = mapRegistrationHistoryHttpError(
+            response.status,
+            payload,
+            "today",
+          );
+          throw new RegistrationHistoryHttpError(
+            response.status,
+            mappedError.message,
+            mappedError.errorKey,
+          );
+        }
         throw new Error(
           extractResponseErrorMessage(payload, "Antrean tidak dapat dipanggil ulang."),
         );
       }
       await fetchData(true);
     } catch (err) {
-      setErrorMessage(
-        getFriendlyErrorMessage(
-          err,
-          "Antrean tidak dapat dipanggil ulang.",
-          "RiwayatPendaftaran.handleRecall",
-        ),
+      const resolvedError = resolveHistoryClientError(
+        err,
+        "Antrean tidak dapat dipanggil ulang.",
+        "RiwayatPendaftaran.handleRecall",
       );
+      lastPollErrorKeyRef.current = resolvedError.errorKey;
+      presentErrorToast(resolvedError.message, resolvedError.errorKey);
     } finally {
       setPendingRecallId(null);
     }
@@ -1014,6 +1318,9 @@ export function RiwayatPendaftaranContainer() {
           setActiveTab(id as RiwayatPendaftaranTabId);
           setStatusFilter("ALL");
           setSortOrder("nomor");
+          lastPollErrorKeyRef.current = null;
+          forceNotifyOnOnlineRef.current = false;
+          dismissErrorToast();
         }}
         tabs={tabsWithBadges}
       />
@@ -1388,17 +1695,6 @@ export function RiwayatPendaftaranContainer() {
           </div>
         )}
       </div>
-
-      {/* Pesan Kesalahan / Alert Sinkronisasi */}
-      {errorMessage && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-          <AlertCircle size={16} />
-          <span>{errorMessage}</span>
-        </div>
-      )}
 
       {/* Loading Indicator Awal (Skeleton Shimmer Bertahap) */}
       {isLoading && (
@@ -1935,6 +2231,58 @@ export function RiwayatPendaftaranContainer() {
                 Tutup
               </Button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ─── FLOATING TOAST NOTIFIKASI ERROR (Pojok Kanan Bawah, Auto-Dismiss 10 Detik) ─── */}
+      {mounted && errorToast && createPortal(
+        <div
+          id="riwayat-pendaftaran-error-toast"
+          role="alert"
+          aria-live="polite"
+          aria-atomic="true"
+          onMouseEnter={() => {
+            if (Date.now() - lastToastTouchAtRef.current < 800) return;
+            setIsToastPaused(true);
+          }}
+          onMouseLeave={() => setIsToastPaused(false)}
+          onTouchStart={() => {
+            lastToastTouchAtRef.current = Date.now();
+            setIsToastPaused(true);
+          }}
+          onTouchEnd={() => {
+            lastToastTouchAtRef.current = Date.now();
+            setIsToastPaused(false);
+          }}
+          onTouchCancel={() => setIsToastPaused(false)}
+          onFocus={() => setIsToastPaused(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsToastPaused(false);
+            }
+          }}
+          className="fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-6 sm:w-[24rem] md:bottom-6 z-[45] max-w-[calc(100vw-1.5rem)] animate-in fade-in slide-in-from-bottom-4 zoom-in-95 duration-300"
+        >
+          <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50/95 backdrop-blur-md p-3.5 sm:p-4 text-red-900 shadow-xl ring-1 ring-red-900/5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-red-200/80 bg-red-100/80 text-red-600">
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-xs sm:text-[13px] font-medium leading-relaxed text-red-900 break-words">
+                {errorToast.message}
+              </p>
+            </div>
+            <button
+              type="button"
+              id="btn-tutup-error-toast-riwayat"
+              onClick={dismissErrorToast}
+              aria-label="Tutup notifikasi"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-red-700/80 transition-colors hover:bg-red-100 hover:text-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         </div>,
         document.body

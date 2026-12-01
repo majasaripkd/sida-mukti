@@ -29,6 +29,15 @@ const runtimeCaching = [
   ),
 ];
 
+const noindexRoutes = [
+  "/login",
+  "/public-display",
+  "/bidan/:path*",
+  "/meja-pendaftaran/:path*",
+  "/meja-kluster-2/:path*",
+  "/meja-kluster-3/:path*",
+];
+
 const nextConfig = {
   turbopack: {},
   env: {
@@ -49,6 +58,15 @@ const nextConfig = {
           },
         ],
       },
+      ...noindexRoutes.map((source) => ({
+        source,
+        headers: [
+          {
+            key: "X-Robots-Tag",
+            value: "noindex, nofollow",
+          },
+        ],
+      })),
       {
         source: "/:path*",
         headers: [

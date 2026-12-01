@@ -1,7 +1,11 @@
 {
+  "id": "/",
   "name": "SIPM",
   "short_name": "SIPM",
+  "description": "Sistem Informasi Posyandu (SIPM) Posyandu Sida Mukti — layanan kesehatan terpadu Integrasi Layanan Primer (ILP) PKD Desa Majasari, Kec. Bukateja, Kab. Purbalingga.",
+  "lang": "id",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",

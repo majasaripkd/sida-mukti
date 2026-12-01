@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Users,
   Plus,
@@ -110,9 +110,11 @@ function getMemberCardColSpan(totalCount: number, index: number): string {
   return "col-span-1 sm:col-span-3 lg:col-span-2";
 }
 
+const EMPTY_STRUKTUR_GROUPS: KelompokOrganisasiGroup[] = [];
+
 export function StrukturOrganisasiTab({
-  initialPkdGroups = [],
-  initialFkdGroups = [],
+  initialPkdGroups = EMPTY_STRUKTUR_GROUPS,
+  initialFkdGroups = EMPTY_STRUKTUR_GROUPS,
   bidanProfile: propBidanProfile,
 }: StrukturOrganisasiTabProps) {
   const [activeKategori, setActiveKategori] = useState<KategoriOrganisasi>("PKD");
@@ -124,6 +126,7 @@ export function StrukturOrganisasiTab({
   const [bidanProfile, setBidanProfile] = useState<BidanWithDerived | null>(propBidanProfile || null);
   const [isLoaded, setIsLoaded] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const hasLoadedInitialRef = useRef(false);
 
   // Notification (Error only)
   const [notification, setNotification] = useState<{
@@ -158,6 +161,8 @@ export function StrukturOrganisasiTab({
   // Modal New Group state
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
+  const [groupModalError, setGroupModalError] = useState<string | null>(null);
+  const [isAddingGroup, setIsAddingGroup] = useState(false);
 
   // Modal Delete Group state
   const [deletingGroupIdx, setDeletingGroupIdx] = useState<number | null>(null);
@@ -192,48 +197,60 @@ export function StrukturOrganisasiTab({
     }));
   };
 
-  // Initial load
+  // Initial load (dijaga hasLoadedInitialRef agar re-render parent dari revalidatePath tidak menimpa state lokal)
   useEffect(() => {
+    if (hasLoadedInitialRef.current) return;
+    let isCancelled = false;
+
     async function loadData() {
       try {
-        if (initialPkdGroups.length > 0) {
-          setPkdGroups(convertToDraft(initialPkdGroups));
-        } else {
-          const res = await getStrukturOrganisasiGroupedAction("PKD");
-          if (res.success && res.data) {
-            setPkdGroups(convertToDraft(res.data));
-          }
+        const [pkdResult, fkdResult, profileResult] = await Promise.all([
+          initialPkdGroups.length > 0
+            ? Promise.resolve({ success: true, data: initialPkdGroups })
+            : getStrukturOrganisasiGroupedAction("PKD"),
+          initialFkdGroups.length > 0
+            ? Promise.resolve({ success: true, data: initialFkdGroups })
+            : getStrukturOrganisasiGroupedAction("FKD"),
+          propBidanProfile
+            ? Promise.resolve({ success: true, data: propBidanProfile })
+            : getBidanProfileAction(),
+        ]);
+
+        if (isCancelled) return;
+
+        if (pkdResult.success && pkdResult.data) {
+          setPkdGroups(convertToDraft(pkdResult.data));
+        }
+        if (fkdResult.success && fkdResult.data) {
+          setFkdGroups(convertToDraft(fkdResult.data));
+        }
+        if (profileResult.success && profileResult.data) {
+          setBidanProfile(profileResult.data);
         }
 
-        if (initialFkdGroups.length > 0) {
-          setFkdGroups(convertToDraft(initialFkdGroups));
-        } else {
-          const res = await getStrukturOrganisasiGroupedAction("FKD");
-          if (res.success && res.data) {
-            setFkdGroups(convertToDraft(res.data));
-          }
-        }
-
-        if (!propBidanProfile) {
-          const pRes = await getBidanProfileAction();
-          if (pRes.success && pRes.data) {
-            setBidanProfile(pRes.data);
-          }
-        }
+        hasLoadedInitialRef.current = true;
       } catch (err) {
-        console.error("Failed to load initial struktur:", err);
+        if (!isCancelled) {
+          console.error("Failed to load initial struktur:", err);
+        }
       } finally {
-        setIsLoaded(true);
+        if (!isCancelled) {
+          setIsLoaded(true);
+        }
       }
     }
 
-    loadData();
-  }, [initialPkdGroups, initialFkdGroups]);
+    void loadData();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [initialPkdGroups, initialFkdGroups, propBidanProfile]);
 
   // Current active groups based on selected category
   const currentGroups = activeKategori === "PKD" ? pkdGroups : fkdGroups;
-  const setCurrentGroups = (newGroups: DraftGroup[]) => {
-    if (activeKategori === "PKD") {
+  const setGroupsForKategori = (kategori: KategoriOrganisasi, newGroups: DraftGroup[]) => {
+    if (kategori === "PKD") {
       setPkdGroups(newGroups);
     } else {
       setFkdGroups(newGroups);
@@ -250,13 +267,16 @@ export function StrukturOrganisasiTab({
 
   // ─── Persistence Helper ───────────────────────────────────────────────────
 
-  const persistGroups = async (groupsToSave: DraftGroup[]): Promise<boolean> => {
+  const persistGroups = async (
+    groupsToSave: DraftGroup[],
+    targetKategori: KategoriOrganisasi = activeKategori,
+  ): Promise<boolean> => {
     try {
       const payloadGroups = groupsToSave.map((g, gIdx) => ({
         kelompok_pokja: g.kelompok_pokja.trim(),
         urutan_kelompok: gIdx + 1,
         anggota: g.anggota.map((m, mIdx) => ({
-          kategori_organisasi: activeKategori,
+          kategori_organisasi: targetKategori,
           kelompok_pokja: g.kelompok_pokja.trim(),
           nama_anggota: m.nama_anggota.trim(),
           jabatan: m.jabatan.trim(),
@@ -268,9 +288,9 @@ export function StrukturOrganisasiTab({
         })),
       }));
 
-      const res = await saveStrukturOrganisasiBatchAction(activeKategori, payloadGroups);
+      const res = await saveStrukturOrganisasiBatchAction(targetKategori, payloadGroups);
       if (res.success && res.data) {
-        setCurrentGroups(convertToDraft(res.data));
+        setGroupsForKategori(targetKategori, convertToDraft(res.data));
         return true;
       } else {
         setNotification({
@@ -292,30 +312,66 @@ export function StrukturOrganisasiTab({
     }
   };
 
+  const commitOptimisticGroups = async (
+    targetKategori: KategoriOrganisasi,
+    previousGroups: DraftGroup[],
+    updated: DraftGroup[],
+  ): Promise<boolean> => {
+    setGroupsForKategori(targetKategori, updated);
+    const saved = await persistGroups(updated, targetKategori);
+    if (!saved) {
+      setGroupsForKategori(targetKategori, previousGroups);
+      return false;
+    }
+    return true;
+  };
+
   // ─── Group Manipulation Handlers ──────────────────────────────────────────
+
+  const handleOpenGroupModal = () => {
+    setGroupModalError(null);
+    setNewGroupName("");
+    setIsGroupModalOpen(true);
+  };
 
   const handleAddGroup = async () => {
     const trimmed = newGroupName.trim();
-    if (!trimmed) return;
+    if (!trimmed || isAddingGroup) return;
+
+    const targetKategori = activeKategori;
+    const previousGroups = targetKategori === "PKD" ? pkdGroups : fkdGroups;
+
+    const isDuplicate = previousGroups.some(
+      (g) => g.kelompok_pokja.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (isDuplicate) {
+      setGroupModalError(`Kelompok "${trimmed}" sudah ada di ${targetKategori}.`);
+      return;
+    }
 
     const newGroup: DraftGroup = {
       tempId: `grp-new-${Date.now()}`,
       kelompok_pokja: trimmed,
-      urutan_kelompok: currentGroups.length + 1,
+      urutan_kelompok: previousGroups.length + 1,
       anggota: [],
     };
 
-    const updated = [...currentGroups, newGroup];
-    setCurrentGroups(updated);
-    setNewGroupName("");
-    setIsGroupModalOpen(false);
+    const updated = [...previousGroups, newGroup];
+    setGroupModalError(null);
+    setIsAddingGroup(true);
 
-    // Autosave ke database
-    await persistGroups(updated);
+    try {
+      const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      setIsGroupModalOpen(false);
+      if (!saved) return;
 
-    setMemberActionFeedback({
-      title: "Kelompok baru telah ditambahkan",
-    });
+      setNewGroupName("");
+      setMemberActionFeedback({
+        title: "Kelompok baru telah ditambahkan",
+      });
+    } finally {
+      setIsAddingGroup(false);
+    }
   };
 
   const handleDeleteGroup = (groupIdx: number) => {
@@ -328,18 +384,20 @@ export function StrukturOrganisasiTab({
       return;
     }
 
+    const targetKategori = activeKategori;
+    const previousGroups = currentGroups;
+
     setIsDeletingGroup(true);
     try {
-      const updated = currentGroups.filter((_, idx) => idx !== deletingGroupIdx);
+      const updated = previousGroups.filter((_, idx) => idx !== deletingGroupIdx);
       // Re-index urutan_kelompok
       updated.forEach((g, idx) => {
         g.urutan_kelompok = idx + 1;
       });
-      setCurrentGroups(updated);
       setDeletingGroupIdx(null);
 
-      // Simpan permanen ke database
-      await persistGroups(updated);
+      const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      if (!saved) return;
 
       setMemberActionFeedback({
         title: "Data berhasil dihapus",
@@ -354,7 +412,9 @@ export function StrukturOrganisasiTab({
     const targetIdx = direction === "up" ? groupIdx - 1 : groupIdx + 1;
     if (targetIdx < 0 || targetIdx >= currentGroups.length) return;
 
-    const updated = [...currentGroups];
+    const targetKategori = activeKategori;
+    const previousGroups = currentGroups;
+    const updated = [...previousGroups];
     const temp = updated[groupIdx]!;
     updated[groupIdx] = updated[targetIdx]!;
     updated[targetIdx] = temp;
@@ -363,11 +423,7 @@ export function StrukturOrganisasiTab({
       g.urutan_kelompok = idx + 1;
     });
 
-    // Optimistic UI update
-    setCurrentGroups(updated);
-
-    // Autosave ke database
-    await persistGroups(updated);
+    await commitOptimisticGroups(targetKategori, previousGroups, updated);
   };
 
   // ─── Member Manipulation Handlers ─────────────────────────────────────────
@@ -417,10 +473,12 @@ export function StrukturOrganisasiTab({
   const handleConfirmDeleteMember = async () => {
     if (!deletingMember) return;
     const { groupIdx, memberIdx } = deletingMember;
+    const targetKategori = activeKategori;
+    const previousGroups = currentGroups;
 
     setIsDeletingMember(true);
     try {
-      const updated = [...currentGroups];
+      const updated = [...previousGroups];
       const group = { ...updated[groupIdx]! };
       group.anggota = group.anggota.filter((_, idx) => idx !== memberIdx);
       group.anggota.forEach((m, idx) => {
@@ -428,11 +486,10 @@ export function StrukturOrganisasiTab({
       });
       updated[groupIdx] = group;
 
-      setCurrentGroups(updated);
       setDeletingMember(null);
 
-      // Simpan permanen ke database
-      await persistGroups(updated);
+      const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      if (!saved) return;
 
       setMemberActionFeedback({
         title: "Data berhasil dihapus",
@@ -454,7 +511,9 @@ export function StrukturOrganisasiTab({
     const targetIdx = direction === "up" ? memberIdx - 1 : memberIdx + 1;
     if (targetIdx < 0 || targetIdx >= group.anggota.length) return;
 
-    const updated = [...currentGroups];
+    const targetKategori = activeKategori;
+    const previousGroups = currentGroups;
+    const updated = [...previousGroups];
     const grp = { ...group };
     const members = [...grp.anggota];
     const temp = members[memberIdx]!;
@@ -467,11 +526,7 @@ export function StrukturOrganisasiTab({
     grp.anggota = members;
     updated[groupIdx] = grp;
 
-    // Optimistic UI update
-    setCurrentGroups(updated);
-
-    // Autosave ke database
-    await persistGroups(updated);
+    await commitOptimisticGroups(targetKategori, previousGroups, updated);
   };
 
   const handleSaveMemberModal = async () => {
@@ -529,13 +584,15 @@ export function StrukturOrganisasiTab({
     group.anggota = members;
     updated[editingGroupIdx] = group;
 
+    const targetKategori = activeKategori;
+    const previousGroups = currentGroups;
+
     setIsSavingMember(true);
     try {
-      setCurrentGroups(updated);
       setIsMemberModalOpen(false);
 
-      // Simpan permanen ke database
-      await persistGroups(updated);
+      const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      if (!saved) return;
 
       if (isEditing) {
         setMemberActionFeedback({
@@ -646,7 +703,7 @@ export function StrukturOrganisasiTab({
             <Button
               type="button"
               variant="default"
-              onClick={() => setIsGroupModalOpen(true)}
+              onClick={handleOpenGroupModal}
               className="text-xs h-8.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs shrink-0"
             >
               <Plus className="h-3.5 w-3.5 mr-1" />
@@ -754,7 +811,7 @@ export function StrukturOrganisasiTab({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setIsGroupModalOpen(true)}
+                onClick={handleOpenGroupModal}
                 className="mt-4 text-xs"
               >
                 <Plus className="h-4 w-4 mr-1 text-emerald-600" />
@@ -1026,7 +1083,11 @@ export function StrukturOrganisasiTab({
       {/* ── MODAL TAMBAH KELOMPOK BARU ── */}
       <Modal
         isOpen={isGroupModalOpen}
-        onClose={() => setIsGroupModalOpen(false)}
+        onClose={() => {
+          if (isAddingGroup) return;
+          setGroupModalError(null);
+          setIsGroupModalOpen(false);
+        }}
         title="Tambah Kelompok / Tingkatan Baru"
         size="sm"
         hideCloseButton={true}
@@ -1037,7 +1098,11 @@ export function StrukturOrganisasiTab({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setIsGroupModalOpen(false)}
+              disabled={isAddingGroup}
+              onClick={() => {
+                setGroupModalError(null);
+                setIsGroupModalOpen(false);
+              }}
             >
               Batal
             </Button>
@@ -1045,7 +1110,9 @@ export function StrukturOrganisasiTab({
               type="button"
               variant="default"
               onClick={handleAddGroup}
-              disabled={!newGroupName.trim()}
+              disabled={!newGroupName.trim() || isAddingGroup}
+              isLoading={isAddingGroup}
+              loadingLabel="Menyimpan..."
             >
               Tambahkan
             </Button>
@@ -1065,9 +1132,15 @@ export function StrukturOrganisasiTab({
                   : "Contoh: Pimpinan Inti / Pokja I - Upaya Kesehatan"
               }
               value={newGroupName}
-              onChange={(e) => setNewGroupName(e.target.value)}
+              onChange={(e) => {
+                setNewGroupName(e.target.value);
+                if (groupModalError) setGroupModalError(null);
+              }}
               autoFocus
             />
+            {groupModalError && (
+              <p className="text-xs text-red-600 font-medium mt-1.5">{groupModalError}</p>
+            )}
             <p className="text-[11px] text-gray-400 mt-1">
               Kelompok ini akan menjadi blok visual dalam diagram organisasi.
             </p>

@@ -531,6 +531,22 @@ model struktur_organisasi {
   @@map("struktur_organisasi")
 }
 
+// ─── struktur_organisasi_kelompok ────────────────────────────────────────────
+//
+// Tabel pendamping untuk menyimpan daftar kelompok/pokja organisasi (PKD & FKD)
+// beserta urutan tampilnya, termasuk kelompok yang masih kosong (0 anggota).
+model struktur_organisasi_kelompok {
+  id                  Int       @id @default(autoincrement())
+  kategori_organisasi String    @db.VarChar(20)
+  kelompok_pokja      String    @db.VarChar(100)
+  urutan_kelompok     Int       @default(1)
+  created_at          DateTime  @default(now())
+  updated_at          DateTime? @updatedAt
+
+  @@unique([kategori_organisasi, kelompok_pokja], map: "struktur_organisasi_kelompok_kategori_kelompok_key")
+  @@map("struktur_organisasi_kelompok")
+}
+
 // ─── riwayat_penugasan ───────────────────────────────────────────────────────
 //
 // `created_at` berfungsi ganda sebagai penanda waktu dan identitas formasi.

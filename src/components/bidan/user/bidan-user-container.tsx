@@ -46,15 +46,19 @@ interface BidanUserContainerProps {
   initialLogResult?: PaginatedLogResult;
 }
 
+const EMPTY_STRUKTUR_GROUPS: KelompokOrganisasiGroup[] = [];
+const EMPTY_FORMASI: PenugasanKaderItem[] = [];
+const EMPTY_AKUN_LIST: AkunModulItem[] = [];
+
 /**
  * BidanUserContainer — Container Antarmuka Terpadu (Single Page) Menu User
  */
 export function BidanUserContainer({
   initialKaderList,
-  initialPkdGroups = [],
-  initialFkdGroups = [],
-  initialFormasi = [],
-  initialAkunList = [],
+  initialPkdGroups = EMPTY_STRUKTUR_GROUPS,
+  initialFkdGroups = EMPTY_STRUKTUR_GROUPS,
+  initialFormasi = EMPTY_FORMASI,
+  initialAkunList = EMPTY_AKUN_LIST,
   initialBidanProfile = null,
   initialLogResult,
 }: BidanUserContainerProps) {

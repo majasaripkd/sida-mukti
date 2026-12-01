@@ -135,6 +135,7 @@ const existingPrisma = globalForPrisma.prisma;
 const isStale =
   Boolean(existingPrisma) &&
   (!("struktur_organisasi" in (existingPrisma as object)) ||
+   !("struktur_organisasi_kelompok" in (existingPrisma as object)) ||
    !("domisili" in ((existingPrisma as unknown as { master_warga?: { fields?: Record<string, unknown> } })?.master_warga?.fields || {})));
 
 if (isStale && existingPrisma) {

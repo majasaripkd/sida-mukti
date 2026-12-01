@@ -38,6 +38,72 @@ export interface KelompokOrganisasiGroup {
   anggota: StrukturOrganisasiItem[];
 }
 
+function mapRowToStrukturItem(r: {
+  id: number;
+  kategori_organisasi: string;
+  kelompok_pokja: string;
+  nama_anggota: string;
+  jabatan: string;
+  is_bidan: boolean;
+  urutan_tampil: number;
+  foto_profil: string | null;
+  nik: string | null;
+  no_hp: string | null;
+  created_at: Date;
+  updated_at: Date | null;
+}): StrukturOrganisasiItem {
+  return {
+    id: r.id,
+    kategori_organisasi: r.kategori_organisasi as "PKD" | "FKD",
+    kelompok_pokja: r.kelompok_pokja,
+    nama_anggota: r.nama_anggota,
+    jabatan: r.jabatan,
+    is_bidan: r.is_bidan,
+    urutan_tampil: r.urutan_tampil,
+    foto_profil: r.foto_profil,
+    nik: r.nik,
+    no_hp: r.no_hp,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+function buildGroupedStruktur(
+  orderedGroupNames: string[],
+  items: StrukturOrganisasiItem[],
+): KelompokOrganisasiGroup[] {
+  const groupMap = new Map<string, StrukturOrganisasiItem[]>();
+
+  for (const rawName of orderedGroupNames) {
+    const namaKelompok = rawName.trim();
+    if (namaKelompok && !groupMap.has(namaKelompok)) {
+      groupMap.set(namaKelompok, []);
+    }
+  }
+
+  // Fallback untuk data kelompok_pokja lama di struktur_organisasi yang belum tercatat di tabel pendamping
+  for (const item of items) {
+    const namaKelompok = item.kelompok_pokja.trim();
+    if (!groupMap.has(namaKelompok)) {
+      groupMap.set(namaKelompok, []);
+    }
+    groupMap.get(namaKelompok)!.push(item);
+  }
+
+  const groups: KelompokOrganisasiGroup[] = [];
+  let index = 1;
+  for (const [kelompok_pokja, anggota] of groupMap.entries()) {
+    anggota.sort((a, b) => a.urutan_tampil - b.urutan_tampil || a.id - b.id);
+    groups.push({
+      kelompok_pokja,
+      urutan_kelompok: index++,
+      anggota,
+    });
+  }
+
+  return groups;
+}
+
 // ─── Foto Profil Upload Handler ───────────────────────────────────────────────
 
 export async function saveUploadedFotoStruktur(
@@ -115,8 +181,11 @@ export async function ensureInitialStrukturData(): Promise<void> {
 
   ensureInitialPromise = (async () => {
     try {
-      const count = await prisma.struktur_organisasi.count();
-      if (count > 0) return;
+      const [memberCount, groupCount] = await Promise.all([
+        prisma.struktur_organisasi.count(),
+        prisma.struktur_organisasi_kelompok.count(),
+      ]);
+      if (memberCount > 0 || groupCount > 0) return;
 
       const bidan = await prisma.bidan.findFirst({
         orderBy: { id: "asc" },
@@ -483,8 +552,37 @@ export async function ensureInitialStrukturData(): Promise<void> {
         },
       ];
 
-      await prisma.struktur_organisasi.createMany({
-        data: [...pkdInitial, ...fkdInitial],
+      const allInitialMembers = [...pkdInitial, ...fkdInitial];
+      const initialGroups: {
+        kategori_organisasi: string;
+        kelompok_pokja: string;
+        urutan_kelompok: number;
+      }[] = [];
+      const orderCounter: Record<string, number> = { PKD: 0, FKD: 0 };
+      const seenGroupKeys = new Set<string>();
+
+      for (const item of allInitialMembers) {
+        const key = `${item.kategori_organisasi}:${item.kelompok_pokja}`;
+        if (!seenGroupKeys.has(key)) {
+          seenGroupKeys.add(key);
+          orderCounter[item.kategori_organisasi] =
+            (orderCounter[item.kategori_organisasi] || 0) + 1;
+          initialGroups.push({
+            kategori_organisasi: item.kategori_organisasi,
+            kelompok_pokja: item.kelompok_pokja,
+            urutan_kelompok: orderCounter[item.kategori_organisasi]!,
+          });
+        }
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.struktur_organisasi_kelompok.createMany({
+          data: initialGroups,
+          skipDuplicates: true,
+        });
+        await tx.struktur_organisasi.createMany({
+          data: allInitialMembers,
+        });
       });
     } catch (error) {
       console.error("Gagal melakukan inisialisasi awal data struktur organisasi:", error);
@@ -508,20 +606,7 @@ export async function getStrukturOrganisasiList(
     orderBy: [{ kelompok_pokja: "asc" }, { urutan_tampil: "asc" }, { id: "asc" }],
   });
 
-  const items: StrukturOrganisasiItem[] = rows.map((r) => ({
-    id: r.id,
-    kategori_organisasi: r.kategori_organisasi as "PKD" | "FKD",
-    kelompok_pokja: r.kelompok_pokja,
-    nama_anggota: r.nama_anggota,
-    jabatan: r.jabatan,
-    is_bidan: r.is_bidan,
-    urutan_tampil: r.urutan_tampil,
-    foto_profil: r.foto_profil,
-    nik: r.nik,
-    no_hp: r.no_hp,
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-  }));
+  const items: StrukturOrganisasiItem[] = rows.map(mapRowToStrukturItem);
 
   return overlayBidanProfile(items);
 }
@@ -531,30 +616,24 @@ export async function getStrukturOrganisasiList(
 export async function getStrukturOrganisasiGrouped(
   kategori: KategoriOrganisasi,
 ): Promise<KelompokOrganisasiGroup[]> {
-  const items = await getStrukturOrganisasiList(kategori);
+  await ensureInitialStrukturData();
 
-  // Group by kelompok_pokja preserving original order of appearance
-  const groupMap = new Map<string, StrukturOrganisasiItem[]>();
-  for (const item of items) {
-    if (!groupMap.has(item.kelompok_pokja)) {
-      groupMap.set(item.kelompok_pokja, []);
-    }
-    groupMap.get(item.kelompok_pokja)!.push(item);
-  }
+  const [kelompokRows, rows] = await Promise.all([
+    prisma.struktur_organisasi_kelompok.findMany({
+      where: { kategori_organisasi: kategori },
+      orderBy: [{ urutan_kelompok: "asc" }, { id: "asc" }],
+    }),
+    prisma.struktur_organisasi.findMany({
+      where: { kategori_organisasi: kategori },
+      orderBy: [{ kelompok_pokja: "asc" }, { urutan_tampil: "asc" }, { id: "asc" }],
+    }),
+  ]);
 
-  const groups: KelompokOrganisasiGroup[] = [];
-  let index = 1;
-  for (const [kelompok_pokja, anggota] of groupMap.entries()) {
-    // Sort anggota by urutan_tampil
-    anggota.sort((a, b) => a.urutan_tampil - b.urutan_tampil);
-    groups.push({
-      kelompok_pokja,
-      urutan_kelompok: index++,
-      anggota,
-    });
-  }
-
-  return groups;
+  const items = await overlayBidanProfile(rows.map(mapRowToStrukturItem));
+  return buildGroupedStruktur(
+    kelompokRows.map((g) => g.kelompok_pokja),
+    items,
+  );
 }
 
 // ─── Batch Save Dynamic Builder ───────────────────────────────────────────────
@@ -567,11 +646,48 @@ export async function saveStrukturOrganisasiBatch(
     anggota: AnggotaStrukturInput[];
   }[],
 ): Promise<KelompokOrganisasiGroup[]> {
+  // Urutkan kelompok sesuai urutan_kelompok secara stabil dan validasi keunikan nama
+  const orderedGroups = groups
+    .map((g, idx) => ({
+      kelompok_pokja: g.kelompok_pokja.trim(),
+      urutan_kelompok: g.urutan_kelompok ?? idx + 1,
+      anggota: g.anggota,
+      originalIdx: idx,
+    }))
+    .sort(
+      (a, b) => a.urutan_kelompok - b.urutan_kelompok || a.originalIdx - b.originalIdx,
+    );
+
+  const seenNames = new Set<string>();
+  for (const g of orderedGroups) {
+    if (!g.kelompok_pokja) {
+      throw new Error("Nama kelompok tidak boleh kosong.");
+    }
+    if (seenNames.has(g.kelompok_pokja)) {
+      throw new Error(`Nama kelompok "${g.kelompok_pokja}" duplikat pada kategori ${kategori}.`);
+    }
+    seenNames.add(g.kelompok_pokja);
+  }
+
   return await prisma.$transaction(async (tx) => {
-    // Delete all existing members for this category
+    // Delete all existing groups & members for this category
+    await tx.struktur_organisasi_kelompok.deleteMany({
+      where: { kategori_organisasi: kategori },
+    });
     await tx.struktur_organisasi.deleteMany({
       where: { kategori_organisasi: kategori },
     });
+
+    // Persist all groups (including groups with anggota: [])
+    if (orderedGroups.length > 0) {
+      await tx.struktur_organisasi_kelompok.createMany({
+        data: orderedGroups.map((g, gIdx) => ({
+          kategori_organisasi: kategori,
+          kelompok_pokja: g.kelompok_pokja,
+          urutan_kelompok: gIdx + 1,
+        })),
+      });
+    }
 
     // Prepare insert rows
     const insertData: {
@@ -592,12 +708,12 @@ export async function saveStrukturOrganisasiBatch(
       select: { nama_bidan: true, foto_profil: true },
     });
 
-    for (const group of groups) {
+    for (const group of orderedGroups) {
       group.anggota.forEach((member, mIdx) => {
         const isBidan = Boolean(member.is_bidan);
         insertData.push({
           kategori_organisasi: kategori,
-          kelompok_pokja: group.kelompok_pokja.trim(),
+          kelompok_pokja: group.kelompok_pokja,
           nama_anggota: isBidan && bidan ? bidan.nama_bidan : member.nama_anggota.trim(),
           jabatan: member.jabatan.trim(),
           is_bidan: isBidan,
@@ -621,46 +737,10 @@ export async function saveStrukturOrganisasiBatch(
       orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
     });
 
-    const items: StrukturOrganisasiItem[] = updatedRows.map((r) => ({
-      id: r.id,
-      kategori_organisasi: r.kategori_organisasi as "PKD" | "FKD",
-      kelompok_pokja: r.kelompok_pokja,
-      nama_anggota: r.nama_anggota,
-      jabatan: r.jabatan,
-      is_bidan: r.is_bidan,
-      urutan_tampil: r.urutan_tampil,
-      foto_profil: r.foto_profil,
-      nik: r.nik,
-      no_hp: r.no_hp,
-      created_at: r.created_at,
-      updated_at: r.updated_at,
-    }));
-
-    // Group updated rows matching the input group order
-    const groupMap = new Map<string, StrukturOrganisasiItem[]>();
-    for (const g of groups) {
-      groupMap.set(g.kelompok_pokja.trim(), []);
-    }
-
-    for (const item of items) {
-      if (!groupMap.has(item.kelompok_pokja)) {
-        groupMap.set(item.kelompok_pokja, []);
-      }
-      groupMap.get(item.kelompok_pokja)!.push(item);
-    }
-
-    const resultGroups: KelompokOrganisasiGroup[] = [];
-    let idx = 1;
-    for (const [kelompok_pokja, anggota] of groupMap.entries()) {
-      anggota.sort((a, b) => a.urutan_tampil - b.urutan_tampil);
-      resultGroups.push({
-        kelompok_pokja,
-        urutan_kelompok: idx++,
-        anggota,
-      });
-    }
-
-    return resultGroups;
+    return buildGroupedStruktur(
+      orderedGroups.map((g) => g.kelompok_pokja),
+      updatedRows.map(mapRowToStrukturItem),
+    );
   }, {
     maxWait: 15000,
     timeout: 30000,
@@ -700,20 +780,7 @@ export async function createStrukturAnggota(
     },
   });
 
-  return {
-    id: row.id,
-    kategori_organisasi: row.kategori_organisasi as "PKD" | "FKD",
-    kelompok_pokja: row.kelompok_pokja,
-    nama_anggota: row.nama_anggota,
-    jabatan: row.jabatan,
-    is_bidan: row.is_bidan,
-    urutan_tampil: row.urutan_tampil,
-    foto_profil: row.foto_profil,
-    nik: row.nik,
-    no_hp: row.no_hp,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  };
+  return mapRowToStrukturItem(row);
 }
 
 export async function updateStrukturAnggota(
@@ -763,20 +830,7 @@ export async function updateStrukturAnggota(
     await deleteUploadedFile(existing.foto_profil);
   }
 
-  return {
-    id: row.id,
-    kategori_organisasi: row.kategori_organisasi as "PKD" | "FKD",
-    kelompok_pokja: row.kelompok_pokja,
-    nama_anggota: row.nama_anggota,
-    jabatan: row.jabatan,
-    is_bidan: row.is_bidan,
-    urutan_tampil: row.urutan_tampil,
-    foto_profil: row.foto_profil,
-    nik: row.nik,
-    no_hp: row.no_hp,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  };
+  return mapRowToStrukturItem(row);
 }
 
 export async function deleteStrukturAnggota(id: number): Promise<void> {

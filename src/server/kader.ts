@@ -18,6 +18,8 @@ import {
   ALLOWED_FOTO_KADER_EXTENSIONS,
   ERROR_FOTO_KADER_SIZE,
   ERROR_FOTO_KADER_FORMAT,
+  partitionAndGroupKaderByKategoriAndRw,
+  flattenKategoriRwGroups,
   type KategoriKader,
   type CreateKaderInput,
   type UpdateKaderInput,
@@ -175,23 +177,28 @@ export async function createKader(
     });
     const nextUrutan = (agg._max.urutan_tampil ?? 0) + 1;
 
-    return tx.kader.create({
-      data: {
-        nik: validated.nik ?? null,
-        nama_kader: validated.nama_kader,
-        tanggal_lahir: validated.tanggal_lahir
-          ? new Date(validated.tanggal_lahir)
-          : null,
-        rt_rw: validated.rt_rw,
-        no_hp: validated.no_hp ?? null,
-        jabatan: validated.jabatan,
-        kategori_kader: validated.kategori_kader,
-        urutan_tampil: nextUrutan,
-        foto_profil: validated.foto_profil ?? null,
-        status_keaktifan_kader: prismaStatus,
-      },
-    });
-  });
+      return tx.kader.create({
+        data: {
+          nik: validated.nik ?? null,
+          nama_kader: validated.nama_kader,
+          tanggal_lahir: validated.tanggal_lahir
+            ? new Date(validated.tanggal_lahir)
+            : null,
+          rt_rw: validated.rt_rw,
+          no_hp: validated.no_hp ?? null,
+          jabatan: validated.jabatan,
+          kategori_kader: validated.kategori_kader,
+          urutan_tampil: nextUrutan,
+          foto_profil: validated.foto_profil ?? null,
+          status_keaktifan_kader: prismaStatus,
+        },
+      });
+    },
+    {
+      maxWait: 15000,
+      timeout: 30000,
+    },
+  );
 
   return withDerivedKader(row);
 }
@@ -438,34 +445,49 @@ export interface KaderOrganogramItem {
   nama_kader: string;
   jabatan: string;
   kategori_kader: KategoriKader;
+  rt_rw: string;
   foto_profil: string | null;
 }
 
 /**
  * §4.2.1 Sumber Data dan Filtering:
  * Mengambil hanya kader aktif (status_keaktifan_kader = 'Aktif') untuk Bagan Organogram.
- * Diurutkan berdasarkan urutan_tampil ASC, id ASC.
+ * Urutan kelompok RW dipertahankan konsisten dengan urutan tata letak pada menu Data Kader.
  */
 export async function getActiveKaderOrganogram(): Promise<KaderOrganogramItem[]> {
   const rows = await prisma.kader.findMany({
-    where: {
-      status_keaktifan_kader: status_keaktifan_kader.AKTIF,
-    },
     select: {
       id: true,
       nama_kader: true,
       jabatan: true,
       kategori_kader: true,
+      rt_rw: true,
       foto_profil: true,
+      status_keaktifan_kader: true,
     },
     orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
   });
 
-  return rows.map((row) => ({
-    id: row.id,
-    nama_kader: row.nama_kader,
-    jabatan: row.jabatan,
+  const normalized = rows.map((row) => ({
+    ...row,
     kategori_kader: normalizeKategoriKader(row.kategori_kader),
-    foto_profil: row.foto_profil,
   }));
+
+  const groupedAll = partitionAndGroupKaderByKategoriAndRw(normalized);
+  const orderedAll = flattenKategoriRwGroups(groupedAll);
+
+  return orderedAll
+    .filter(
+      (row) =>
+        row.status_keaktifan_kader === status_keaktifan_kader.AKTIF ||
+        (row.status_keaktifan_kader as string) === "Aktif",
+    )
+    .map((row) => ({
+      id: row.id,
+      nama_kader: row.nama_kader,
+      jabatan: row.jabatan,
+      kategori_kader: row.kategori_kader,
+      rt_rw: row.rt_rw,
+      foto_profil: row.foto_profil,
+    }));
 }

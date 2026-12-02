@@ -6,6 +6,128 @@ import { isValidCalendarDate } from "./warga";
 export const STATUS_KEAKTIFAN_KADER_VALUES = ["Aktif", "Nonaktif"] as const;
 export const KATEGORI_KADER_VALUES = ["Kader K2", "Kader K3"] as const;
 export type KategoriKader = (typeof KATEGORI_KADER_VALUES)[number];
+
+export interface RwInfo {
+  rwKey: string;
+  rwLabel: string;
+}
+
+export interface KaderRwGroup<T> {
+  rwKey: string;
+  rwLabel: string;
+  items: T[];
+}
+
+export interface KaderKategoriRwGroups<T> {
+  k2Groups: KaderRwGroup<T>[];
+  k3Groups: KaderRwGroup<T>[];
+}
+
+/**
+ * Mengekstrak kunci dan label RW yang terstandar (contoh: "01/05" -> { rwKey: "05", rwLabel: "RW 05" }).
+ */
+export function extractRwInfo(rtRw?: string | null): RwInfo {
+  if (!rtRw || typeof rtRw !== "string" || rtRw.trim() === "") {
+    return { rwKey: "__TANPA_RW__", rwLabel: "Tanpa RW" };
+  }
+
+  const trimmed = rtRw.trim();
+  const normalizeDigits = (digits: string): RwInfo => {
+    const num = Number.parseInt(digits, 10);
+    const padded = Number.isFinite(num) ? String(num).padStart(2, "0") : digits.padStart(2, "0");
+    return { rwKey: padded, rwLabel: `RW ${padded}` };
+  };
+
+  if (trimmed.includes("/")) {
+    const parts = trimmed.split("/");
+    const rawRw = (parts[parts.length - 1] ?? "").trim();
+    const cleaned = rawRw.replace(/^rw\s*/i, "").trim();
+    if (!cleaned) {
+      return { rwKey: "__TANPA_RW__", rwLabel: "Tanpa RW" };
+    }
+    if (/^\d+$/.test(cleaned)) {
+      return normalizeDigits(cleaned);
+    }
+    const upper = cleaned.toUpperCase();
+    return { rwKey: upper, rwLabel: `RW ${upper}` };
+  }
+
+  const rwMatch = trimmed.match(/^rw\s*0*(\d+)$/i);
+  if (rwMatch?.[1]) {
+    return normalizeDigits(rwMatch[1]);
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return normalizeDigits(trimmed);
+  }
+
+  const upper = trimmed.toUpperCase();
+  return {
+    rwKey: upper,
+    rwLabel: upper.startsWith("RW") ? upper : `RW ${upper}`,
+  };
+}
+
+/**
+ * Mengelompokkan daftar kader berdasarkan RW sesuai urutan kemunculan pertamanya.
+ */
+export function groupKaderByRw<T extends { rt_rw?: string | null }>(
+  items: readonly T[],
+): KaderRwGroup<T>[] {
+  const groups: KaderRwGroup<T>[] = [];
+  const groupIndexByKey = new Map<string, number>();
+
+  for (const item of items) {
+    const { rwKey, rwLabel } = extractRwInfo(item.rt_rw);
+    const existingIdx = groupIndexByKey.get(rwKey);
+    if (existingIdx !== undefined) {
+      groups[existingIdx]!.items.push(item);
+    } else {
+      groupIndexByKey.set(rwKey, groups.length);
+      groups.push({
+        rwKey,
+        rwLabel,
+        items: [item],
+      });
+    }
+  }
+
+  return groups;
+}
+
+/**
+ * Mempartisi daftar kader ke dalam kelompok Kader K2 & Kader K3 lalu mengelompokkannya per RW.
+ */
+export function partitionAndGroupKaderByKategoriAndRw<
+  T extends { kategori_kader?: string | null; rt_rw?: string | null },
+>(items: readonly T[]): KaderKategoriRwGroups<T> {
+  const k2Items: T[] = [];
+  const k3Items: T[] = [];
+
+  for (const item of items) {
+    if (item.kategori_kader === "Kader K3") {
+      k3Items.push(item);
+    } else {
+      k2Items.push(item);
+    }
+  }
+
+  return {
+    k2Groups: groupKaderByRw(k2Items),
+    k3Groups: groupKaderByRw(k3Items),
+  };
+}
+
+/**
+ * Meratakan struktur kelompok kategori & RW menjadi array berurutan deterministik (K2 lalu K3).
+ */
+export function flattenKategoriRwGroups<T>(
+  groups: KaderKategoriRwGroups<T>,
+): T[] {
+  return [
+    ...groups.k2Groups.flatMap((g) => g.items),
+    ...groups.k3Groups.flatMap((g) => g.items),
+  ];
+}
 export const TUGAS_KADER_VALUES = [
   "Meja Pendaftaran",
   "Meja Kluster 2",

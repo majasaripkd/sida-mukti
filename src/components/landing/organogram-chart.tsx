@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { User, Users, HeartPulse, Building2, UserCheck, UserRound } from "lucide-react";
+import { Users, HeartPulse, Building2, UserRound } from "lucide-react";
 import type { KaderOrganogramItem } from "@/server/kader";
-import type { KelompokOrganisasiGroup, StrukturOrganisasiItem } from "@/server/struktur-organisasi";
+import type { KelompokOrganisasiGroup } from "@/server/struktur-organisasi";
+import { partitionAndGroupKaderByKategoriAndRw } from "@/lib/validations/kader";
 
 interface OrganogramChartProps {
   kaderList: KaderOrganogramItem[];
@@ -141,15 +142,16 @@ function MemberCard({
 
 /**
  * Kartu Khusus Kader Posyandu
- * Konten: HANYA Foto Profil dan Nama (revisi.md A.2 Tab 3)
- * Menghilangkan label status seperti "Kader Aktif" dan menghilangkan jabatan.
+ * Konten: Foto Profil, Nama Lengkap, dan keterangan singkat RW saja (tanpa jabatan dan status)
  */
 function KaderPosyanduCard({
   nama,
+  rwLabel,
   fotoProfil,
   className = "",
 }: {
   nama: string;
+  rwLabel: string;
   fotoProfil?: string | null;
   className?: string;
 }) {
@@ -183,15 +185,15 @@ function KaderPosyanduCard({
   return (
     <div
       className={[
-        "relative flex flex-col items-center justify-center text-center",
-        "p-5 rounded-2xl bg-white border border-gray-100/90",
+        "relative flex flex-col items-center justify-start text-center",
+        "p-4 sm:p-5 rounded-2xl bg-white border border-gray-100/90",
         "soft-shadow micro-hover transition-all duration-300",
         "hover:border-emerald-200/90 hover:shadow-[0_8px_20px_rgba(16,185,129,0.08)]",
-        "w-full h-full min-h-[160px]",
+        "w-full h-full min-h-[168px]",
         className,
       ].join(" ")}
     >
-      {/* 1. Foto Profil (Simetris di Tengah) */}
+      {/* 1. Foto Profil (Simetris di Tengah Atas) */}
       <div className="relative mb-3 flex items-center justify-center">
         <div className="shrink-0 aspect-square h-16 w-16 sm:h-20 sm:w-20 rounded-full p-1 bg-gradient-to-tr from-emerald-500/20 to-green-300/30 shadow-xs flex items-center justify-center">
           {hasPhoto ? (
@@ -219,12 +221,101 @@ function KaderPosyanduCard({
         </div>
       </div>
 
-      {/* 2. Nama Lengkap Saja (Tanpa Jabatan / Tanpa Label Status) */}
-      <div className="w-full">
+      {/* 2. Nama Lengkap & Keterangan RW Saja (Tanpa Jabatan / Tanpa Label Status) */}
+      <div className="w-full flex flex-col items-center gap-1">
         <h4 className="font-bold text-gray-900 text-[11px] sm:text-sm leading-snug break-words line-clamp-2">
           {nama}
         </h4>
+        <p className="text-[10px] sm:text-xs font-semibold text-emerald-700 leading-tight">
+          {rwLabel}
+        </p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Tampilan Publik Kader Posyandu (Kader K2 & Kader K3) yang dikelompokkan per RW.
+ * Digunakan oleh Landing Page maupun Live Preview di menu User -> Data Kader.
+ */
+export function KaderPosyanduShowcase({
+  kaderList,
+}: {
+  kaderList: Pick<
+    KaderOrganogramItem,
+    "id" | "nama_kader" | "kategori_kader" | "rt_rw" | "foto_profil"
+  >[];
+}) {
+  if ((kaderList?.length ?? 0) === 0) {
+    return (
+      <div className="text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
+        <Users className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
+        <h4 className="text-base font-bold text-gray-900 mb-1">
+          Data Kader Belum Tersedia
+        </h4>
+        <p className="text-xs text-gray-500">
+          Belum ada data kader aktif yang terdaftar dalam sistem.
+        </p>
+      </div>
+    );
+  }
+
+  const { k2Groups, k3Groups } = partitionAndGroupKaderByKategoriAndRw(kaderList);
+  const kaderCategories = [
+    { label: "Kader K2", rwGroups: k2Groups },
+    { label: "Kader K3", rwGroups: k3Groups },
+  ];
+
+  return (
+    <div className="w-full space-y-8 sm:space-y-10">
+      {kaderCategories.map((category) => (
+        <div key={category.label} className="w-full flex flex-col items-center">
+          {/* Label Pill Hijau di Tengah (sama dengan kelompok PKD) */}
+          <div className="mb-4 sm:mb-5">
+            <span className="inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-sm">
+              {category.label}
+            </span>
+          </div>
+
+          {category.rwGroups.length === 0 ? (
+            <div className="w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500">
+              Belum ada kader aktif yang terdaftar pada kelompok ini.
+            </div>
+          ) : (
+            <div className="w-full space-y-6 sm:space-y-7">
+              {category.rwGroups.map((rwGroup) => (
+                <div
+                  key={`${category.label}-${rwGroup.rwKey}`}
+                  data-kader-rw-group={rwGroup.rwLabel}
+                  className="w-full space-y-3"
+                >
+                  {/* Header Baris Kelompok RW */}
+                  <div className="flex items-center gap-2.5 px-0.5">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-emerald-50/90 text-emerald-800 border border-emerald-200/80 shrink-0">
+                      {rwGroup.rwLabel}
+                    </span>
+                    <div className="h-px flex-1 bg-emerald-100/90" />
+                  </div>
+
+                  {/* Grid Card Responsif per RW:
+                      Desktop / Laptop: maksimal 5 kartu per baris (lg:grid-cols-5, otomatis turun ke baris berikutnya jika > 5)
+                      Tablet & Ponsel: konsisten 2 kartu per baris (grid-cols-2) */}
+                  <div className="w-full grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-5">
+                    {rwGroup.items.map((kader) => (
+                      <KaderPosyanduCard
+                        key={kader.id}
+                        nama={kader.nama_kader}
+                        rwLabel={rwGroup.rwLabel}
+                        fotoProfil={kader.foto_profil}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -486,66 +577,13 @@ export function OrganogramChart({
 
         {/* ══════════════════════════════════════════════════════════════════
             TAB 3: KADER POSYANDU
-            Format: Terbagi atas kelompok Kader K2 & Kader K3
+            Format: Terbagi atas kelompok Kader K2 & Kader K3, dikelompokkan per RW
             Grid Card Responsif: 5 per baris di Desktop, 2 di Ponsel/Tablet
-            Konten kartu: HANYA Foto Profil dan Nama Lengkap
+            Konten kartu: Foto Profil, Nama Lengkap, dan Keterangan RW
             ══════════════════════════════════════════════════════════════════ */}
         {activeTab === "kader" && (
           <div className="animate-in fade-in duration-300">
-            {(kaderList?.length ?? 0) === 0 ? (
-              <div className="text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
-                <Users className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
-                <h4 className="text-base font-bold text-gray-900 mb-1">
-                  Data Kader Belum Tersedia
-                </h4>
-                <p className="text-xs text-gray-500">
-                  Belum ada data kader aktif yang terdaftar dalam sistem.
-                </p>
-              </div>
-            ) : (
-              (() => {
-                const kaderK2 = kaderList.filter((k) => k.kategori_kader !== "Kader K3");
-                const kaderK3 = kaderList.filter((k) => k.kategori_kader === "Kader K3");
-                const kaderGroups = [
-                  { label: "Kader K2", items: kaderK2 },
-                  { label: "Kader K3", items: kaderK3 },
-                ];
-
-                return (
-                  <div className="w-full space-y-8 sm:space-y-10">
-                    {kaderGroups.map((group) => (
-                      <div key={group.label} className="w-full flex flex-col items-center">
-                        {/* Label Pill Hijau di Tengah (sama dengan kelompok PKD) */}
-                        <div className="mb-3.5 sm:mb-4">
-                          <span className="inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs">
-                            {group.label}
-                          </span>
-                        </div>
-
-                        {group.items.length === 0 ? (
-                          <div className="w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500">
-                            Belum ada kader aktif yang terdaftar pada kelompok ini.
-                          </div>
-                        ) : (
-                          /* Grid Card Responsif:
-                              Desktop / Laptop: 5 kartu per baris (lg:grid-cols-5)
-                              Tablet & Ponsel: 2 kartu per baris (grid-cols-2) */
-                          <div className="w-full grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-5">
-                            {group.items.map((kader) => (
-                              <KaderPosyanduCard
-                                key={kader.id}
-                                nama={kader.nama_kader}
-                                fotoProfil={kader.foto_profil}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()
-            )}
+            <KaderPosyanduShowcase kaderList={kaderList} />
           </div>
         )}
       </div>

@@ -148,6 +148,10 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
     ERROR_FOTO_KADER_FORMAT,
     STATUS_KEAKTIFAN_KADER_VALUES,
     KATEGORI_KADER_VALUES,
+    extractRwInfo,
+    groupKaderByRw,
+    partitionAndGroupKaderByKategoriAndRw,
+    flattenKategoriRwGroups,
   } = await import("../src/lib/validations/kader");
 
   // ─── SUITE 1: NAVIGASI TERPADU 6 TAB ──────────────────────────────────────────
@@ -361,11 +365,20 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
 
     const testNik1 = "9988776655443321";
     const testNik2 = "9988776655443322";
+    const testNik3 = "9988776655443323";
+    const testNik4 = "9988776655443324";
     const createdIds: number[] = [];
 
     await prisma.kader.deleteMany({
-      where: { nik: { in: [testNik1, testNik2] } },
+      where: { nik: { in: [testNik1, testNik2, testNik3, testNik4] } },
     });
+
+    const baselineKaderIds = (
+      await prisma.kader.findMany({
+        select: { id: true },
+        orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
+      })
+    ).map((r) => r.id);
 
     try {
       const check1 = await checkNikKaderUniqueness(testNik1);
@@ -433,7 +446,84 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
       const orgIdx2 = organogram.findIndex((k) => k.id === created2.id);
       assert.ok(orgIdx2 !== -1 && orgIdx1 !== -1 && orgIdx2 < orgIdx1);
       assert.equal(organogram[orgIdx1]!.kategori_kader, "Kader K3");
+      assert.equal(organogram[orgIdx1]!.rt_rw, "03/02");
       assert.equal(organogram[orgIdx2]!.kategori_kader, "Kader K2");
+      assert.equal(organogram[orgIdx2]!.rt_rw, "01/05");
+
+      // Uji pengelompokan RW murni dan sinkronisasi urutan RW pada getActiveKaderOrganogram
+      assert.deepEqual(extractRwInfo("01/05"), { rwKey: "05", rwLabel: "RW 05" });
+      assert.deepEqual(extractRwInfo("2/3"), { rwKey: "03", rwLabel: "RW 03" });
+      const groupedSample = partitionAndGroupKaderByKategoriAndRw([
+        { id: 1, kategori_kader: "Kader K2", rt_rw: "01/02" },
+        { id: 2, kategori_kader: "Kader K3", rt_rw: "01/01" },
+        { id: 3, kategori_kader: "Kader K2", rt_rw: "02/01" },
+        { id: 4, kategori_kader: "Kader K2", rt_rw: "03/02" },
+      ]);
+      assert.deepEqual(
+        groupedSample.k2Groups.map((g) => ({ rw: g.rwLabel, ids: g.items.map((i) => i.id) })),
+        [
+          { rw: "RW 02", ids: [1, 4] },
+          { rw: "RW 01", ids: [3] },
+        ],
+      );
+      assert.deepEqual(
+        flattenKategoriRwGroups(groupedSample).map((i) => i.id),
+        [1, 4, 3, 2],
+      );
+
+      // Verifikasi konsistensi RW di sida_mukti_test ketika terdapat kader nonaktif di awal RW
+      const createdNonaktifRw1 = await createKader({
+        nik: testNik3,
+        nama_kader: "Kader Uji Nonaktif RW 01",
+        tanggal_lahir: null,
+        rt_rw: "01/01",
+        jabatan: "Anggota",
+        kategori_kader: "Kader K2",
+        status_keaktifan_kader: "Nonaktif",
+      });
+      createdIds.push(createdNonaktifRw1.id);
+
+      const createdAktifRw1 = await createKader({
+        nik: testNik4,
+        nama_kader: "Kader Uji Aktif RW 01",
+        tanggal_lahir: null,
+        rt_rw: "02/01",
+        jabatan: "Anggota",
+        kategori_kader: "Kader K2",
+        status_keaktifan_kader: "Aktif",
+      });
+      createdIds.push(createdAktifRw1.id);
+
+      const listWithExtra = await listKader();
+      const nonaktifIdx = listWithExtra.findIndex((k) => k.id === createdNonaktifRw1.id);
+      const aktifRw5Idx = listWithExtra.findIndex((k) => k.id === created2.id);
+      assert.ok(nonaktifIdx !== -1 && aktifRw5Idx !== -1);
+      // Letakkan nonaktif RW 01 sebelum aktif RW 05, sementara aktif RW 01 berada paling akhir
+      const customOrder = [
+        createdNonaktifRw1.id,
+        created2.id,
+        ...listWithExtra
+          .map((k) => k.id)
+          .filter((id) => id !== createdNonaktifRw1.id && id !== created2.id),
+      ];
+      await reorderKader({ orderedIds: customOrder });
+      const organogramRwSync = await getActiveKaderOrganogram();
+      const rw1ActivePos = organogramRwSync.findIndex((k) => k.id === createdAktifRw1.id);
+      const rw5ActivePos = organogramRwSync.findIndex((k) => k.id === created2.id);
+      assert.ok(
+        rw1ActivePos !== -1 && rw5ActivePos !== -1 && rw1ActivePos < rw5ActivePos,
+        "Urutan RW pada getActiveKaderOrganogram wajib mengikuti urutan blok RW dari Data Kader",
+      );
+      assert.deepEqual(
+        groupKaderByRw(organogramRwSync.filter((k) => k.kategori_kader === "Kader K2")).map((g) => g.rwLabel),
+        Array.from(
+          new Set(
+            organogramRwSync
+              .filter((k) => k.kategori_kader === "Kader K2")
+              .map((k) => extractRwInfo(k.rt_rw).rwLabel),
+          ),
+        ),
+      );
 
       await assert.rejects(
         () => reorderKader({ orderedIds: [99999999] }),
@@ -456,6 +546,9 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
         await prisma.kader.deleteMany({
           where: { id: { in: createdIds } },
         });
+      }
+      if (baselineKaderIds.length > 0) {
+        await reorderKader({ orderedIds: baselineKaderIds });
       }
     }
   });
@@ -488,13 +581,13 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
     assert.deepEqual(resultAl.map((k) => k.nama_kader), ["Alya"]);
   });
 
-  // ─── SUITE 5: UI TAB DATA KADER (PANAH ATAS/BAWAH, AUTO-SAVE & ROLLBACK) ───
-  await t.test("12. UI DataKaderTab: Optimistik Reorder Panah Atas/Bawah, Auto-Save, Rollback Error & Nonaktif Saat Filter/Cari", async () => {
+  // ─── SUITE 5: UI TAB DATA KADER (FORM BUILDER RW, LIVE PREVIEW & AUTO-SAVE) ─
+  await t.test("12. UI DataKaderTab: Form Builder Kelompok RW Gaya PKD, Reorder RW & Anggota, Live Preview, Rollback Error & Nonaktif Saat Filter/Cari", async () => {
     const baseKaders: KaderWithDerived[] = [
       {
         id: 101,
         nik: null,
-        nama_kader: "Kader Pertama",
+        nama_kader: "Siti Aminah",
         tanggal_lahir: null,
         rt_rw: "01/01",
         no_hp: null,
@@ -510,18 +603,50 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
       {
         id: 102,
         nik: null,
-        nama_kader: "Kader Kedua",
-        tanggal_lahir: new Date("1990-01-01"),
+        nama_kader: "Rina Wulandari",
+        tanggal_lahir: new Date("1991-02-01"),
         rt_rw: "02/01",
         no_hp: null,
-        jabatan: "Sekretaris",
-        kategori_kader: "Kader K3",
+        jabatan: "Anggota",
+        kategori_kader: "Kader K2",
         urutan_tampil: 2,
         foto_profil: null,
         status_keaktifan_kader: "Nonaktif",
         created_at: new Date(),
         updated_at: null,
+        usia: 35,
+      },
+      {
+        id: 103,
+        nik: null,
+        nama_kader: "Dewi Sartika",
+        tanggal_lahir: new Date("1990-01-01"),
+        rt_rw: "01/02",
+        no_hp: null,
+        jabatan: "Sekretaris",
+        kategori_kader: "Kader K2",
+        urutan_tampil: 3,
+        foto_profil: null,
+        status_keaktifan_kader: "Aktif",
+        created_at: new Date(),
+        updated_at: null,
         usia: 36,
+      },
+      {
+        id: 104,
+        nik: null,
+        nama_kader: "Budi Hartati",
+        tanggal_lahir: new Date("1989-05-10"),
+        rt_rw: "01/03",
+        no_hp: null,
+        jabatan: "Koordinator K3",
+        kategori_kader: "Kader K3",
+        urutan_tampil: 4,
+        foto_profil: null,
+        status_keaktifan_kader: "Aktif",
+        created_at: new Date(),
+        updated_at: null,
+        usia: 37,
       },
     ];
 
@@ -552,52 +677,101 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           });
           await flushAsync();
 
-          const upButtons = Array.from(
-            container.querySelectorAll('button[aria-label="Sudah di urutan paling atas"], button[aria-label="Urutan ke atas"]'),
+          // 1. Header & Pemilih Kategori gaya PKD
+          const textInitial = container.textContent || "";
+          assert.ok(textInitial.includes("Daftar Data Kader Posyandu"));
+          assert.ok(textInitial.includes("Form Builder") && textInitial.includes("Live Preview"));
+          assert.ok(textInitial.includes("Pilih Kategori:"));
+          assert.ok(textInitial.includes("Total 2 kelompok RW, 3 kader"));
+          assert.equal(
+            container.querySelectorAll('button[title="Hapus Kelompok"]').length,
+            0,
+            "Tidak boleh ada tombol hapus kelompok RW",
+          );
+
+          // Tidak boleh ada tombol simpan manual untuk tata letak
+          const manualSaveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            /simpan urutan|simpan tata letak/i.test(b.textContent || ""),
+          );
+          assert.equal(manualSaveBtn, undefined, "Tidak boleh ada tombol simpan manual");
+
+          // 2. Pastikan kelompok RW tampil berurutan (1: RW 01, 2: RW 02)
+          const rwBlocksInitial = Array.from(
+            container.querySelectorAll("[data-rw-builder-group]"),
+          ).map((el) => el.getAttribute("data-rw-builder-group"));
+          assert.deepEqual(rwBlocksInitial, ["RW 01", "RW 02"]);
+
+          // 3. Geser anggota di dalam RW 01 (tukar Rina Wulandari ke atas Siti Aminah)
+          const rw1Block = container.querySelector('[data-rw-builder-group="RW 01"]')!;
+          const memberUpBtnsRw1 = Array.from(
+            rw1Block.querySelectorAll('button[aria-label="Sudah di urutan paling atas"], button[aria-label="Urutan ke atas"]'),
           ) as HTMLButtonElement[];
-          const downButtons = Array.from(
-            container.querySelectorAll('button[aria-label="Sudah di urutan paling bawah"], button[aria-label="Urutan ke bawah"]'),
-          ) as HTMLButtonElement[];
-          assert.equal(upButtons.length, 2);
-          assert.equal(downButtons.length, 2);
-          assert.equal(upButtons[0]!.disabled, true, "Panah atas item pertama wajib disabled");
-          assert.equal(upButtons[1]!.disabled, false, "Panah atas item kedua wajib aktif");
-          assert.equal(downButtons[0]!.disabled, false, "Panah bawah item pertama wajib aktif");
-          assert.equal(downButtons[1]!.disabled, true, "Panah bawah item terakhir wajib disabled");
+          assert.equal(memberUpBtnsRw1.length, 2);
+          assert.equal(memberUpBtnsRw1[0]!.disabled, true);
+          assert.equal(memberUpBtnsRw1[1]!.disabled, false);
 
           await act(async () => {
-            upButtons[1]!.click();
+            memberUpBtnsRw1[1]!.click();
           });
           await flushAsync();
 
-          assert.deepEqual(savedOrderedIds, [102, 101], "Auto-save wajib mengirim urutan baru [102, 101]");
-          const renderedNamesAfterMove = Array.from(container.querySelectorAll("p[title]")).map((el) =>
-            el.textContent?.trim(),
-          );
-          assert.deepEqual(renderedNamesAfterMove, ["Kader Kedua", "Kader Pertama"]);
-
-          shouldFailReorder = true;
-          const currentUpButtons = Array.from(
-            container.querySelectorAll('button[aria-label="Sudah di urutan paling atas"], button[aria-label="Urutan ke atas"]'),
-          ) as HTMLButtonElement[];
-          await act(async () => {
-            currentUpButtons[1]!.click();
-          });
-          await flushAsync();
-
-          const renderedNamesAfterFail = Array.from(container.querySelectorAll("p[title]")).map((el) =>
-            el.textContent?.trim(),
-          );
           assert.deepEqual(
-            renderedNamesAfterFail,
-            ["Kader Kedua", "Kader Pertama"],
-            "Urutan wajib rollback ke kondisi terakhir tersimpan saat server gagal",
+            savedOrderedIds,
+            [102, 101, 103, 104],
+            "Auto-save wajib mempartisi Kader K2 [102, 101, 103] lalu Kader K3 [104]",
+          );
+          const rw1NamesAfterMove = Array.from(
+            container.querySelectorAll('[data-rw-builder-group="RW 01"] h5'),
+          ).map((el) => el.textContent?.trim());
+          assert.deepEqual(rw1NamesAfterMove, ["Rina Wulandari", "Siti Aminah"]);
+
+          // 4. Geser kelompok RW 02 ke atas RW 01
+          const groupUpBtns = Array.from(
+            container.querySelectorAll('button[aria-label="Kelompok RW sudah di urutan paling atas"], button[aria-label="Geser kelompok RW ke atas"]'),
+          ) as HTMLButtonElement[];
+          assert.equal(groupUpBtns.length, 2);
+          assert.equal(groupUpBtns[0]!.disabled, true);
+          assert.equal(groupUpBtns[1]!.disabled, false);
+
+          await act(async () => {
+            groupUpBtns[1]!.click();
+          });
+          await flushAsync();
+
+          assert.deepEqual(
+            savedOrderedIds,
+            [103, 102, 101, 104],
+            "Menggeser RW 02 ke atas RW 01 wajib menempatkan anggota RW 02 [103] sebelum RW 01 [102, 101]",
+          );
+          const rwBlocksAfterSwap = Array.from(
+            container.querySelectorAll("[data-rw-builder-group]"),
+          ).map((el) => el.getAttribute("data-rw-builder-group"));
+          assert.deepEqual(rwBlocksAfterSwap, ["RW 02", "RW 01"]);
+
+          // 5. Simulasi gagal simpan ke server: rollback & tampilkan banner error
+          shouldFailReorder = true;
+          const groupDownBtns = Array.from(
+            container.querySelectorAll('button[aria-label="Kelompok RW sudah di urutan paling bawah"], button[aria-label="Geser kelompok RW ke bawah"]'),
+          ) as HTMLButtonElement[];
+          await act(async () => {
+            groupDownBtns[0]!.click();
+          });
+          await flushAsync();
+
+          const rwBlocksAfterFail = Array.from(
+            container.querySelectorAll("[data-rw-builder-group]"),
+          ).map((el) => el.getAttribute("data-rw-builder-group"));
+          assert.deepEqual(
+            rwBlocksAfterFail,
+            ["RW 02", "RW 01"],
+            "Urutan kelompok RW wajib rollback saat server gagal",
           );
           assert.ok(
             container.textContent?.includes("Simulasi gagal simpan urutan kader"),
             "Banner error wajib tampil saat simpan urutan gagal",
           );
 
+          // 6. Filter status bukan Semua menonaktifkan tombol panah RW & anggota
           const aktifChip = Array.from(container.querySelectorAll("button")).find(
             (b) => b.textContent?.trim() === "Aktif",
           ) as HTMLButtonElement;
@@ -609,7 +783,7 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           const disabledInFilter = container.querySelectorAll(
             'button[aria-label*="Kosongkan pencarian dan pilih filter"]',
           ) as NodeListOf<HTMLButtonElement>;
-          assert.ok(disabledInFilter.length >= 2, "Panah wajib dinonaktifkan dengan tooltip penjelas saat filter bukan Semua");
+          assert.ok(disabledInFilter.length >= 6, "Seluruh panah RW dan anggota wajib disabled saat filter Aktif");
           for (const btn of Array.from(disabledInFilter)) {
             assert.equal(btn.disabled, true);
           }
@@ -622,16 +796,55 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           });
           await flushAsync();
 
+          // 7. Pencarian menonaktifkan tombol panah dengan tooltip penjelas
           const searchInput = container.querySelector('input[placeholder="Cari berdasarkan Nama"]') as HTMLInputElement;
           await act(async () => {
-            setReactInputValue(dom.window, searchInput, "Kader");
+            setReactInputValue(dom.window, searchInput, "Siti");
           });
           await flushAsync();
 
           const disabledInSearch = container.querySelectorAll(
             'button[aria-label*="Kosongkan pencarian dan pilih filter"]',
           ) as NodeListOf<HTMLButtonElement>;
-          assert.equal(disabledInSearch.length, 4, "Semua panah wajib disabled saat kotak pencarian terisi");
+          assert.ok(disabledInSearch.length >= 4, "Panah wajib disabled saat kotak pencarian terisi");
+
+          await act(async () => {
+            setReactInputValue(dom.window, searchInput, "");
+          });
+          await flushAsync();
+
+          // 8. Pindah ke kategori Kader K3
+          const k3SelectorBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Kader K3",
+          ) as HTMLButtonElement;
+          await act(async () => {
+            k3SelectorBtn.click();
+          });
+          await flushAsync();
+
+          assert.ok(container.textContent?.includes("Budi Hartati"));
+          assert.ok(container.textContent?.includes("Total 1 kelompok RW, 1 kader"));
+
+          // 9. Pindah ke mode Live Preview (Pratinjau Langsung Publik)
+          const previewBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Live Preview"),
+          ) as HTMLButtonElement;
+          await act(async () => {
+            previewBtn.click();
+          });
+          await flushAsync();
+
+          const previewText = container.textContent || "";
+          assert.ok(previewText.includes("Pratinjau Langsung Publik"));
+          assert.ok(previewText.includes("Kader K2") && previewText.includes("Kader K3"));
+          assert.ok(previewText.includes("Siti Aminah") && previewText.includes("Dewi Sartika"));
+          assert.ok(previewText.includes("Budi Hartati"));
+          assert.equal(
+            previewText.includes("Rina Wulandari"),
+            false,
+            "Kader Nonaktif tidak boleh tampil di Live Preview publik",
+          );
+          assert.equal(previewText.includes("Sekretaris"), false, "Jabatan tidak tampil di Live Preview");
         } finally {
           await act(async () => {
             root.unmount();
@@ -643,19 +856,43 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
     }
   });
 
-  // ─── SUITE 6: LANDING PAGE TAB KADER POSYANDU (KADER K2 & KADER K3) ──────────
-  await t.test("13. OrganogramChart Tab Kader Posyandu: Kelompok Kader K2 & Kader K3, Tanpa Subteks & Kartu Hanya Foto+Nama", async () => {
+  // ─── SUITE 6: LANDING PAGE TAB KADER POSYANDU (KADER K2 & KADER K3 PER RW) ──
+  await t.test("13. OrganogramChart Tab Kader Posyandu: Kelompok Kader K2 & Kader K3 per RW, Kartu Foto+Nama+RW, dan Grid 5 Desktop / 2 Tablet-HP", async () => {
     await withJsdom(async ({ container }) => {
       const { OrganogramChart } = await import("../src/components/landing/organogram-chart");
       const { createRoot } = await import("react-dom/client");
       const root = createRoot(container);
 
+      const sampleSixInRw1 = Array.from({ length: 6 }, (_, idx) => ({
+        id: idx + 1,
+        nama_kader: `Kader RW1-${idx + 1}`,
+        jabatan: `Jabatan ${idx + 1}`,
+        kategori_kader: "Kader K2" as const,
+        rt_rw: `0${idx + 1}/01`,
+        foto_profil: null,
+      }));
+
       await act(async () => {
         root.render(
           React.createElement(OrganogramChart, {
             kaderList: [
-              { id: 1, nama_kader: "Siti Aminah", jabatan: "Ketua K2", kategori_kader: "Kader K2", foto_profil: null },
-              { id: 2, nama_kader: "Budi Hartati", jabatan: "Koordinator K3", kategori_kader: "Kader K3", foto_profil: null },
+              ...sampleSixInRw1,
+              {
+                id: 7,
+                nama_kader: "Siti RW2",
+                jabatan: "Ketua RW2",
+                kategori_kader: "Kader K2",
+                rt_rw: "01/02",
+                foto_profil: null,
+              },
+              {
+                id: 8,
+                nama_kader: "Budi Hartati",
+                jabatan: "Koordinator K3",
+                kategori_kader: "Kader K3",
+                rt_rw: "01/03",
+                foto_profil: null,
+              },
             ],
             pkdGroups: [],
             fkdGroups: [],
@@ -682,16 +919,42 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
       );
       assert.ok(text.includes("Kader K2"), "Label kelompok Kader K2 harus tampil");
       assert.ok(text.includes("Kader K3"), "Label kelompok Kader K3 harus tampil");
-      assert.ok(text.includes("Siti Aminah"), "Nama kader K2 harus tampil");
+      assert.ok(text.includes("RW 01") && text.includes("RW 02") && text.includes("RW 03"));
+      assert.ok(text.includes("Kader RW1-6"), "Kader ke-6 di RW 01 harus tetap tampil di kelompok RW 01");
+      assert.ok(text.includes("Siti RW2"), "Nama kader K2 RW 02 harus tampil");
       assert.ok(text.includes("Budi Hartati"), "Nama kader K3 harus tampil");
-      assert.equal(text.includes("Ketua K2"), false, "Jabatan tidak boleh ditampilkan pada kartu Kader Posyandu");
+      assert.equal(text.includes("Jabatan 1"), false, "Jabatan tidak boleh ditampilkan pada kartu Kader Posyandu");
+      assert.equal(text.includes("Ketua RW2"), false, "Jabatan tidak boleh ditampilkan pada kartu Kader Posyandu");
       assert.equal(text.includes("Koordinator K3"), false, "Jabatan tidak boleh ditampilkan pada kartu Kader Posyandu");
+      assert.equal(text.includes("Kader Aktif"), false, "Label status tidak boleh ditampilkan pada kartu Kader Posyandu");
+
+      // Pastikan setiap blok RW memakai grid-cols-2 lg:grid-cols-5 (tanpa md:grid-cols-3)
+      const rw1GroupEl = container.querySelector('[data-kader-rw-group="RW 01"]');
+      assert.ok(rw1GroupEl, "Kelompok RW 01 harus dirender terpisah");
+      const rw1GridEl = rw1GroupEl!.querySelector(".grid");
+      assert.ok(rw1GridEl, "Grid RW 01 harus ditemukan");
+      assert.ok(rw1GridEl!.className.includes("grid-cols-2"), "Tablet/HP wajib 2 kolom");
+      assert.ok(rw1GridEl!.className.includes("lg:grid-cols-5"), "Desktop wajib maks 5 kolom per baris");
+      assert.equal(
+        rw1GridEl!.className.includes("md:grid-cols-3"),
+        false,
+        "Kelas tablet 3 kolom wajib dihilangkan agar konsisten 2 kolom",
+      );
+      assert.equal(
+        rw1GridEl!.children.length,
+        6,
+        "Semua 6 kader RW 01 berada dalam satu grid lg:grid-cols-5 sehingga kartu ke-6 otomatis turun ke baris kedua",
+      );
+
+      // Pastikan keterangan RW tampil di bawah nama kader pada setiap kartu
+      const firstCardSubtext = rw1GridEl!.children[0]!.querySelector("p")?.textContent?.trim();
+      assert.equal(firstCardSubtext, "RW 01");
 
       await act(async () => {
         root.render(
           React.createElement(OrganogramChart, {
             kaderList: [
-              { id: 1, nama_kader: "Siti Aminah", jabatan: "Ketua K2", kategori_kader: "Kader K2", foto_profil: null },
+              { id: 1, nama_kader: "Siti Aminah", jabatan: "Ketua K2", kategori_kader: "Kader K2", rt_rw: "01/01", foto_profil: null },
             ],
             pkdGroups: [],
             fkdGroups: [],

@@ -277,6 +277,8 @@ export function TambahKaderModal({
     <Modal
       isOpen={isOpen}
       onClose={showSuccessModal ? handleCloseSuccessModal : onClose}
+      panelKey={showSuccessModal ? "tambah-kader-success" : "tambah-kader-form"}
+      panelAnimationClassName={showSuccessModal ? "modal-confirm-pop-in" : undefined}
       title={showSuccessModal ? undefined : "Tambah Data Kader"}
       hideCloseButton={true}
       closeOnBackdropClick={false}
@@ -306,15 +308,12 @@ export function TambahKaderModal({
           </div>
         )
       }
-      className={cn(
-        "transition-all duration-300 ease-in-out",
-        showSuccessModal && "text-center"
-      )}
+      className={showSuccessModal ? "text-center" : undefined}
     >
       {showSuccessModal ? (
         /* ── Pop-Up Sukses Tambah Data Kader ── */
-        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm modal-confirm-icon-in">
             <CheckCircle2 className="h-8 w-8 stroke-[2]" />
           </div>
 

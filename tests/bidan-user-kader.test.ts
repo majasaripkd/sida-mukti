@@ -1007,16 +1007,35 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
         const { createRoot } = await import("react-dom/client");
         const root = createRoot(container);
         try {
+          let tambahClosedCount = 0;
+          let tambahSuccessKader: KaderWithDerived | null = null;
+
           await act(async () => {
             root.render(
               React.createElement(TambahKaderModal, {
                 isOpen: true,
-                onClose: () => {},
-                onSuccess: () => {},
+                onClose: () => {
+                  tambahClosedCount += 1;
+                },
+                onSuccess: (newKader: KaderWithDerived) => {
+                  tambahSuccessKader = newKader;
+                },
               }),
             );
           });
           await flushAsync();
+
+          const formBackdrop = dom.window.document.body.querySelector('div[aria-hidden="true"]');
+          const formPanels = dom.window.document.body.querySelectorAll('div[role="dialog"]');
+          const formPanel = formPanels[1] as HTMLElement | undefined;
+          assert.ok(formBackdrop, "Backdrop modal form harus terpasang");
+          assert.ok(formPanel, "Panel modal form harus terpasang");
+          assert.ok(formPanel.className.includes("max-w-lg"), "Panel form harus berukuran max-w-lg");
+          assert.equal(
+            formPanel.className.includes("transition-all"),
+            false,
+            "Panel modal tidak boleh memakai transition-all agar bebas layout reflow saat beralih ke pop-up sukses",
+          );
 
           const bodyTextTambah = dom.window.document.body.textContent || "";
           assert.ok(bodyTextTambah.includes("Jabatan *"), "Label Jabatan wajib bertanda *");
@@ -1053,6 +1072,108 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           assert.equal(submittedFormData!.get("kategori_kader"), "Kader K3");
           assert.equal(submittedFormData!.get("rt_rw"), "01/04");
           assert.equal(submittedFormData!.get("tanggal_lahir"), null);
+
+          // Verifikasi transisi halus pop-up sukses tanpa layout reflow dan tanpa kedipan backdrop
+          assert.equal(
+            dom.window.document.body.querySelector("#tambah-kader-form"),
+            null,
+            "Panel formulir harus di-unmount saat pop-up konfirmasi sukses muncul",
+          );
+          const successBackdrop = dom.window.document.body.querySelector('div[aria-hidden="true"]');
+          assert.equal(
+            successBackdrop,
+            formBackdrop,
+            "Backdrop gelap (backdrop-blur-md) harus tetap statis (node yang sama) tanpa berkedip",
+          );
+          const successPanels = dom.window.document.body.querySelectorAll('div[role="dialog"]');
+          const successPanel = successPanels[1] as HTMLElement | undefined;
+          assert.ok(successPanel, "Panel pop-up sukses harus terpasang");
+          assert.notEqual(
+            successPanel,
+            formPanel,
+            "Panel pop-up sukses wajib di-mount sebagai panel terpisah melalui panelKey",
+          );
+          assert.ok(successPanel.className.includes("max-w-xs"), "Pop-up sukses harus berukuran max-w-xs");
+          assert.ok(successPanel.className.includes("text-center"), "Pop-up sukses harus text-center");
+          assert.ok(
+            successPanel.className.includes("modal-confirm-pop-in"),
+            "Panel pop-up sukses harus menggunakan animasi masuk GPU-composited modal-confirm-pop-in",
+          );
+          assert.equal(
+            successPanel.className.includes("transition-all"),
+            false,
+            "Panel pop-up sukses tidak boleh memiliki transition-all",
+          );
+          assert.equal(
+            successPanel.className.includes("max-w-lg"),
+            false,
+            "Panel pop-up sukses tidak boleh membawa kelas max-w-lg",
+          );
+
+          const successTitle = dom.window.document.body.querySelector("#tambah-kader-success-title");
+          assert.equal(
+            successTitle?.textContent?.trim(),
+            "Data kader berhasil ditambahkan",
+            "Judul pop-up sukses harus tepat",
+          );
+          assert.ok(
+            (dom.window.document.body.textContent || "").includes(
+              "Data kader baru berhasil disimpan ke dalam sistem.",
+            ),
+            "Deskripsi pop-up sukses harus tetap utuh",
+          );
+
+          const successContentWrapper = successTitle?.parentElement?.parentElement as HTMLElement | null;
+          assert.ok(successContentWrapper, "Wrapper konten pop-up sukses harus ada");
+          assert.equal(
+            successContentWrapper.className.includes("animate-in"),
+            false,
+            "Wrapper konten tidak boleh menjalankan animasi animate-in ganda yang bertabrakan di frame ke-0",
+          );
+
+          const iconBadge = successContentWrapper.firstElementChild as HTMLElement | null;
+          assert.ok(iconBadge, "Badge ikon centang pop-up sukses harus ada");
+          assert.ok(
+            iconBadge.className.includes("modal-confirm-icon-in"),
+            "Badge ikon centang harus memakai animasi mikro bertahap modal-confirm-icon-in",
+          );
+
+          // Verifikasi seluruh proteksi modal tetap berlaku pada pop-up sukses
+          assert.equal(
+            dom.window.document.body.querySelector('button[aria-label="Tutup modal"]'),
+            null,
+            "Tombol silang (X) harus tetap disembunyikan pada pop-up sukses",
+          );
+          await act(async () => {
+            (successBackdrop as HTMLElement).click();
+            dom.window.document.dispatchEvent(
+              new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+            );
+          });
+          await flushAsync();
+          assert.equal(
+            tambahClosedCount,
+            0,
+            "Klik backdrop dan tombol Esc tidak boleh menutup pop-up konfirmasi",
+          );
+          assert.equal(
+            tambahSuccessKader,
+            null,
+            "onSuccess belum boleh dipanggil sebelum tombol Selesai diklik",
+          );
+
+          const selesaiBtn = dom.window.document.body.querySelector("#tambah-kader-success-btn") as HTMLButtonElement | null;
+          assert.ok(selesaiBtn, "Tombol Selesai harus tersedia pada pop-up sukses");
+          assert.equal(selesaiBtn.textContent?.trim(), "Selesai");
+          await act(async () => {
+            selesaiBtn.click();
+          });
+          await flushAsync();
+
+          assert.ok(tambahSuccessKader, "Klik Selesai harus menjalankan onSuccess(savedKader)");
+          assert.equal((tambahSuccessKader as KaderWithDerived).id, 301);
+          assert.equal((tambahSuccessKader as KaderWithDerived).nama_kader, "Siti Opsional Tgl");
+          assert.equal(tambahClosedCount, 1, "Klik Selesai harus menutup modal");
 
           const sampleKaderNullTgl: KaderWithDerived = {
             id: 201,
@@ -1114,5 +1235,53 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
     } finally {
       mockCreateKaderAction = null;
     }
+  });
+
+  await t.test("15. Kontrak Animasi GPU & Kompatibilitas Reduced Motion Pop-Up Konfirmasi Modal", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const globalsCssPath = path.resolve(process.cwd(), "src/app/globals.css");
+    const modalUiPath = path.resolve(process.cwd(), "src/components/ui/modal.tsx");
+
+    const globalsCss = fs.readFileSync(globalsCssPath, "utf-8");
+    const modalUi = fs.readFileSync(modalUiPath, "utf-8");
+
+    assert.ok(
+      globalsCss.includes("@keyframes modalConfirmPopIn") && globalsCss.includes(".modal-confirm-pop-in"),
+      "globals.css wajib mendefinisikan animasi .modal-confirm-pop-in",
+    );
+    assert.ok(
+      globalsCss.includes("@keyframes modalConfirmIconIn") && globalsCss.includes(".modal-confirm-icon-in"),
+      "globals.css wajib mendefinisikan animasi mikro .modal-confirm-icon-in",
+    );
+    assert.ok(
+      globalsCss.includes("cubic-bezier(0.22, 1, 0.36, 1)"),
+      "Animasi pop-up konfirmasi wajib memakai kurva deselerasi halus cubic-bezier(0.22, 1, 0.36, 1)",
+    );
+    assert.ok(
+      globalsCss.includes("will-change: transform, opacity"),
+      "Animasi pop-up konfirmasi wajib mengoptimalkan layer GPU via will-change: transform, opacity",
+    );
+
+    const reducedMotionMatch = globalsCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(reducedMotionMatch, "Blok @media (prefers-reduced-motion: reduce) wajib ada di globals.css");
+    assert.ok(
+      reducedMotionMatch[0].includes(".modal-confirm-pop-in") &&
+        reducedMotionMatch[0].includes(".modal-confirm-icon-in"),
+      "Kelas animasi pop-up konfirmasi wajib ikut dinonaktifkan pada prefers-reduced-motion: reduce",
+    );
+
+    assert.ok(modalUi.includes("panelKey"), "Modal wajib mendukung properti opsional panelKey");
+    assert.ok(
+      modalUi.includes("panelAnimationClassName"),
+      "Modal wajib mendukung properti opsional panelAnimationClassName",
+    );
+    assert.match(modalUi, /hideCloseButton\s*=\s*false/, "Default hideCloseButton pada Modal harus tetap false");
+    assert.match(
+      modalUi,
+      /closeOnBackdropClick\s*=\s*true/,
+      "Default closeOnBackdropClick pada Modal harus tetap true",
+    );
+    assert.match(modalUi, /closeOnEsc\s*=\s*true/, "Default closeOnEsc pada Modal harus tetap true");
   });
 });

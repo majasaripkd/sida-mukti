@@ -15,6 +15,8 @@ interface ModalProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  panelKey?: React.Key;
+  panelAnimationClassName?: string;
   hideCloseButton?: boolean;
   closeOnBackdropClick?: boolean;
   closeOnEsc?: boolean;
@@ -55,6 +57,8 @@ export function Modal({
   children,
   footer,
   className,
+  panelKey,
+  panelAnimationClassName,
   hideCloseButton = false,
   closeOnBackdropClick = true,
   closeOnEsc = true,
@@ -98,6 +102,8 @@ export function Modal({
   if (!mounted || !isOpen) return null;
 
   const maxWidthClass = size ? (sizeClasses[size] || size) : "max-w-lg";
+  const panelAnimationClass =
+    panelAnimationClassName ?? "animate-in fade-in zoom-in-95 duration-200 ease-in-out";
 
   return createPortal(
     <div
@@ -115,12 +121,13 @@ export function Modal({
       {/* §18.1 Modal Content — center screen */}
       {/* §19.2 Slide + Fade entrance */}
       <div
+        key={panelKey}
         ref={modalRef}
         className={cn(
           "relative z-50 flex flex-col w-full max-h-[90vh] rounded-2xl bg-white p-6 shadow-2xl",
           maxWidthClass,
           // §18.4 ease-in-out + §19.2 slide+fade
-          "animate-in fade-in zoom-in-95 duration-200 ease-in-out",
+          panelAnimationClass,
           className
         )}
         role="dialog"

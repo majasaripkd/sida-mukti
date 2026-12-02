@@ -158,11 +158,12 @@ export function StrukturOrganisasiTab({
     foto_profil: null,
   });
 
-  // Modal New Group state
+  // Modal Group (Tambah & Edit Nama Kelompok) state
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
+  const [editingGroupTargetIdx, setEditingGroupTargetIdx] = useState<number | null>(null);
+  const [groupNameInput, setGroupNameInput] = useState("");
   const [groupModalError, setGroupModalError] = useState<string | null>(null);
-  const [isAddingGroup, setIsAddingGroup] = useState(false);
+  const [isSavingGroup, setIsSavingGroup] = useState(false);
 
   // Modal Delete Group state
   const [deletingGroupIdx, setDeletingGroupIdx] = useState<number | null>(null);
@@ -328,49 +329,115 @@ export function StrukturOrganisasiTab({
 
   // ─── Group Manipulation Handlers ──────────────────────────────────────────
 
+  const isEditingGroup = editingGroupTargetIdx !== null;
+
   const handleOpenGroupModal = () => {
+    setEditingGroupTargetIdx(null);
     setGroupModalError(null);
-    setNewGroupName("");
+    setGroupNameInput("");
     setIsGroupModalOpen(true);
   };
 
-  const handleAddGroup = async () => {
-    const trimmed = newGroupName.trim();
-    if (!trimmed || isAddingGroup) return;
+  const handleOpenEditGroup = (groupIdx: number) => {
+    const targetGroup = currentGroups[groupIdx];
+    if (!targetGroup) return;
+
+    setEditingGroupTargetIdx(groupIdx);
+    setGroupModalError(null);
+    setGroupNameInput(targetGroup.kelompok_pokja);
+    setIsGroupModalOpen(true);
+  };
+
+  const handleCloseGroupModal = () => {
+    if (isSavingGroup) return;
+    setGroupModalError(null);
+    setEditingGroupTargetIdx(null);
+    setGroupNameInput("");
+    setIsGroupModalOpen(false);
+  };
+
+  const handleSaveGroup = async () => {
+    if (isSavingGroup) return;
+
+    const trimmed = groupNameInput.trim();
+    if (!trimmed) {
+      setGroupModalError("Nama kelompok tidak boleh kosong.");
+      return;
+    }
+
+    if (trimmed.length > 100) {
+      setGroupModalError("Nama kelompok maksimal 100 karakter.");
+      return;
+    }
 
     const targetKategori = activeKategori;
     const previousGroups = targetKategori === "PKD" ? pkdGroups : fkdGroups;
+    const isEditing = editingGroupTargetIdx !== null;
+
+    if (isEditing) {
+      const targetGroup = previousGroups[editingGroupTargetIdx];
+      if (!targetGroup) {
+        handleCloseGroupModal();
+        return;
+      }
+
+      if (trimmed === targetGroup.kelompok_pokja.trim()) {
+        handleCloseGroupModal();
+        return;
+      }
+    }
 
     const isDuplicate = previousGroups.some(
-      (g) => g.kelompok_pokja.trim().toLowerCase() === trimmed.toLowerCase(),
+      (g, idx) =>
+        idx !== editingGroupTargetIdx &&
+        g.kelompok_pokja.trim().toLowerCase() === trimmed.toLowerCase(),
     );
     if (isDuplicate) {
       setGroupModalError(`Kelompok "${trimmed}" sudah ada di ${targetKategori}.`);
       return;
     }
 
-    const newGroup: DraftGroup = {
-      tempId: `grp-new-${Date.now()}`,
-      kelompok_pokja: trimmed,
-      urutan_kelompok: previousGroups.length + 1,
-      anggota: [],
-    };
+    const updated = isEditing
+      ? previousGroups.map((g, idx) =>
+          idx === editingGroupTargetIdx
+            ? {
+                ...g,
+                kelompok_pokja: trimmed,
+              }
+            : g,
+        )
+      : [
+          ...previousGroups,
+          {
+            tempId: `grp-new-${Date.now()}`,
+            kelompok_pokja: trimmed,
+            urutan_kelompok: previousGroups.length + 1,
+            anggota: [],
+          },
+        ];
 
-    const updated = [...previousGroups, newGroup];
     setGroupModalError(null);
-    setIsAddingGroup(true);
+    setIsSavingGroup(true);
 
     try {
       const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
       setIsGroupModalOpen(false);
+      setEditingGroupTargetIdx(null);
+      setGroupNameInput("");
       if (!saved) return;
 
-      setNewGroupName("");
-      setMemberActionFeedback({
-        title: "Kelompok baru telah ditambahkan",
-      });
+      setMemberActionFeedback(
+        isEditing
+          ? {
+              title: "Nama kelompok telah diperbarui",
+              description: "Perubahan nama kelompok berhasil disimpan ke dalam bagan struktur.",
+            }
+          : {
+              title: "Kelompok baru telah ditambahkan",
+            },
+      );
     } finally {
-      setIsAddingGroup(false);
+      setIsSavingGroup(false);
     }
   };
 
@@ -841,7 +908,7 @@ export function StrukturOrganisasiTab({
                     </div>
                   </div>
 
-                  {/* Kelompok Controls: Move Up/Down, Add Member, Delete Group */}
+                  {/* Kelompok Controls: Move Up/Down, Add Member, Edit Group, Delete Group */}
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -874,9 +941,19 @@ export function StrukturOrganisasiTab({
                     </Button>
                     <button
                       type="button"
+                      onClick={() => handleOpenEditGroup(groupIdx)}
+                      className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 transition-colors ml-1 cursor-pointer"
+                      title="Edit Nama Kelompok"
+                      aria-label="Edit Nama Kelompok"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDeleteGroup(groupIdx)}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors ml-1 cursor-pointer"
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                       title="Hapus Kelompok"
+                      aria-label="Hapus Kelompok"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1080,15 +1157,15 @@ export function StrukturOrganisasiTab({
         </div>
       )}
 
-      {/* ── MODAL TAMBAH KELOMPOK BARU ── */}
+      {/* ── MODAL TAMBAH / EDIT NAMA KELOMPOK ── */}
       <Modal
         isOpen={isGroupModalOpen}
-        onClose={() => {
-          if (isAddingGroup) return;
-          setGroupModalError(null);
-          setIsGroupModalOpen(false);
-        }}
-        title="Tambah Kelompok / Tingkatan Baru"
+        onClose={handleCloseGroupModal}
+        title={
+          isEditingGroup
+            ? "Edit Nama Kelompok"
+            : "Tambah Kelompok / Tingkatan Baru"
+        }
         size="sm"
         hideCloseButton={true}
         closeOnBackdropClick={false}
@@ -1098,23 +1175,20 @@ export function StrukturOrganisasiTab({
             <Button
               type="button"
               variant="outline"
-              disabled={isAddingGroup}
-              onClick={() => {
-                setGroupModalError(null);
-                setIsGroupModalOpen(false);
-              }}
+              disabled={isSavingGroup}
+              onClick={handleCloseGroupModal}
             >
               Batal
             </Button>
             <Button
               type="button"
               variant="default"
-              onClick={handleAddGroup}
-              disabled={!newGroupName.trim() || isAddingGroup}
-              isLoading={isAddingGroup}
+              onClick={handleSaveGroup}
+              disabled={!groupNameInput.trim() || isSavingGroup}
+              isLoading={isSavingGroup}
               loadingLabel="Menyimpan..."
             >
-              Tambahkan
+              {isEditingGroup ? "Simpan" : "Tambahkan"}
             </Button>
           </div>
         }
@@ -1126,23 +1200,34 @@ export function StrukturOrganisasiTab({
             </label>
             <Input
               type="text"
+              maxLength={100}
               placeholder={
                 activeKategori === "PKD"
                   ? "Contoh: Pengurus Inti / Seksi Kesehatan"
                   : "Contoh: Pimpinan Inti / Pokja I - Upaya Kesehatan"
               }
-              value={newGroupName}
+              value={groupNameInput}
               onChange={(e) => {
-                setNewGroupName(e.target.value);
+                setGroupNameInput(e.target.value);
                 if (groupModalError) setGroupModalError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSaveGroup();
+                }
               }}
               autoFocus
             />
             {groupModalError && (
-              <p className="text-xs text-red-600 font-medium mt-1.5">{groupModalError}</p>
+              <p role="alert" className="text-xs text-red-600 font-medium mt-1.5">
+                {groupModalError}
+              </p>
             )}
             <p className="text-[11px] text-gray-400 mt-1">
-              Kelompok ini akan menjadi blok visual dalam diagram organisasi.
+              {isEditingGroup
+                ? "Perubahan nama kelompok akan langsung diperbarui pada seluruh anggota di dalamnya."
+                : "Kelompok ini akan menjadi blok visual dalam diagram organisasi."}
             </p>
           </div>
         </div>

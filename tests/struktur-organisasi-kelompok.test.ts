@@ -663,4 +663,692 @@ test("Struktur Organisasi Kelompok Pendamping (PKD & FKD) — End-to-End di sida
       });
     });
   });
+
+  await t.test("6. Edit Nama Kelompok (PKD & FKD) di Database sida_mukti_test: Kelompok Kosong, Berisi Anggota, Urutan Terjaga, & Persistensi Reload", async () => {
+    const bidan = await prisma.bidan.findFirst({ orderBy: { id: "asc" } });
+    assert.ok(bidan, "Data canonical Bidan harus tersedia di sida_mukti_test");
+
+    // 6A. Skenario FKD: Kelompok kosong & kelompok berisi anggota (termasuk tautan Bidan)
+    await saveStrukturOrganisasiBatch("FKD", [
+      {
+        kelompok_pokja: "Kelompok Kosong Awal",
+        urutan_kelompok: 1,
+        anggota: [],
+      },
+      {
+        kelompok_pokja: "Pimpinan Inti Awal",
+        urutan_kelompok: 2,
+        anggota: [
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Pimpinan Inti Awal",
+            nama_anggota: "Bidan Placeholder",
+            jabatan: "Pembina FKD",
+            is_bidan: true,
+            urutan_tampil: 1,
+            foto_profil: null,
+            nik: null,
+            no_hp: null,
+          },
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Pimpinan Inti Awal",
+            nama_anggota: "H. Ahmad Uji",
+            jabatan: "Ketua FKD",
+            is_bidan: false,
+            urutan_tampil: 2,
+            foto_profil: null,
+            nik: "3303010101010001",
+            no_hp: "081234567890",
+          },
+        ],
+      },
+      {
+        kelompok_pokja: "Pokja Akhir Tetap",
+        urutan_kelompok: 3,
+        anggota: [
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Pokja Akhir Tetap",
+            nama_anggota: "Sari Pokja",
+            jabatan: "Koordinator",
+            is_bidan: false,
+            urutan_tampil: 1,
+            foto_profil: null,
+            nik: null,
+            no_hp: null,
+          },
+        ],
+      },
+    ]);
+
+    // Ubah nama kelompok kosong (urutan 1) dan kelompok berisi anggota (urutan 2 -> nama alfabetis di belakang urutan 3)
+    await saveStrukturOrganisasiBatch("FKD", [
+      {
+        kelompok_pokja: "Kelompok Kosong Revisi",
+        urutan_kelompok: 1,
+        anggota: [],
+      },
+      {
+        kelompok_pokja: "Zebra Pimpinan Revisi",
+        urutan_kelompok: 2,
+        anggota: [
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Zebra Pimpinan Revisi",
+            nama_anggota: bidan.nama_bidan,
+            jabatan: "Pembina FKD",
+            is_bidan: true,
+            urutan_tampil: 1,
+            foto_profil: bidan.foto_profil,
+            nik: bidan.nik,
+            no_hp: bidan.no_hp,
+          },
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Zebra Pimpinan Revisi",
+            nama_anggota: "H. Ahmad Uji",
+            jabatan: "Ketua FKD",
+            is_bidan: false,
+            urutan_tampil: 2,
+            foto_profil: null,
+            nik: "3303010101010001",
+            no_hp: "081234567890",
+          },
+        ],
+      },
+      {
+        kelompok_pokja: "Pokja Akhir Tetap",
+        urutan_kelompok: 3,
+        anggota: [
+          {
+            kategori_organisasi: "FKD",
+            kelompok_pokja: "Pokja Akhir Tetap",
+            nama_anggota: "Sari Pokja",
+            jabatan: "Koordinator",
+            is_bidan: false,
+            urutan_tampil: 1,
+            foto_profil: null,
+            nik: null,
+            no_hp: null,
+          },
+        ],
+      },
+    ]);
+
+    const reloadedFkd = await getStrukturOrganisasiGrouped("FKD");
+    assert.deepEqual(
+      reloadedFkd.map((g) => ({ name: g.kelompok_pokja, order: g.urutan_kelompok, count: g.anggota.length })),
+      [
+        { name: "Kelompok Kosong Revisi", order: 1, count: 0 },
+        { name: "Zebra Pimpinan Revisi", order: 2, count: 2 },
+        { name: "Pokja Akhir Tetap", order: 3, count: 1 },
+      ],
+      "Urutan kelompok dan jumlah anggota FKD wajib tetap terjaga setelah nama kelompok diubah",
+    );
+    assert.equal(reloadedFkd[1]?.anggota[0]?.kelompok_pokja, "Zebra Pimpinan Revisi");
+    assert.equal(reloadedFkd[1]?.anggota[0]?.nama_anggota, bidan.nama_bidan);
+    assert.equal(reloadedFkd[1]?.anggota[1]?.kelompok_pokja, "Zebra Pimpinan Revisi");
+    assert.equal(reloadedFkd[1]?.anggota[1]?.nik, "3303010101010001");
+    assert.equal(reloadedFkd[1]?.anggota[1]?.no_hp, "081234567890");
+
+    const oldFkdMembers = await prisma.struktur_organisasi.count({
+      where: {
+        kategori_organisasi: "FKD",
+        kelompok_pokja: { in: ["Kelompok Kosong Awal", "Pimpinan Inti Awal"] },
+      },
+    });
+    assert.equal(oldFkdMembers, 0, "Tidak boleh ada sisa anggota dengan nama kelompok FKD lama");
+
+    // 6B. Skenario PKD: Ubah nama kelompok PKD berisi anggota & kelompok kosong, lalu muat ulang
+    await saveStrukturOrganisasiBatch("PKD", [
+      {
+        kelompok_pokja: "Pengurus Inti PKD",
+        urutan_kelompok: 1,
+        anggota: [
+          {
+            kategori_organisasi: "PKD",
+            kelompok_pokja: "Pengurus Inti PKD",
+            nama_anggota: "Siti Rahmawati",
+            jabatan: "Ketua PKD",
+            is_bidan: false,
+            urutan_tampil: 1,
+            foto_profil: null,
+            nik: null,
+            no_hp: null,
+          },
+        ],
+      },
+      {
+        kelompok_pokja: "Seksi Kosong PKD",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ]);
+
+    await saveStrukturOrganisasiBatch("PKD", [
+      {
+        kelompok_pokja: "Pengurus Inti PKD Utama",
+        urutan_kelompok: 1,
+        anggota: [
+          {
+            kategori_organisasi: "PKD",
+            kelompok_pokja: "Pengurus Inti PKD Utama",
+            nama_anggota: "Siti Rahmawati",
+            jabatan: "Ketua PKD",
+            is_bidan: false,
+            urutan_tampil: 1,
+            foto_profil: null,
+            nik: null,
+            no_hp: null,
+          },
+        ],
+      },
+      {
+        kelompok_pokja: "Seksi Pelayanan PKD",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ]);
+
+    const reloadedPkd = await getStrukturOrganisasiGrouped("PKD");
+    assert.deepEqual(
+      reloadedPkd.map((g) => ({ name: g.kelompok_pokja, order: g.urutan_kelompok, count: g.anggota.length })),
+      [
+        { name: "Pengurus Inti PKD Utama", order: 1, count: 1 },
+        { name: "Seksi Pelayanan PKD", order: 2, count: 0 },
+      ],
+    );
+    assert.equal(reloadedPkd[0]?.anggota[0]?.kelompok_pokja, "Pengurus Inti PKD Utama");
+    assert.equal(reloadedPkd[0]?.anggota[0]?.nama_anggota, "Siti Rahmawati");
+  });
+
+  await t.test("7. UI Edit Nama Kelompok (PKD & FKD): Ikon Edit, Pre-filled Modal, Validasi, Rollback, Live Preview, & Tampilan Publik", async () => {
+    let saveCallCount = 0;
+    let shouldFailSave = false;
+    let lastSavedPayload: { kategori: "PKD" | "FKD"; groups: unknown } | null = null;
+
+    const createMember = (
+      id: number,
+      kategori: "PKD" | "FKD",
+      kelompok: string,
+      nama: string,
+      jabatan: string,
+      urutan: number,
+    ) => ({
+      id,
+      kategori_organisasi: kategori,
+      kelompok_pokja: kelompok,
+      nama_anggota: nama,
+      jabatan,
+      is_bidan: false,
+      urutan_tampil: urutan,
+      foto_profil: null,
+      nik: null,
+      no_hp: null,
+      created_at: new Date(),
+      updated_at: null,
+    });
+
+    let pkdStore: KelompokOrganisasiGroup[] = [
+      {
+        kelompok_pokja: "Pengurus Inti",
+        urutan_kelompok: 1,
+        anggota: [createMember(101, "PKD", "Pengurus Inti", "Siti Rahmawati", "Ketua PKD", 1)],
+      },
+      {
+        kelompok_pokja: "Seksi Kesehatan",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ];
+
+    let fkdStore: KelompokOrganisasiGroup[] = [
+      {
+        kelompok_pokja: "Pimpinan Inti",
+        urutan_kelompok: 1,
+        anggota: [createMember(201, "FKD", "Pimpinan Inti", "H. Ahmad Fauzi", "Ketua FKD", 1)],
+      },
+      {
+        kelompok_pokja: "Pokja I",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ];
+
+    mockGetGroupedAction = async (kategori) => ({
+      success: true,
+      data: kategori === "PKD" ? pkdStore : fkdStore,
+    });
+
+    mockSaveBatchAction = async (kategori, groupsRaw) => {
+      saveCallCount += 1;
+      lastSavedPayload = { kategori, groups: groupsRaw };
+      if (shouldFailSave) {
+        return { success: false, error: "Simulasi gagal menyimpan perubahan nama kelompok" };
+      }
+      const rawList = groupsRaw as {
+        kelompok_pokja: string;
+        urutan_kelompok: number;
+        anggota: {
+          nama_anggota: string;
+          jabatan: string;
+          is_bidan: boolean;
+          urutan_tampil: number;
+          foto_profil: string | null;
+          nik: string | null;
+          no_hp: string | null;
+        }[];
+      }[];
+      const mapped: KelompokOrganisasiGroup[] = rawList.map((g, gIdx) => ({
+        kelompok_pokja: g.kelompok_pokja,
+        urutan_kelompok: g.urutan_kelompok || gIdx + 1,
+        anggota: g.anggota.map((m, mIdx) => ({
+          id: (kategori === "PKD" ? 3000 : 4000) + gIdx * 100 + mIdx,
+          kategori_organisasi: kategori,
+          kelompok_pokja: g.kelompok_pokja,
+          nama_anggota: m.nama_anggota,
+          jabatan: m.jabatan,
+          is_bidan: m.is_bidan,
+          urutan_tampil: m.urutan_tampil,
+          foto_profil: m.foto_profil,
+          nik: m.nik,
+          no_hp: m.no_hp,
+          created_at: new Date(),
+          updated_at: null,
+        })),
+      }));
+      if (kategori === "PKD") {
+        pkdStore = mapped;
+      } else {
+        fkdStore = mapped;
+      }
+      return { success: true, data: mapped };
+    };
+
+    mockGetBidanProfileAction = async () => ({
+      success: true,
+      data: null,
+    });
+
+    try {
+      await withJsdom(async ({ dom, container }) => {
+        const { BidanUserContainer } = await import("../src/components/bidan/user/bidan-user-container");
+        const { OrganogramChart } = await import("../src/components/landing/organogram-chart");
+        const { createRoot } = await import("react-dom/client");
+        const root = createRoot(container);
+
+        await act(async () => {
+          root.render(
+            React.createElement(BidanUserContainer, {
+              initialKaderList: [],
+            }),
+          );
+        });
+        await flushAsync();
+
+        // Buka tab Struktur Organisasi (default kategori: PKD, mode: Form Builder)
+        const strukturTabBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Struktur Organisasi"),
+        );
+        assert.ok(strukturTabBtn, "Tombol tab Struktur Organisasi harus ditemukan");
+
+        await act(async () => {
+          strukturTabBtn.click();
+        });
+        await flushAsync();
+
+        // Pastikan tombol Edit Nama Kelompok ada di sebelah tombol Hapus Kelompok
+        const editButtons = Array.from(
+          container.querySelectorAll('button[aria-label="Edit Nama Kelompok"]'),
+        ) as HTMLButtonElement[];
+        assert.equal(editButtons.length, 2, "Kedua kelompok PKD harus memiliki tombol Edit Nama Kelompok");
+        assert.equal(editButtons[0]?.getAttribute("title"), "Edit Nama Kelompok");
+        assert.equal(
+          editButtons[0]?.nextElementSibling?.getAttribute("title"),
+          "Hapus Kelompok",
+          "Tombol Edit Nama Kelompok harus berada tepat di sebelah tombol Hapus Kelompok",
+        );
+
+        // 1. Klik Edit pada kelompok pertama PKD ("Pengurus Inti") -> modal pre-filled
+        await act(async () => {
+          editButtons[0]!.click();
+        });
+        await flushAsync();
+
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Edit Nama Kelompok"),
+          "Judul modal edit nama kelompok harus tampil",
+        );
+        const modalInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Pengurus Inti"]',
+        ) as HTMLInputElement | null;
+        assert.ok(modalInput, "Input nama kelompok di modal edit harus tampil");
+        assert.equal(modalInput.value, "Pengurus Inti", "Input wajib terisi otomatis dengan nama kelompok saat ini");
+
+        // 2. Tidak ada perubahan setelah trim -> tutup langsung tanpa memanggil server
+        await act(async () => {
+          setReactInputValue(dom.window, modalInput, "   Pengurus Inti   ");
+        });
+        const saveBtnNoChange = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveBtnNoChange, "Tombol Simpan harus ada pada mode edit");
+        await act(async () => {
+          saveBtnNoChange.click();
+        });
+        await flushAsync();
+
+        assert.equal(saveCallCount, 0, "Tanpa perubahan setelah dirapikan spasi tidak boleh memanggil server");
+        assert.equal(
+          dom.window.document.body.textContent?.includes("Edit Nama Kelompok"),
+          false,
+          "Modal edit wajib langsung tertutup saat nama tidak berubah",
+        );
+
+        // 3. Validasi kosong, > 100 karakter, dan duplikat case-insensitive pada PKD
+        const reopenEditBtn = container.querySelector(
+          'button[aria-label="Edit Nama Kelompok"]',
+        ) as HTMLButtonElement | null;
+        assert.ok(reopenEditBtn);
+        await act(async () => {
+          reopenEditBtn.click();
+        });
+        await flushAsync();
+
+        const editInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Pengurus Inti"]',
+        ) as HTMLInputElement | null;
+        assert.ok(editInput);
+
+        // 3a. Kosong (tombol Simpan disabled + Enter memunculkan pesan tanpa memanggil server)
+        await act(async () => {
+          setReactInputValue(dom.window, editInput, "   ");
+        });
+        const saveBtnEmpty = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveBtnEmpty);
+        assert.equal(saveBtnEmpty.disabled, true, "Tombol Simpan harus nonaktif saat nama kelompok kosong");
+
+        await act(async () => {
+          editInput.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        await flushAsync();
+        assert.equal(saveCallCount, 0);
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Nama kelompok tidak boleh kosong."),
+        );
+
+        // 3b. Melebihi 100 karakter
+        await act(async () => {
+          setReactInputValue(dom.window, editInput, "K".repeat(101));
+        });
+        const saveBtnOverLimit = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveBtnOverLimit);
+        await act(async () => {
+          saveBtnOverLimit.click();
+        });
+        await flushAsync();
+        assert.equal(saveCallCount, 0, "Nama > 100 karakter dilarang dikirim ke server");
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Nama kelompok maksimal 100 karakter."),
+        );
+
+        // 3c. Duplikat case-insensitive dengan kelompok lain di PKD ("Seksi Kesehatan")
+        await act(async () => {
+          setReactInputValue(dom.window, editInput, "seksi kesehatan");
+        });
+        const saveBtnDup = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveBtnDup);
+        await act(async () => {
+          saveBtnDup.click();
+        });
+        await flushAsync();
+        assert.equal(saveCallCount, 0, "Duplikat nama kelompok pada PKD dilarang dikirim ke server");
+        assert.ok(
+          dom.window.document.body.textContent?.includes('Kelompok "seksi kesehatan" sudah ada di PKD.'),
+        );
+
+        // 4. Perbaikan huruf kapital pada kelompok itu sendiri ("Pengurus Inti" -> "pengurus inti") harus diizinkan
+        await act(async () => {
+          setReactInputValue(dom.window, editInput, "pengurus inti");
+        });
+        const saveBtnCapFix = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveBtnCapFix);
+        await act(async () => {
+          saveBtnCapFix.click();
+        });
+        await flushAsync();
+
+        assert.equal(saveCallCount, 1, "Perbaikan kapitalisasi pada kelompok itu sendiri wajib tersimpan");
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Nama kelompok telah diperbarui"),
+          "Pop-up notifikasi sukses wajib muncul setelah berhasil mengubah nama kelompok",
+        );
+
+        const closeSuccessBtn1 = dom.window.document.body.querySelector(
+          "#member-action-success-close-btn",
+        ) as HTMLButtonElement | null;
+        assert.ok(closeSuccessBtn1);
+        await act(async () => {
+          closeSuccessBtn1.click();
+        });
+        await flushAsync();
+
+        // Ubah nama kelompok PKD ke nama baru yang jelas dan verifikasi payload anggota & Live Preview
+        const pkdEditBtnAfter = container.querySelector(
+          'button[aria-label="Edit Nama Kelompok"]',
+        ) as HTMLButtonElement | null;
+        assert.ok(pkdEditBtnAfter);
+        await act(async () => {
+          pkdEditBtnAfter.click();
+        });
+        await flushAsync();
+
+        const pkdInputRename = dom.window.document.body.querySelector(
+          'input[placeholder*="Pengurus Inti"]',
+        ) as HTMLInputElement | null;
+        assert.ok(pkdInputRename);
+        assert.equal(pkdInputRename.value, "pengurus inti");
+
+        await act(async () => {
+          setReactInputValue(dom.window, pkdInputRename, "Pengurus Inti Utama");
+        });
+        const savePkdRenameBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(savePkdRenameBtn);
+        await act(async () => {
+          savePkdRenameBtn.click();
+        });
+        await flushAsync();
+
+        assert.equal(saveCallCount, 2);
+        assert.equal(
+          (lastSavedPayload as { kategori: string } | null)?.kategori,
+          "PKD",
+        );
+        const savedPkdGroups = (lastSavedPayload as {
+          groups: { kelompok_pokja: string; anggota: { kelompok_pokja: string }[] }[];
+        }).groups;
+        assert.equal(savedPkdGroups[0]?.kelompok_pokja, "Pengurus Inti Utama");
+        assert.equal(savedPkdGroups[0]?.anggota[0]?.kelompok_pokja, "Pengurus Inti Utama");
+        assert.ok(container.textContent?.includes("Pengurus Inti Utama"));
+
+        const closeSuccessBtn2 = dom.window.document.body.querySelector(
+          "#member-action-success-close-btn",
+        ) as HTMLButtonElement | null;
+        assert.ok(closeSuccessBtn2);
+        await act(async () => {
+          closeSuccessBtn2.click();
+        });
+        await flushAsync();
+
+        // Verifikasi Live Preview PKD menampilkan nama kelompok baru
+        const livePreviewBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Live Preview"),
+        );
+        assert.ok(livePreviewBtn);
+        await act(async () => {
+          livePreviewBtn.click();
+        });
+        await flushAsync();
+        assert.ok(container.textContent?.includes("Pengurus Inti Utama"));
+        assert.ok(container.textContent?.includes("Siti Rahmawati"));
+
+        // Kembali ke Form Builder dan pindah ke kategori FKD
+        const builderBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Form Builder"),
+        );
+        assert.ok(builderBtn);
+        await act(async () => {
+          builderBtn.click();
+        });
+        await flushAsync();
+
+        const fkdBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("FKD (Forum Kesehatan Desa)"),
+        );
+        assert.ok(fkdBtn);
+        await act(async () => {
+          fkdBtn.click();
+        });
+        await flushAsync();
+
+        // 5. Edit kelompok FKD yang masih kosong (urutan ke-2: "Pokja I" -> "Pokja I - Pemberdayaan")
+        const fkdEditButtons = Array.from(
+          container.querySelectorAll('button[aria-label="Edit Nama Kelompok"]'),
+        ) as HTMLButtonElement[];
+        assert.equal(fkdEditButtons.length, 2, "Kedua kelompok FKD harus memiliki tombol Edit Nama Kelompok");
+
+        await act(async () => {
+          fkdEditButtons[1]!.click();
+        });
+        await flushAsync();
+
+        const fkdInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Pimpinan Inti"]',
+        ) as HTMLInputElement | null;
+        assert.ok(fkdInput);
+        assert.equal(fkdInput.value, "Pokja I");
+
+        await act(async () => {
+          setReactInputValue(dom.window, fkdInput, "Pokja I - Pemberdayaan");
+        });
+        const saveFkdBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveFkdBtn);
+        await act(async () => {
+          saveFkdBtn.click();
+        });
+        await flushAsync();
+
+        assert.equal(saveCallCount, 3);
+        assert.ok(container.textContent?.includes("Pokja I - Pemberdayaan"));
+        assert.ok(dom.window.document.body.textContent?.includes("Nama kelompok telah diperbarui"));
+
+        const closeSuccessBtn3 = dom.window.document.body.querySelector(
+          "#member-action-success-close-btn",
+        ) as HTMLButtonElement | null;
+        assert.ok(closeSuccessBtn3);
+        await act(async () => {
+          closeSuccessBtn3.click();
+        });
+        await flushAsync();
+
+        // 6. Simulasi server gagal saat edit nama kelompok FKD -> rollback & tanpa pop-up sukses
+        shouldFailSave = true;
+        const fkdFirstEditBtn = container.querySelector(
+          'button[aria-label="Edit Nama Kelompok"]',
+        ) as HTMLButtonElement | null;
+        assert.ok(fkdFirstEditBtn);
+        await act(async () => {
+          fkdFirstEditBtn.click();
+        });
+        await flushAsync();
+
+        const fkdFailInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Pimpinan Inti"]',
+        ) as HTMLInputElement | null;
+        assert.ok(fkdFailInput);
+        await act(async () => {
+          setReactInputValue(dom.window, fkdFailInput, "Pimpinan Gagal Simpan");
+        });
+        const saveFailBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Simpan",
+        ) as HTMLButtonElement | undefined;
+        assert.ok(saveFailBtn);
+        await act(async () => {
+          saveFailBtn.click();
+        });
+        await flushAsync();
+
+        assert.equal(
+          dom.window.document.body.textContent?.includes("Nama kelompok telah diperbarui"),
+          false,
+          "Pop-up sukses DILARANG muncul saat server gagal menyimpan edit nama kelompok",
+        );
+        assert.equal(
+          container.textContent?.includes("Pimpinan Gagal Simpan"),
+          false,
+          "Nama kelompok gagal simpan wajib di-rollback ke nama sebelumnya",
+        );
+        assert.ok(
+          container.textContent?.includes("Pimpinan Inti"),
+          "Nama kelompok lama wajib tampil kembali setelah rollback",
+        );
+        assert.ok(
+          container.textContent?.includes("Simulasi gagal menyimpan perubahan nama kelompok"),
+          "Banner error wajib tampil saat edit nama kelompok gagal disimpan",
+        );
+
+        // 7. Verifikasi tampilan publik OrganogramChart menampilkan hasil nama kelompok PKD & FKD terbaru
+        await act(async () => {
+          root.render(
+            React.createElement(OrganogramChart, {
+              kaderList: [],
+              pkdGroups: pkdStore,
+              fkdGroups: fkdStore,
+            }),
+          );
+        });
+        await flushAsync();
+
+        assert.ok(
+          container.textContent?.includes("Pengurus Inti Utama"),
+          "Tampilan publik PKD wajib menampilkan nama kelompok baru",
+        );
+
+        const publicFkdTab = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Forum Kesehatan Desa"),
+        );
+        assert.ok(publicFkdTab);
+        await act(async () => {
+          publicFkdTab.click();
+        });
+        await flushAsync();
+
+        assert.ok(
+          container.textContent?.includes("Pokja I - Pemberdayaan"),
+          "Tampilan publik FKD wajib menampilkan nama kelompok baru",
+        );
+
+        await act(async () => {
+          root.unmount();
+        });
+      });
+    } finally {
+      mockGetGroupedAction = null;
+      mockSaveBatchAction = null;
+      mockGetBidanProfileAction = null;
+    }
+  });
 });

@@ -1322,7 +1322,6 @@ export async function saveStrukturOrganisasiBatchAction(
 
     try {
       revalidatePath("/");
-      revalidatePath("/bidan/user");
     } catch {
       // ignore
     }

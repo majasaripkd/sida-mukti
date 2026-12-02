@@ -167,6 +167,7 @@ export function StrukturOrganisasiTab({
 
   // Modal Delete Group state
   const [deletingGroupIdx, setDeletingGroupIdx] = useState<number | null>(null);
+  const [deletingGroupName, setDeletingGroupName] = useState<string | null>(null);
   const [isDeletingGroup, setIsDeletingGroup] = useState(false);
 
   // Modal Delete Member state
@@ -443,11 +444,20 @@ export function StrukturOrganisasiTab({
 
   const handleDeleteGroup = (groupIdx: number) => {
     setDeletingGroupIdx(groupIdx);
+    setDeletingGroupName(currentGroups[groupIdx]?.kelompok_pokja ?? null);
+  };
+
+  const handleCloseDeleteGroupModal = () => {
+    if (isDeletingGroup) return;
+    setDeletingGroupIdx(null);
+    setDeletingGroupName(null);
   };
 
   const handleConfirmDeleteGroup = async () => {
+    if (isDeletingGroup) return;
     if (deletingGroupIdx === null || deletingGroupIdx >= currentGroups.length) {
       setDeletingGroupIdx(null);
+      setDeletingGroupName(null);
       return;
     }
 
@@ -456,14 +466,16 @@ export function StrukturOrganisasiTab({
 
     setIsDeletingGroup(true);
     try {
-      const updated = previousGroups.filter((_, idx) => idx !== deletingGroupIdx);
-      // Re-index urutan_kelompok
-      updated.forEach((g, idx) => {
-        g.urutan_kelompok = idx + 1;
-      });
-      setDeletingGroupIdx(null);
+      const updated = previousGroups
+        .filter((_, idx) => idx !== deletingGroupIdx)
+        .map((g, idx) => ({
+          ...g,
+          urutan_kelompok: idx + 1,
+        }));
 
       const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      setDeletingGroupIdx(null);
+      setDeletingGroupName(null);
       if (!saved) return;
 
       setMemberActionFeedback({
@@ -537,25 +549,38 @@ export function StrukturOrganisasiTab({
     });
   };
 
+  const handleCloseDeleteMemberModal = () => {
+    if (isDeletingMember) return;
+    setDeletingMember(null);
+  };
+
   const handleConfirmDeleteMember = async () => {
-    if (!deletingMember) return;
+    if (isDeletingMember || !deletingMember) return;
     const { groupIdx, memberIdx } = deletingMember;
     const targetKategori = activeKategori;
     const previousGroups = currentGroups;
+    const targetGroup = previousGroups[groupIdx];
+    if (!targetGroup) {
+      setDeletingMember(null);
+      return;
+    }
 
     setIsDeletingMember(true);
     try {
       const updated = [...previousGroups];
-      const group = { ...updated[groupIdx]! };
-      group.anggota = group.anggota.filter((_, idx) => idx !== memberIdx);
-      group.anggota.forEach((m, idx) => {
-        m.urutan_tampil = idx + 1;
-      });
+      const group = {
+        ...targetGroup,
+        anggota: targetGroup.anggota
+          .filter((_, idx) => idx !== memberIdx)
+          .map((m, idx) => ({
+            ...m,
+            urutan_tampil: idx + 1,
+          })),
+      };
       updated[groupIdx] = group;
 
-      setDeletingMember(null);
-
       const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      setDeletingMember(null);
       if (!saved) return;
 
       setMemberActionFeedback({
@@ -596,8 +621,13 @@ export function StrukturOrganisasiTab({
     await commitOptimisticGroups(targetKategori, previousGroups, updated);
   };
 
+  const handleCloseMemberModal = () => {
+    if (isSavingMember) return;
+    setIsMemberModalOpen(false);
+  };
+
   const handleSaveMemberModal = async () => {
-    if (editingGroupIdx === null) return;
+    if (isSavingMember || editingGroupIdx === null) return;
 
     if (memberFormData.is_bidan) {
       if (!memberFormData.jabatan.trim()) {
@@ -656,9 +686,8 @@ export function StrukturOrganisasiTab({
 
     setIsSavingMember(true);
     try {
-      setIsMemberModalOpen(false);
-
       const saved = await commitOptimisticGroups(targetKategori, previousGroups, updated);
+      setIsMemberModalOpen(false);
       if (!saved) return;
 
       if (isEditing) {
@@ -1236,7 +1265,7 @@ export function StrukturOrganisasiTab({
       {/* ── MODAL KONFIRMASI HAPUS KELOMPOK ── */}
       <Modal
         isOpen={deletingGroupIdx !== null}
-        onClose={() => setDeletingGroupIdx(null)}
+        onClose={handleCloseDeleteGroupModal}
         title="Konfirmasi Hapus"
         size="max-w-xs"
         hideCloseButton={true}
@@ -1248,7 +1277,8 @@ export function StrukturOrganisasiTab({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setDeletingGroupIdx(null)}
+              disabled={isDeletingGroup}
+              onClick={handleCloseDeleteGroupModal}
               className="text-xs min-w-16"
             >
               Tidak
@@ -1277,9 +1307,16 @@ export function StrukturOrganisasiTab({
               <p className="text-sm font-medium text-gray-900">
                 Yakin ingin menghapus kelompok ini?
               </p>
-              {deletingGroupIdx !== null && currentGroups[deletingGroupIdx]?.kelompok_pokja && (
+              {(deletingGroupName ||
+                (deletingGroupIdx !== null && currentGroups[deletingGroupIdx]?.kelompok_pokja)) && (
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Kelompok: <span className="font-semibold text-gray-700">{currentGroups[deletingGroupIdx].kelompok_pokja}</span>
+                  Kelompok:{" "}
+                  <span className="font-semibold text-gray-700">
+                    {deletingGroupName ??
+                      (deletingGroupIdx !== null
+                        ? currentGroups[deletingGroupIdx]?.kelompok_pokja
+                        : "")}
+                  </span>
                 </p>
               )}
             </div>
@@ -1290,7 +1327,7 @@ export function StrukturOrganisasiTab({
       {/* ── MODAL KONFIRMASI HAPUS ANGGOTA ── */}
       <Modal
         isOpen={deletingMember !== null}
-        onClose={() => setDeletingMember(null)}
+        onClose={handleCloseDeleteMemberModal}
         title="Konfirmasi Hapus"
         size="max-w-xs"
         hideCloseButton={true}
@@ -1302,7 +1339,8 @@ export function StrukturOrganisasiTab({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setDeletingMember(null)}
+              disabled={isDeletingMember}
+              onClick={handleCloseDeleteMemberModal}
               className="text-xs min-w-16"
             >
               Tidak
@@ -1344,7 +1382,7 @@ export function StrukturOrganisasiTab({
       {/* ── MODAL INPUT / EDIT ANGGOTA (REVISI.MD BAGIAN D) ── */}
       <Modal
         isOpen={isMemberModalOpen}
-        onClose={() => setIsMemberModalOpen(false)}
+        onClose={handleCloseMemberModal}
         title={
           editingMemberIdx !== null
             ? "Edit Anggota Struktur Organisasi"
@@ -1359,7 +1397,8 @@ export function StrukturOrganisasiTab({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setIsMemberModalOpen(false)}
+              disabled={isSavingMember}
+              onClick={handleCloseMemberModal}
             >
               Kembali
             </Button>
@@ -1558,14 +1597,15 @@ export function StrukturOrganisasiTab({
       <Modal
         isOpen={memberActionFeedback !== null}
         onClose={() => setMemberActionFeedback(null)}
+        panelAnimationClassName="modal-confirm-pop-in"
         hideCloseButton={true}
         closeOnBackdropClick={false}
         closeOnEsc={false}
         size="max-w-xs"
         className="text-center"
       >
-        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+        <div className="flex flex-col items-center justify-center p-0 space-y-3">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm modal-confirm-icon-in">
             <CheckCircle2 className="h-8 w-8 stroke-[2]" />
           </div>
 

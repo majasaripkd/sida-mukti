@@ -1351,4 +1351,602 @@ test("Struktur Organisasi Kelompok Pendamping (PKD & FKD) — End-to-End di sida
       mockGetBidanProfileAction = null;
     }
   });
+
+  await t.test("8. Timing Modal Loading, Pop-Up Sukses GPU, Rollback Gagal (PKD & FKD), & Kontrak Server Action", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+
+    // Verifikasi kontrak optimasi Server Action saveStrukturOrganisasiBatchAction
+    const actionsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/server/actions.ts"), "utf-8");
+    const batchActionMatch = actionsSrc.match(
+      /export async function saveStrukturOrganisasiBatchAction[\s\S]*?\n\}\n/,
+    );
+    assert.ok(batchActionMatch, "Fungsi saveStrukturOrganisasiBatchAction harus ditemukan di src/server/actions.ts");
+    assert.ok(
+      batchActionMatch[0].includes('revalidatePath("/")'),
+      'saveStrukturOrganisasiBatchAction wajib mempertahankan revalidatePath("/") untuk Landing Page',
+    );
+    assert.ok(
+      batchActionMatch[0].includes("recordLogAktivitas"),
+      "saveStrukturOrganisasiBatchAction wajib mempertahankan pencatatan recordLogAktivitas",
+    );
+    assert.equal(
+      batchActionMatch[0].includes('revalidatePath("/bidan/user")'),
+      false,
+      'saveStrukturOrganisasiBatchAction tidak boleh memanggil revalidatePath("/bidan/user") yang memicu listKader() ulang',
+    );
+
+    const createMember = (
+      id: number,
+      kategori: "PKD" | "FKD",
+      kelompok: string,
+      nama: string,
+      jabatan: string,
+      urutan: number,
+    ) => ({
+      id,
+      kategori_organisasi: kategori,
+      kelompok_pokja: kelompok,
+      nama_anggota: nama,
+      jabatan,
+      is_bidan: false,
+      urutan_tampil: urutan,
+      foto_profil: null,
+      nik: null,
+      no_hp: null,
+      created_at: new Date(),
+      updated_at: null,
+    });
+
+    let pkdStore: KelompokOrganisasiGroup[] = [
+      {
+        kelompok_pokja: "Pengurus Inti",
+        urutan_kelompok: 1,
+        anggota: [createMember(101, "PKD", "Pengurus Inti", "Siti Rahmawati", "Ketua PKD", 1)],
+      },
+      {
+        kelompok_pokja: "Seksi Kesehatan",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ];
+
+    let fkdStore: KelompokOrganisasiGroup[] = [
+      {
+        kelompok_pokja: "Pimpinan Inti",
+        urutan_kelompok: 1,
+        anggota: [createMember(201, "FKD", "Pimpinan Inti", "H. Ahmad Fauzi", "Ketua FKD", 1)],
+      },
+      {
+        kelompok_pokja: "Pokja I",
+        urutan_kelompok: 2,
+        anggota: [],
+      },
+    ];
+
+    const mapGroupsPayload = (kategori: "PKD" | "FKD", groupsRaw: unknown): KelompokOrganisasiGroup[] => {
+      const rawList = groupsRaw as {
+        kelompok_pokja: string;
+        urutan_kelompok: number;
+        anggota: {
+          nama_anggota: string;
+          jabatan: string;
+          is_bidan: boolean;
+          urutan_tampil: number;
+          foto_profil: string | null;
+          nik: string | null;
+          no_hp: string | null;
+        }[];
+      }[];
+      return rawList.map((g, gIdx) => ({
+        kelompok_pokja: g.kelompok_pokja,
+        urutan_kelompok: g.urutan_kelompok || gIdx + 1,
+        anggota: g.anggota.map((m, mIdx) => ({
+          id: (kategori === "PKD" ? 5000 : 6000) + gIdx * 100 + mIdx,
+          kategori_organisasi: kategori,
+          kelompok_pokja: g.kelompok_pokja,
+          nama_anggota: m.nama_anggota,
+          jabatan: m.jabatan,
+          is_bidan: m.is_bidan,
+          urutan_tampil: m.urutan_tampil,
+          foto_profil: m.foto_profil,
+          nik: m.nik,
+          no_hp: m.no_hp,
+          created_at: new Date(),
+          updated_at: null,
+        })),
+      }));
+    };
+
+    type SaveActionResult = { success: boolean; data?: KelompokOrganisasiGroup[]; error?: string };
+    let pendingSave:
+      | {
+          kategori: "PKD" | "FKD";
+          groupsRaw: unknown;
+          resolve: (res: SaveActionResult) => void;
+        }
+      | null = null;
+
+    mockGetGroupedAction = async (kategori) => ({
+      success: true,
+      data: kategori === "PKD" ? pkdStore : fkdStore,
+    });
+
+    mockSaveBatchAction = (kategori, groupsRaw) =>
+      new Promise<SaveActionResult>((resolve) => {
+        pendingSave = { kategori, groupsRaw, resolve };
+      });
+
+    mockGetBidanProfileAction = async () => ({
+      success: true,
+      data: null,
+    });
+
+    const resolvePendingSuccess = async () => {
+      assert.ok(pendingSave, "Harus ada permintaan saveStrukturOrganisasiBatchAction yang sedang menunggu");
+      const current = pendingSave;
+      pendingSave = null;
+      const mapped = mapGroupsPayload(current.kategori, current.groupsRaw);
+      if (current.kategori === "PKD") {
+        pkdStore = mapped;
+      } else {
+        fkdStore = mapped;
+      }
+      await act(async () => {
+        current.resolve({ success: true, data: mapped });
+      });
+      await flushAsync();
+    };
+
+    const resolvePendingFailure = async (errorMessage: string) => {
+      assert.ok(pendingSave, "Harus ada permintaan saveStrukturOrganisasiBatchAction yang sedang menunggu");
+      const current = pendingSave;
+      pendingSave = null;
+      await act(async () => {
+        current.resolve({ success: false, error: errorMessage });
+      });
+      await flushAsync();
+    };
+
+    const assertSuccessModalGpuAndClose = async (
+      doc: Document,
+      expectedTitle: string,
+      expectedDescription?: string,
+    ) => {
+      const titleEl = doc.body.querySelector("#member-action-success-title") as HTMLElement | null;
+      assert.ok(titleEl, `Pop-up sukses "${expectedTitle}" harus langsung tampil setelah server merespons`);
+      assert.equal(titleEl.textContent?.trim(), expectedTitle);
+      if (expectedDescription) {
+        assert.ok(doc.body.textContent?.includes(expectedDescription));
+      }
+
+      const modalPanel = titleEl.closest('div[role="dialog"]') as HTMLElement | null;
+      assert.ok(modalPanel, "Panel dialog pop-up sukses harus ditemukan");
+      assert.ok(
+        modalPanel.className.includes("modal-confirm-pop-in"),
+        "Panel pop-up sukses wajib memakai animasi GPU modal-confirm-pop-in",
+      );
+      assert.equal(
+        modalPanel.className.includes("animate-in"),
+        false,
+        "Panel pop-up sukses tidak boleh memakai kelas animate-in bawaan jika sudah memakai modal-confirm-pop-in",
+      );
+
+      const contentWrapper = titleEl.parentElement?.parentElement as HTMLElement | null;
+      assert.ok(contentWrapper, "Wrapper konten pop-up sukses harus ditemukan");
+      assert.equal(
+        contentWrapper.className.includes("animate-in"),
+        false,
+        "Wrapper konten pop-up sukses tidak boleh memakai animasi ganda animate-in",
+      );
+
+      const iconBadge = contentWrapper.firstElementChild as HTMLElement | null;
+      assert.ok(iconBadge, "Badge ikon centang pop-up sukses harus ditemukan");
+      assert.ok(
+        iconBadge.className.includes("modal-confirm-icon-in"),
+        "Badge ikon centang pop-up sukses wajib memakai kelas modal-confirm-icon-in",
+      );
+      assert.equal(
+        iconBadge.className.includes("animate-in"),
+        false,
+        "Badge ikon centang tidak boleh memakai animasi ganda animate-in",
+      );
+
+      const closeBtn = doc.body.querySelector("#member-action-success-close-btn") as HTMLButtonElement | null;
+      assert.ok(closeBtn, "Tombol Tutup pop-up sukses harus tersedia");
+      await act(async () => {
+        closeBtn.click();
+      });
+      await flushAsync();
+      assert.equal(doc.body.querySelector("#member-action-success-title"), null);
+    };
+
+    const findBodyButton = (doc: Document, label: string): HTMLButtonElement | undefined =>
+      Array.from(doc.body.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === label,
+      ) as HTMLButtonElement | undefined;
+
+    try {
+      await withJsdom(async ({ dom, container }) => {
+        const { BidanUserContainer } = await import("../src/components/bidan/user/bidan-user-container");
+        const { createRoot } = await import("react-dom/client");
+        const root = createRoot(container);
+
+        await act(async () => {
+          root.render(
+            React.createElement(BidanUserContainer, {
+              initialKaderList: [],
+            }),
+          );
+        });
+        await flushAsync();
+
+        // Masuk ke tab Struktur Organisasi (default PKD)
+        const strukturTabBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Struktur Organisasi"),
+        );
+        assert.ok(strukturTabBtn, "Tombol tab Struktur Organisasi harus ditemukan");
+        await act(async () => {
+          strukturTabBtn.click();
+        });
+        await flushAsync();
+
+        // ── 8A. PKD: Tambah Anggota (loading tertahan -> sukses -> pop-up GPU) ──
+        const addPkdMemberBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Tambah Anggota"),
+        ) as HTMLButtonElement | undefined;
+        assert.ok(addPkdMemberBtn, "Tombol Tambah Anggota PKD harus ada");
+        await act(async () => {
+          addPkdMemberBtn.click();
+        });
+        await flushAsync();
+
+        const pkdNameInput = dom.window.document.body.querySelector(
+          'input[placeholder="Contoh: Siti Rahmawati"]',
+        ) as HTMLInputElement | null;
+        const pkdRoleInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Ketua / Sekretaris"]',
+        ) as HTMLInputElement | null;
+        assert.ok(pkdNameInput && pkdRoleInput);
+
+        await act(async () => {
+          setReactInputValue(dom.window, pkdNameInput, "Dewi Lestari");
+          setReactInputValue(dom.window, pkdRoleInput, "Sekretaris PKD");
+        });
+
+        const applyAddPkdBtn = findBodyButton(dom.window.document, "Terapkan");
+        assert.ok(applyAddPkdBtn);
+        await act(async () => {
+          applyAddPkdBtn.click();
+        });
+
+        // Saat request server belum selesai: modal tetap terbuka, tombol Terapkan menampilkan "Menyimpan...", Kembali nonaktif
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Tambah Anggota Struktur Organisasi"),
+          "Modal Tambah Anggota PKD wajib tetap terbuka selama proses simpan ke server berlangsung",
+        );
+        const savingAddPkdBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menyimpan..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelAddPkdBtn = findBodyButton(dom.window.document, "Kembali");
+        assert.ok(savingAddPkdBtn && savingAddPkdBtn.disabled, 'Tombol submit harus menampilkan "Menyimpan..." dan nonaktif');
+        assert.ok(cancelAddPkdBtn && cancelAddPkdBtn.disabled, 'Tombol "Kembali" wajib dinonaktifkan saat Menyimpan...');
+        assert.equal(
+          dom.window.document.body.querySelector("#member-action-success-title"),
+          null,
+          "Pop-up sukses tidak boleh muncul sebelum server selesai menyimpan",
+        );
+
+        await resolvePendingSuccess();
+        assert.equal(
+          dom.window.document.body.textContent?.includes("Tambah Anggota Struktur Organisasi"),
+          false,
+          "Modal Tambah Anggota PKD wajib tertutup setelah penyimpanan berhasil",
+        );
+        await assertSuccessModalGpuAndClose(dom.window.document, "Anggota baru telah ditambahkan");
+
+        // ── 8B. PKD: Edit Anggota (loading tertahan -> sukses -> pop-up GPU) ──
+        const editPkdMemberBtns = container.querySelectorAll('button[title="Edit"]');
+        assert.ok(editPkdMemberBtns.length >= 1);
+        await act(async () => {
+          (editPkdMemberBtns[0] as HTMLButtonElement).click();
+        });
+        await flushAsync();
+
+        const editPkdRoleInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Ketua / Sekretaris"]',
+        ) as HTMLInputElement | null;
+        assert.ok(editPkdRoleInput);
+        await act(async () => {
+          setReactInputValue(dom.window, editPkdRoleInput, "Ketua PKD Utama");
+        });
+
+        const applyEditPkdBtn = findBodyButton(dom.window.document, "Terapkan");
+        assert.ok(applyEditPkdBtn);
+        await act(async () => {
+          applyEditPkdBtn.click();
+        });
+
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Edit Anggota Struktur Organisasi"),
+          "Modal Edit Anggota PKD wajib tetap terbuka selama proses simpan berlangsung",
+        );
+        const savingEditPkdBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menyimpan..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelEditPkdBtn = findBodyButton(dom.window.document, "Kembali");
+        assert.ok(savingEditPkdBtn && savingEditPkdBtn.disabled);
+        assert.ok(cancelEditPkdBtn && cancelEditPkdBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(
+          dom.window.document.body.textContent?.includes("Edit Anggota Struktur Organisasi"),
+          false,
+        );
+        await assertSuccessModalGpuAndClose(
+          dom.window.document,
+          "Data telah berhasil diperbarui",
+          "Perubahan data anggota berhasil disimpan ke dalam bagan struktur.",
+        );
+
+        // ── 8C. PKD: Hapus Anggota (loading tertahan -> sukses -> pop-up GPU) ──
+        const deletePkdMemberBtns = container.querySelectorAll('button[title="Hapus"]');
+        assert.equal(deletePkdMemberBtns.length, 2);
+        await act(async () => {
+          (deletePkdMemberBtns[1] as HTMLButtonElement).click();
+        });
+        await flushAsync();
+
+        const confirmDeleteMemberBtn = findBodyButton(dom.window.document, "Ya");
+        assert.ok(confirmDeleteMemberBtn);
+        await act(async () => {
+          confirmDeleteMemberBtn.click();
+        });
+
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Yakin ingin menghapus?"),
+          "Modal Konfirmasi Hapus Anggota wajib tetap terbuka selama penghapusan berlangsung",
+        );
+        const deletingMemberBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menghapus..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelDeleteMemberBtn = findBodyButton(dom.window.document, "Tidak");
+        assert.ok(deletingMemberBtn && deletingMemberBtn.disabled);
+        assert.ok(cancelDeleteMemberBtn && cancelDeleteMemberBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(dom.window.document.body.textContent?.includes("Yakin ingin menghapus?"), false);
+        await assertSuccessModalGpuAndClose(
+          dom.window.document,
+          "Data berhasil dihapus",
+          "Data anggota berhasil dihapus dari struktur organisasi.",
+        );
+
+        // ── 8D. PKD: Hapus Kelompok (loading tertahan -> sukses -> pop-up GPU) ──
+        const deletePkdGroupBtns = container.querySelectorAll('button[title="Hapus Kelompok"]');
+        assert.equal(deletePkdGroupBtns.length, 2);
+        await act(async () => {
+          (deletePkdGroupBtns[1] as HTMLButtonElement).click();
+        });
+        await flushAsync();
+
+        const confirmDeletePkdGroupBtn = findBodyButton(dom.window.document, "Ya");
+        assert.ok(confirmDeletePkdGroupBtn);
+        await act(async () => {
+          confirmDeletePkdGroupBtn.click();
+        });
+
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Yakin ingin menghapus kelompok ini?"),
+          "Modal Konfirmasi Hapus Kelompok PKD wajib tetap terbuka selama proses hapus berlangsung",
+        );
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Seksi Kesehatan"),
+          "Nama kelompok PKD yang sedang dihapus harus tetap tampil stabil selama loading",
+        );
+        const deletingPkdGroupBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menghapus..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelDeletePkdGroupBtn = findBodyButton(dom.window.document, "Tidak");
+        assert.ok(deletingPkdGroupBtn && deletingPkdGroupBtn.disabled);
+        assert.ok(cancelDeletePkdGroupBtn && cancelDeletePkdGroupBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(dom.window.document.body.textContent?.includes("Yakin ingin menghapus kelompok ini?"), false);
+        await assertSuccessModalGpuAndClose(
+          dom.window.document,
+          "Data berhasil dihapus",
+          "Kelompok berhasil dihapus dari struktur organisasi.",
+        );
+
+        // ── 8E. PKD: Gagal Tambah Anggota -> Modal tertutup, rollback, error banner, tanpa pop-up sukses ──
+        const addPkdFailBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Tambah Anggota"),
+        ) as HTMLButtonElement | undefined;
+        assert.ok(addPkdFailBtn);
+        await act(async () => {
+          addPkdFailBtn.click();
+        });
+        await flushAsync();
+
+        const failPkdNameInput = dom.window.document.body.querySelector(
+          'input[placeholder="Contoh: Siti Rahmawati"]',
+        ) as HTMLInputElement | null;
+        const failPkdRoleInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Ketua / Sekretaris"]',
+        ) as HTMLInputElement | null;
+        assert.ok(failPkdNameInput && failPkdRoleInput);
+        await act(async () => {
+          setReactInputValue(dom.window, failPkdNameInput, "Anggota Gagal PKD");
+          setReactInputValue(dom.window, failPkdRoleInput, "Anggota");
+        });
+
+        const applyFailPkdBtn = findBodyButton(dom.window.document, "Terapkan");
+        assert.ok(applyFailPkdBtn);
+        await act(async () => {
+          applyFailPkdBtn.click();
+        });
+        await resolvePendingFailure("Simulasi gagal tambah anggota PKD");
+
+        assert.equal(dom.window.document.body.textContent?.includes("Tambah Anggota Struktur Organisasi"), false);
+        assert.equal(dom.window.document.body.querySelector("#member-action-success-title"), null);
+        assert.equal(container.textContent?.includes("Anggota Gagal PKD"), false);
+        assert.ok(container.textContent?.includes("Simulasi gagal tambah anggota PKD"));
+
+        // ── 8F. Pindah ke FKD: Tambah Anggota, Edit Anggota, Hapus Kelompok (Indeks 0), & Gagal Rollback ──
+        const fkdBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("FKD (Forum Kesehatan Desa)"),
+        );
+        assert.ok(fkdBtn);
+        await act(async () => {
+          fkdBtn.click();
+        });
+        await flushAsync();
+
+        // Tambah Anggota FKD
+        const addFkdMemberBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Tambah Anggota"),
+        ) as HTMLButtonElement | undefined;
+        assert.ok(addFkdMemberBtn);
+        await act(async () => {
+          addFkdMemberBtn.click();
+        });
+        await flushAsync();
+
+        const fkdNameInput = dom.window.document.body.querySelector(
+          'input[placeholder="Contoh: Siti Rahmawati"]',
+        ) as HTMLInputElement | null;
+        const fkdRoleInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Ketua / Sekretaris"]',
+        ) as HTMLInputElement | null;
+        assert.ok(fkdNameInput && fkdRoleInput);
+        await act(async () => {
+          setReactInputValue(dom.window, fkdNameInput, "Eka Prasetya");
+          setReactInputValue(dom.window, fkdRoleInput, "Sekretaris FKD");
+        });
+
+        const applyAddFkdBtn = findBodyButton(dom.window.document, "Terapkan");
+        assert.ok(applyAddFkdBtn);
+        await act(async () => {
+          applyAddFkdBtn.click();
+        });
+
+        assert.ok(dom.window.document.body.textContent?.includes("Tambah Anggota Struktur Organisasi"));
+        const savingAddFkdBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menyimpan..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelAddFkdBtn = findBodyButton(dom.window.document, "Kembali");
+        assert.ok(savingAddFkdBtn && savingAddFkdBtn.disabled);
+        assert.ok(cancelAddFkdBtn && cancelAddFkdBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(dom.window.document.body.textContent?.includes("Tambah Anggota Struktur Organisasi"), false);
+        await assertSuccessModalGpuAndClose(dom.window.document, "Anggota baru telah ditambahkan");
+
+        // Edit Anggota FKD
+        const editFkdMemberBtn = container.querySelector('button[title="Edit"]') as HTMLButtonElement | null;
+        assert.ok(editFkdMemberBtn);
+        await act(async () => {
+          editFkdMemberBtn.click();
+        });
+        await flushAsync();
+
+        const editFkdRoleInput = dom.window.document.body.querySelector(
+          'input[placeholder*="Ketua / Sekretaris"]',
+        ) as HTMLInputElement | null;
+        assert.ok(editFkdRoleInput);
+        await act(async () => {
+          setReactInputValue(dom.window, editFkdRoleInput, "Ketua Umum FKD");
+        });
+
+        const applyEditFkdBtn = findBodyButton(dom.window.document, "Terapkan");
+        assert.ok(applyEditFkdBtn);
+        await act(async () => {
+          applyEditFkdBtn.click();
+        });
+
+        assert.ok(dom.window.document.body.textContent?.includes("Edit Anggota Struktur Organisasi"));
+        const savingEditFkdBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menyimpan..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelEditFkdBtn = findBodyButton(dom.window.document, "Kembali");
+        assert.ok(savingEditFkdBtn && savingEditFkdBtn.disabled);
+        assert.ok(cancelEditFkdBtn && cancelEditFkdBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(dom.window.document.body.textContent?.includes("Edit Anggota Struktur Organisasi"), false);
+        await assertSuccessModalGpuAndClose(
+          dom.window.document,
+          "Data telah berhasil diperbarui",
+          "Perubahan data anggota berhasil disimpan ke dalam bagan struktur.",
+        );
+
+        // Hapus Kelompok FKD (indeks 0: "Pimpinan Inti" ketika "Pokja I" masih ada)
+        const deleteFkdGroupBtns = container.querySelectorAll('button[title="Hapus Kelompok"]');
+        assert.equal(deleteFkdGroupBtns.length, 2);
+        await act(async () => {
+          (deleteFkdGroupBtns[0] as HTMLButtonElement).click();
+        });
+        await flushAsync();
+
+        const confirmDeleteFkdGroupBtn = findBodyButton(dom.window.document, "Ya");
+        assert.ok(confirmDeleteFkdGroupBtn);
+        await act(async () => {
+          confirmDeleteFkdGroupBtn.click();
+        });
+
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Yakin ingin menghapus kelompok ini?"),
+          "Modal Konfirmasi Hapus Kelompok FKD wajib tetap terbuka selama proses hapus berlangsung",
+        );
+        assert.ok(
+          dom.window.document.body.textContent?.includes("Pimpinan Inti"),
+          "Nama kelompok FKD yang dihapus wajib tetap stabil (tidak tertukar dengan Pokja I)",
+        );
+        const deletingFkdGroupBtn = Array.from(dom.window.document.body.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("Menghapus..."),
+        ) as HTMLButtonElement | undefined;
+        const cancelDeleteFkdGroupBtn = findBodyButton(dom.window.document, "Tidak");
+        assert.ok(deletingFkdGroupBtn && deletingFkdGroupBtn.disabled);
+        assert.ok(cancelDeleteFkdGroupBtn && cancelDeleteFkdGroupBtn.disabled);
+
+        await resolvePendingSuccess();
+        assert.equal(dom.window.document.body.textContent?.includes("Yakin ingin menghapus kelompok ini?"), false);
+        await assertSuccessModalGpuAndClose(
+          dom.window.document,
+          "Data berhasil dihapus",
+          "Kelompok berhasil dihapus dari struktur organisasi.",
+        );
+
+        // Gagal Hapus Kelompok FKD terakhir ("Pokja I") -> modal tertutup, rollback, error banner, tanpa pop-up sukses
+        const deleteLastFkdBtn = container.querySelector('button[title="Hapus Kelompok"]') as HTMLButtonElement | null;
+        assert.ok(deleteLastFkdBtn);
+        await act(async () => {
+          deleteLastFkdBtn.click();
+        });
+        await flushAsync();
+
+        const confirmDeleteLastFkdBtn = findBodyButton(dom.window.document, "Ya");
+        assert.ok(confirmDeleteLastFkdBtn);
+        await act(async () => {
+          confirmDeleteLastFkdBtn.click();
+        });
+        await resolvePendingFailure("Simulasi gagal hapus kelompok FKD");
+
+        assert.equal(dom.window.document.body.textContent?.includes("Yakin ingin menghapus kelompok ini?"), false);
+        assert.equal(dom.window.document.body.querySelector("#member-action-success-title"), null);
+        assert.ok(container.textContent?.includes("Pokja I"), "Kelompok FKD gagal hapus wajib di-rollback");
+        assert.ok(container.textContent?.includes("Simulasi gagal hapus kelompok FKD"));
+
+        await act(async () => {
+          root.unmount();
+        });
+      });
+    } finally {
+      pendingSave = null;
+      mockGetGroupedAction = null;
+      mockSaveBatchAction = null;
+      mockGetBidanProfileAction = null;
+    }
+  });
 });

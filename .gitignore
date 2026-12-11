@@ -13,6 +13,10 @@
 # local environment files
 .env*.local
 .env
+.env.test
+
+# local database backups
+/backups
 
 # TypeScript
 *.tsbuildinfo

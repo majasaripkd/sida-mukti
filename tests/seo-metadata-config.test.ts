@@ -368,10 +368,10 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
       "public/manifest.json wajib memiliki description SIPM Posyandu Sida Mukti (ILP Desa Majasari)",
     );
 
-    const gscHtml = readWorkspaceFile("public/google0c6ca2be35bc7a2d.html").trim();
+    const gscHtml = readWorkspaceFile("public/google56bad35aa6d1ef5b.html").trim();
     assert.equal(
       gscHtml,
-      "google-site-verification: google0c6ca2be35bc7a2d.html",
+      "google-site-verification: google56bad35aa6d1ef5b.html",
       "File verifikasi statis Google Search Console wajib tetap utuh",
     );
 

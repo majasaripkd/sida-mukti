@@ -31,11 +31,13 @@ const models = [
   "snapshot_sasaran_bulanan",
   "kader",
   "struktur_organisasi",
+  "struktur_organisasi_kelompok",
   "riwayat_penugasan",
   "jadwal_posyandu",
   "log_aktivitas",
   "layanan_kesehatan",
   "dokumentasi_beranda",
+  "push_subscription",
 ] as const;
 
 async function run() {

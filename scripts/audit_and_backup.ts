@@ -22,11 +22,13 @@ const models = [
   "snapshot_sasaran_bulanan",
   "kader",
   "struktur_organisasi",
+  "struktur_organisasi_kelompok",
   "riwayat_penugasan",
   "jadwal_posyandu",
   "log_aktivitas",
   "layanan_kesehatan",
   "dokumentasi_beranda",
+  "push_subscription",
 ] as const;
 
 function safeStringify(data: any): string {
@@ -67,7 +69,7 @@ async function run() {
   fs.writeFileSync(wargaBackupPath, safeStringify(masterWargaData), "utf-8");
   console.log(`[SUKSES] Backup Master Warga tersimpan di: ${wargaBackupPath} (${masterWargaData.length} records)`);
 
-  // 2. Full dump semua 22 model untuk garansi keamanan absolut
+  // 2. Full dump semua 24 model untuk garansi keamanan absolut
   const fullBackup: Record<string, any[]> = {};
   for (const model of models) {
     try {

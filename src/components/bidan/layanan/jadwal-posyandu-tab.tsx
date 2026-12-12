@@ -13,7 +13,6 @@ import {
   Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CardGrid } from "@/components/ui/card-grid";
 import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
 import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { JadwalPosyanduCard } from "./jadwal-posyandu-card";
@@ -70,7 +69,7 @@ function sortJadwalList(list: JadwalPosyanduItem[]): JadwalPosyanduItem[] {
  * - §3.7: Auto-sort deterministik (tanggal ASC -> jam_buka ASC -> created_at ASC).
  * - §3.8: Auto-delete jadwal kedaluwarsa.
  * - §3.10: Ekspor PDF tepat di sebelah Tambah Jadwal, status disabled saat tanpa jadwal aktif, pilihan A4/A5, dropdown aksi.
- * - _Global/03.md §13.2: Grid responsif 4 kolom desktop, 2 kolom mobile/tablet.
+ * - _Global/03.md §13.2: Grid responsif 4 kolom desktop (>= 1024px), 1 kolom mobile/tablet (< 1024px).
  */
 export function JadwalPosyanduTab() {
   const [jadwalList, setJadwalList] = useState<JadwalPosyanduItem[]>([]);
@@ -460,7 +459,8 @@ export function JadwalPosyanduTab() {
               count={4}
               bodyRows={2}
               baseDelayMs={20}
-              gridClassName="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+              gridClassName="grid grid-cols-1 lg:grid-cols-4 gap-4"
+              cardClassName="min-h-[230px] sm:min-h-[250px]"
             />
           ) : jadwalList.length === 0 ? (
             /* Empty State Ramah Kanonikal */
@@ -490,18 +490,20 @@ export function JadwalPosyanduTab() {
               </Button>
             </div>
           ) : (
-            /* Card Grid 4 kolom desktop, 2 kolom mobile/tablet (_Global/03.md §13.2) */
-            <CardGrid onLoadMore={() => { }} hasMore={false} baseDelayMs={25} batchSize={16}>
+            /* Card Grid 4 kolom desktop (>= 1024px), 1 kolom penuh mobile/tablet (< 1024px) */
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 items-stretch">
               {jadwalList.map((item, idx) => (
                 <JadwalPosyanduCard
                   key={item.id}
                   jadwal={item}
                   animationIndex={idx}
+                  animationBaseDelay={25}
+                  animationBatchSize={16}
                   onEdit={handleOpenEditForm}
                   onDelete={(toDelete) => setDeletingItem(toDelete)}
                 />
               ))}
-            </CardGrid>
+            </div>
           )}
         </div>
       )}

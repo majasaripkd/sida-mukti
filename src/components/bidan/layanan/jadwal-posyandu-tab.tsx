@@ -17,6 +17,10 @@ import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
 import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { JadwalPosyanduCard } from "./jadwal-posyandu-card";
 import { JadwalPosyanduForm } from "./jadwal-posyandu-form";
+import {
+  JadwalNotificationModal,
+  type JadwalNotificationAction,
+} from "./jadwal-notification-modal";
 import { cn } from "@/lib/utils";
 import {
   generateHtmlDokumenPdf,
@@ -95,6 +99,9 @@ export function JadwalPosyanduTab() {
   const [deletingItem, setDeletingItem] = useState<JadwalPosyanduItem | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
+  // Success notification modal state (tambah / edit jadwal)
+  const [successModalAction, setSuccessModalAction] = useState<JadwalNotificationAction | null>(null);
+
   // Fetch data dari API backend
   const fetchJadwal = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -165,6 +172,7 @@ export function JadwalPosyanduTab() {
     setEditingItem(null);
     setViewMode("form");
     setErrorMessage(null);
+    setSuccessModalAction(null);
   };
 
   // Handler Buka Form Edit Jadwal (§3.2)
@@ -172,6 +180,7 @@ export function JadwalPosyanduTab() {
     setEditingItem(item);
     setViewMode("form");
     setErrorMessage(null);
+    setSuccessModalAction(null);
   };
 
   // Handler Simpan Jadwal (Tambah / Edit) (§3.6)
@@ -225,6 +234,7 @@ export function JadwalPosyanduTab() {
       notifyPublicSync();
       setViewMode("list");
       setEditingItem(null);
+      setSuccessModalAction(isEdit ? "edit" : "add");
     } finally {
       setIsSaving(false);
     }
@@ -514,6 +524,13 @@ export function JadwalPosyanduTab() {
         onClose={() => setDeletingItem(null)}
         onConfirm={handleConfirmDelete}
         isDeleting={isDeleting}
+      />
+
+      {/* ─── MODAL NOTIFIKASI SUKSES TAMBAH / EDIT JADWAL (§3.6, §5.2) ─── */}
+      <JadwalNotificationModal
+        isOpen={Boolean(successModalAction)}
+        actionType={successModalAction ?? "add"}
+        onClose={() => setSuccessModalAction(null)}
       />
 
       {/* ─── MODAL POP-UP CARD EKSPOR PDF DENGAN BACKDROP BLUR ─── */}

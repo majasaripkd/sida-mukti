@@ -18,6 +18,9 @@
 # local database backups
 /backups
 
+# local Vercel CLI link metadata
+/.vercel
+
 # TypeScript
 *.tsbuildinfo
 
@@ -26,3 +29,5 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+.vercel

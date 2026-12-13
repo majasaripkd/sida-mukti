@@ -4,7 +4,7 @@
  * sitemap.xml, dan data terstruktur JSON-LD tanpa duplikasi logika.
  */
 
-export const DEFAULT_PRODUCTION_SITE_URL = "https://sipm-sidamukti.vercel.app";
+export const DEFAULT_PRODUCTION_SITE_URL = "https://www.sipm-sidamukti.my.id";
 export const LOCAL_DEV_SITE_URL = "http://localhost:3000";
 
 export const SITE_NAME = "SIPM Posyandu Sida Mukti";

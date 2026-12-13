@@ -70,20 +70,20 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
     assert.equal(
       resolveSiteUrl({
         NODE_ENV: "production",
-        NEXT_PUBLIC_SITE_URL: "https://sipm-sidamukti.vercel.app/",
+        NEXT_PUBLIC_SITE_URL: "https://www.sipm-sidamukti.my.id/",
         VERCEL_PROJECT_PRODUCTION_URL: "other.vercel.app",
         VERCEL_URL: "preview.vercel.app",
       }),
-      "https://sipm-sidamukti.vercel.app",
+      "https://www.sipm-sidamukti.my.id",
     );
 
     // Normalisasi tanpa skema & trailing slash
     assert.equal(
       resolveSiteUrl({
         NODE_ENV: "production",
-        NEXT_PUBLIC_SITE_URL: "sipm-sidamukti.vercel.app///",
+        NEXT_PUBLIC_SITE_URL: "www.sipm-sidamukti.my.id///",
       }),
-      "https://sipm-sidamukti.vercel.app",
+      "https://www.sipm-sidamukti.my.id",
     );
 
     // Prioritas 2: VERCEL_PROJECT_PRODUCTION_URL saat NEXT_PUBLIC_SITE_URL kosong
@@ -91,10 +91,10 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
       resolveSiteUrl({
         NODE_ENV: "production",
         NEXT_PUBLIC_SITE_URL: "  ",
-        VERCEL_PROJECT_PRODUCTION_URL: "sipm-sidamukti.vercel.app",
+        VERCEL_PROJECT_PRODUCTION_URL: "www.sipm-sidamukti.my.id",
         VERCEL_URL: "sipm-sidamukti-preview.vercel.app",
       }),
-      "https://sipm-sidamukti.vercel.app",
+      "https://www.sipm-sidamukti.my.id",
     );
 
     // Prioritas 3: VERCEL_URL saat dua env teratas tidak tersedia
@@ -108,6 +108,10 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
 
     // Fallback aman build/produksi vs development lokal
     assert.equal(
+      DEFAULT_PRODUCTION_SITE_URL,
+      "https://www.sipm-sidamukti.my.id",
+    );
+    assert.equal(
       resolveSiteUrl({ NODE_ENV: "production" }),
       DEFAULT_PRODUCTION_SITE_URL,
     );
@@ -120,7 +124,7 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
   await t.test("2. Konfigurasi robots.ts Mengizinkan Beranda & Memblokir Rute Internal", () => {
     withTemporaryEnv(
       {
-        NEXT_PUBLIC_SITE_URL: "https://sipm-sidamukti.vercel.app",
+        NEXT_PUBLIC_SITE_URL: "https://www.sipm-sidamukti.my.id",
         VERCEL_PROJECT_PRODUCTION_URL: undefined,
         VERCEL_URL: undefined,
       },
@@ -156,8 +160,24 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
         assert.deepEqual(disallowList, ROBOTS_DISALLOW_PATHS);
         assert.equal(
           result.sitemap,
-          "https://sipm-sidamukti.vercel.app/sitemap.xml",
+          "https://www.sipm-sidamukti.my.id/sitemap.xml",
           "robots.txt wajib mencantumkan URL sitemap.xml produksi lengkap",
+        );
+      },
+    );
+
+    withTemporaryEnv(
+      {
+        NEXT_PUBLIC_SITE_URL: undefined,
+        VERCEL_PROJECT_PRODUCTION_URL: undefined,
+        VERCEL_URL: undefined,
+      },
+      () => {
+        const fallbackRobots = robots();
+        assert.equal(
+          fallbackRobots.sitemap,
+          "https://www.sipm-sidamukti.my.id/sitemap.xml",
+          "robots.txt fallback tanpa env wajib memakai domain produksi resmi baru",
         );
       },
     );
@@ -166,7 +186,7 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
   await t.test("3. Konfigurasi sitemap.ts Mendaftarkan Beranda Publik dengan Prioritas 1.0", () => {
     withTemporaryEnv(
       {
-        NEXT_PUBLIC_SITE_URL: "https://sipm-sidamukti.vercel.app",
+        NEXT_PUBLIC_SITE_URL: "https://www.sipm-sidamukti.my.id",
         VERCEL_PROJECT_PRODUCTION_URL: undefined,
         VERCEL_URL: undefined,
       },
@@ -175,7 +195,7 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
         assert.equal(entries.length, 1, "sitemap.xml hanya mendaftarkan beranda publik utama");
         const homeEntry = entries[0];
         assert.ok(homeEntry, "Entri beranda pada sitemap.xml wajib tersedia");
-        assert.equal(homeEntry.url, "https://sipm-sidamukti.vercel.app/");
+        assert.equal(homeEntry.url, "https://www.sipm-sidamukti.my.id/");
         assert.equal(homeEntry.priority, 1.0);
         assert.ok(homeEntry.lastModified instanceof Date);
         assert.ok(
@@ -183,6 +203,22 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
             homeEntry.changeFrequency === "daily" ||
             homeEntry.changeFrequency === "monthly",
           "sitemap.xml wajib memiliki frekuensi pembaruan berkala",
+        );
+      },
+    );
+
+    withTemporaryEnv(
+      {
+        NEXT_PUBLIC_SITE_URL: undefined,
+        VERCEL_PROJECT_PRODUCTION_URL: undefined,
+        VERCEL_URL: undefined,
+      },
+      () => {
+        const fallbackEntries = sitemap();
+        assert.equal(
+          fallbackEntries[0]?.url,
+          "https://www.sipm-sidamukti.my.id/",
+          "sitemap.xml fallback tanpa env wajib memakai domain produksi resmi baru",
         );
       },
     );
@@ -268,11 +304,12 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
     assert.ok(fs.existsSync(path.join(ROOT_DIR, "public/images/logo_posyandu.png")));
 
     // Verifikasi JSON-LD MedicalClinic & GovernmentService
-    const jsonLd = buildPosyanduJsonLd("https://sipm-sidamukti.vercel.app");
+    const jsonLd = buildPosyanduJsonLd("https://www.sipm-sidamukti.my.id");
     assert.equal(jsonLd["@context"], "https://schema.org");
     assert.equal(jsonLd["@graph"].length, 2);
 
     const serialized = JSON.stringify(jsonLd);
+    assert.ok(serialized.includes("https://www.sipm-sidamukti.my.id/"));
     assert.ok(serialized.includes('"MedicalClinic"'));
     assert.ok(serialized.includes('"GovernmentService"'));
     assert.ok(serialized.includes("Posyandu Sida Mukti (SIPM)"));
@@ -338,7 +375,7 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
     assert.ok(nextConfigSource.includes("withPWA"));
   });
 
-  await t.test("7. Verifikasi manifest.json, File Verifikasi GSC, .env.example, & Teks Landing Page", () => {
+  await t.test("7. Verifikasi manifest.json, Pembersihan File Verifikasi GSC Lama, .env.example, & Teks Landing Page", () => {
     const manifest = JSON.parse(readWorkspaceFile("public/manifest.json")) as {
       id: string;
       name: string;
@@ -368,16 +405,26 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
       "public/manifest.json wajib memiliki description SIPM Posyandu Sida Mukti (ILP Desa Majasari)",
     );
 
-    const gscHtml = readWorkspaceFile("public/google56bad35aa6d1ef5b.html").trim();
     assert.equal(
-      gscHtml,
-      "google-site-verification: google56bad35aa6d1ef5b.html",
-      "File verifikasi statis Google Search Console wajib tetap utuh",
+      fs.existsSync(path.join(ROOT_DIR, "public/google56bad35aa6d1ef5b.html")),
+      false,
+      "File verifikasi HTML Google Search Console lama harus sudah dihapus",
     );
 
     const envExample = readWorkspaceFile(".env.example");
-    assert.ok(envExample.includes("NEXT_PUBLIC_SITE_URL"));
+    assert.ok(envExample.includes('NEXT_PUBLIC_SITE_URL="https://www.sipm-sidamukti.my.id"'));
     assert.ok(envExample.includes("GOOGLE_SITE_VERIFICATION"));
+    assert.ok(envExample.includes("sipm-sidamukti.my.id"));
+    assert.equal(
+      envExample.includes("google56bad35aa6d1ef5b.html"),
+      false,
+      ".env.example tidak boleh lagi merujuk ke file verifikasi GSC lama",
+    );
+    assert.equal(
+      envExample.includes("sipm-sidamukti.vercel.app"),
+      false,
+      ".env.example tidak boleh lagi memakai domain Vercel lama",
+    );
 
     // Pastikan teks kanonikal di landing-content.tsx tetap utuh
     const landingContent = readWorkspaceFile("src/components/landing-content.tsx");

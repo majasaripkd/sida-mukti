@@ -11,6 +11,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import React from "react";
+(globalThis as any).React = React;
+import { renderToStaticMarkup } from "react-dom/server";
 
 test("Suite Pengujian Sinkronisasi Data Profil Bidan pada Landing Page (Saluran Kontak Resmi)", async (t) => {
   const { default: prisma } = await import("../src/lib/prisma");
@@ -114,6 +117,41 @@ test("Suite Pengujian Sinkronisasi Data Profil Bidan pada Landing Page (Saluran 
     // Verifikasi dynamic SSR di public page
     assert.ok(publicPageCode.includes('export const dynamic = "force-dynamic"'), "Landing page harus disetel force-dynamic");
     assert.ok(publicPageCode.includes("export const revalidate = 0"), "Landing page harus disetel revalidate = 0");
+  });
+
+  await t.test("5. Nama Lengkap beserta Gelar Bidan Desa Tampil Utuh Tanpa Pemotongan Elipsis pada Mode Mobile", async () => {
+    const { HubungiKamiSection } = await import("../src/components/landing/hubungi-kami-section");
+    const sampleLongName = "Bdn. Ristiana Embarwati, S.Tr.Keb.";
+    const markup = renderToStaticMarkup(
+      React.createElement(HubungiKamiSection, {
+        bidanKontak: {
+          namaBidan: sampleLongName,
+          noHp: "081234567890",
+          noHpDisplay: "+62 812-3456-7890",
+          whatsAppUrl: "https://wa.me/6281234567890",
+          email: "bidan@sehat.id",
+          fotoProfil: null,
+          alamat: "Jl. Purbalingga - Klampok, Perumahan Majasari, Majasari, Bukateja, Purbalingga, 53382",
+          rtRw: "01/05",
+        },
+      })
+    );
+
+    const namaMatch = markup.match(/<h4[^>]*id="profil-bidan-nama"[^>]*>([\s\S]*?)<\/h4>/);
+    assert.ok(namaMatch, "Elemen h4#profil-bidan-nama wajib dirender");
+
+    const namaTag = namaMatch[0];
+    const classMatch = namaTag.match(/class="([^"]*)"/);
+    assert.ok(classMatch && classMatch[1] !== undefined, "Elemen h4#profil-bidan-nama wajib memiliki atribut class");
+
+    const classTokens = (classMatch[1] ?? "").split(/\s+/);
+    assert.ok(!classTokens.includes("line-clamp-1"), "Nama Bidan tidak boleh menggunakan line-clamp-1 agar tidak terpotong elipsis (...) di mobile");
+    assert.ok(!classTokens.includes("truncate"), "Nama Bidan tidak boleh menggunakan truncate agar tidak terpotong di mobile");
+    assert.ok(classTokens.includes("break-words"), "Nama Bidan wajib menggunakan break-words agar membungkus baris dengan rapi");
+    assert.ok(classTokens.includes("text-sm") && classTokens.includes("sm:text-lg"), "Hierarki ukuran huruf Nama Bidan (text-sm sm:text-lg) wajib terjaga di atas alamat dan RT/RW");
+    assert.ok(classTokens.includes("font-bold"), "Nama Bidan wajib tetap menggunakan font-bold");
+    assert.ok((namaMatch[1] ?? "").includes(sampleLongName), "Nama lengkap beserta gelar Bidan wajib tampil utuh");
+    assert.ok(markup.includes("flex-1 min-w-0"), "Kolom data diri Bidan wajib memiliki flex-1 min-w-0 untuk pembungkusan teks yang aman");
   });
 
   await prisma.$disconnect();

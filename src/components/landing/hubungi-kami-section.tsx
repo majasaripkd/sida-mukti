@@ -141,7 +141,7 @@ export function HubungiKamiSection({ bidanKontak }: HubungiKamiSectionProps) {
                       {/* Nama Lengkap beserta Gelar */}
                       <h4
                         id="profil-bidan-nama"
-                        className="text-sm sm:text-lg font-bold text-gray-900 tracking-tight leading-snug line-clamp-1"
+                        className="text-sm sm:text-lg font-bold text-gray-900 tracking-tight leading-snug break-words"
                         title={bidanKontak.namaBidan}
                       >
                         {bidanKontak.namaBidan}

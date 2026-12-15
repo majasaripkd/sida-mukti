@@ -14,6 +14,14 @@ function isNewerVersion(candidate: string, current: string): boolean {
   }
 }
 
+export interface UseQueueAudioSyncOptions {
+  /**
+   * Menandakan snapshot awal dari backend telah diterima dan audio pada perangkat ini aktif.
+   * Jika false, hook menahan inisialisasi baseline agar panggilan lama tidak berbunyi saat baru dimuat.
+   */
+  isReady?: boolean;
+}
+
 /**
  * Hook untuk menyinkronkan pemutaran audio panggilan antrean secara otomatis di latar belakang
  * tanpa memerlukan render kartu antarmuka visual pada dashboard (§2.5.2).
@@ -22,22 +30,29 @@ function isNewerVersion(candidate: string, current: string): boolean {
 export function useQueueAudioSync(
   latestCall: QueueCallSignal | null,
   recentCalls?: QueueCallSignal[] | null,
+  options?: UseQueueAudioSyncOptions,
 ) {
   const { callQueueAudio } = useAudioOutput();
   const observedCallVersionRef = useRef<string | null>(null);
+  const hasCalls = Boolean(latestCall || (recentCalls && recentCalls.length > 0));
+  const isReady = options?.isReady ?? hasCalls;
 
   useEffect(() => {
+    if (!isReady) {
+      observedCallVersionRef.current = null;
+      return;
+    }
+
     // Kumpulkan seluruh kandidat panggilan; dahulukan recentCalls jika tersedia
     const candidateCalls = recentCalls && recentCalls.length > 0
       ? recentCalls
       : (latestCall ? [latestCall] : []);
 
-    if (candidateCalls.length === 0) return;
-
-    // Saat inisialisasi pertama kali pada tab (observedCallVersionRef masih null),
-    // catat versi tertinggi sebagai baseline tanpa memutar panggilan lama secara otomatis (§2.5.2)
+    // Saat inisialisasi pertama kali pada tab setelah snapshot siap (observedCallVersionRef masih null),
+    // catat versi tertinggi sebagai baseline (atau "0" jika belum ada panggilan hari ini)
+    // tanpa memutar panggilan lama secara otomatis (§2.5.2)
     if (observedCallVersionRef.current === null) {
-      let maxVersion = candidateCalls[0]?.version ?? "0";
+      let maxVersion = "0";
       for (const call of candidateCalls) {
         if (isNewerVersion(call.version, maxVersion)) {
           maxVersion = call.version;
@@ -45,10 +60,16 @@ export function useQueueAudioSync(
       }
       observedCallVersionRef.current = maxVersion;
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(CALL_VERSION_STORAGE_KEY, maxVersion);
+        try {
+          window.sessionStorage?.setItem(CALL_VERSION_STORAGE_KEY, maxVersion);
+        } catch {
+          // Ignored
+        }
       }
       return;
     }
+
+    if (candidateCalls.length === 0) return;
 
     // Filter panggilan yang versinya lebih baru daripada baseline saat ini
     const newCalls = candidateCalls
@@ -66,9 +87,13 @@ export function useQueueAudioSync(
     for (const call of newCalls) {
       observedCallVersionRef.current = call.version;
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(CALL_VERSION_STORAGE_KEY, call.version);
+        try {
+          window.sessionStorage?.setItem(CALL_VERSION_STORAGE_KEY, call.version);
+        } catch {
+          // Ignored
+        }
       }
       void callQueueAudio(call.category, call.queueNumber);
     }
-  }, [latestCall, recentCalls, callQueueAudio]);
+  }, [latestCall, recentCalls, isReady, callQueueAudio]);
 }

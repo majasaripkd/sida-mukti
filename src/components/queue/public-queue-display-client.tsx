@@ -16,6 +16,7 @@ import {
   Users,
   ChevronUp,
   ChevronDown,
+  Volume2,
   VolumeX
 } from "lucide-react";
 
@@ -27,6 +28,7 @@ import {
 } from "@/types/queue";
 
 import { getAudioManager } from "@/lib/audio-manager";
+import { useAudioOutput } from "@/hooks/use-audio-output";
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useTvAudio } from "@/hooks/use-tv-audio";
 import { useVersionedPolling } from "./use-versioned-polling";
@@ -174,6 +176,7 @@ export function getQueueStatusBadge(status?: QueueStatus | string | null): {
 export function PublicQueueDisplayClient() {
   // Kontrol audio TV lokal — sinkron terpusat dengan Konfigurasi Audio Meja Pendaftaran
   const [isTvAudioEnabled, setIsTvAudioEnabled] = useTvAudio();
+  const { isAutoplayBlocked } = useAudioOutput();
 
   const [credentials, setCredentials] = useState<DisplayCredentials | null>(null);
   const [hasReadCredentials, setHasReadCredentials] = useState(false);
@@ -368,6 +371,9 @@ export function PublicQueueDisplayClient() {
   const snapshot = terminalState || explicitDisconnect ? null : polling.data;
 
   const isAudioMasterEnabled = snapshot?.isAudioMasterEnabled !== false;
+  const hasSnapshot = Boolean(snapshot);
+  const isAudioReady = hasSnapshot && isAudioMasterEnabled && isTvAudioEnabled;
+  const showAutoplayUnlockPrompt = isAudioReady && isAutoplayBlocked;
 
   // Aturan 1: Otomatis ikut nonaktifkan suara saat saklar induk global dimatikan.
   // Saat saklar induk aktif kembali, suara TETAP nonaktif sampai diaktifkan manual oleh operator.
@@ -379,36 +385,47 @@ export function PublicQueueDisplayClient() {
 
   // Efek aktivasi AudioManager saat status Suara TV aktif
   useEffect(() => {
-    if (isTvAudioEnabled && isAudioMasterEnabled) {
-      const manager = getAudioManager();
-      manager.init();
+    const manager = getAudioManager();
+    manager.init();
+    if (isAudioReady) {
       manager.setAudioEnabled(true);
+      void manager.unlockAudio(false);
+    } else if (!isTvAudioEnabled || !isAudioMasterEnabled) {
+      manager.setAudioEnabled(false);
     }
-  }, [isTvAudioEnabled, isAudioMasterEnabled]);
+  }, [isAudioReady, isTvAudioEnabled, isAudioMasterEnabled]);
 
-  // Membuka pembatasan autoplay browser pada interaksi pertama pengguna di layar TV
+  // Membuka pembatasan autoplay browser pada interaksi pengguna di layar TV
   useEffect(() => {
-    const unlockAudio = () => {
+    const handleUnlockInteraction = () => {
       const manager = getAudioManager();
       manager.init();
+      void manager.unlockAudio(true);
     };
 
-    window.addEventListener("click", unlockAudio, { once: true });
-    window.addEventListener("keydown", unlockAudio, { once: true });
-    window.addEventListener("touchstart", unlockAudio, { once: true });
+    window.addEventListener("click", handleUnlockInteraction);
+    window.addEventListener("keydown", handleUnlockInteraction);
+    window.addEventListener("touchstart", handleUnlockInteraction);
 
     return () => {
-      window.removeEventListener("click", unlockAudio);
-      window.removeEventListener("keydown", unlockAudio);
-      window.removeEventListener("touchstart", unlockAudio);
+      window.removeEventListener("click", handleUnlockInteraction);
+      window.removeEventListener("keydown", handleUnlockInteraction);
+      window.removeEventListener("touchstart", handleUnlockInteraction);
     };
+  }, []);
+
+  const handleActivateBrowserAudio = useCallback(async () => {
+    const manager = getAudioManager();
+    manager.init();
+    manager.setAudioEnabled(true);
+    await manager.unlockAudio(true);
   }, []);
 
   // Sinkronisasi audio panggilan antrean terarah ke perangkat Layar Publik (§1.E)
   // Audio hanya diputar jika Saklar Induk Global aktif DAN Suara lokal aktif.
-  const effectiveLatestCall = isAudioMasterEnabled && isTvAudioEnabled ? (snapshot?.latestCall ?? null) : null;
-  const effectiveRecentCalls = isAudioMasterEnabled && isTvAudioEnabled ? (snapshot?.recentCalls ?? null) : null;
-  useQueueAudioSync(effectiveLatestCall, effectiveRecentCalls);
+  const effectiveLatestCall = isAudioReady ? (snapshot?.latestCall ?? null) : null;
+  const effectiveRecentCalls = isAudioReady ? (snapshot?.recentCalls ?? null) : null;
+  useQueueAudioSync(effectiveLatestCall, effectiveRecentCalls, { isReady: isAudioReady });
 
   return (
     <main
@@ -495,6 +512,21 @@ export function PublicQueueDisplayClient() {
               </div>
             )}
 
+            {/* Tombol Ringan Aktivasi Suara Browser Saat Diblokir Kebijakan Autoplay */}
+            {showAutoplayUnlockPrompt && (
+              <button
+                id="public-display-autoplay-unlock-button"
+                type="button"
+                onClick={() => void handleActivateBrowserAudio()}
+                title="Browser memblokir pemutaran suara otomatis. Klik untuk mengizinkan suara panggilan antrean pada tab ini."
+                aria-label="Izinkan Suara Browser"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold shadow-2xs transition-colors cursor-pointer animate-in fade-in duration-200"
+              >
+                <Volume2 size={14} className="text-amber-700 shrink-0" />
+                <span>Izinkan Suara</span>
+              </button>
+            )}
+
             {/* Tombol Toggle Layar Penuh (Full-Screen) */}
             <button
               type="button"
@@ -538,6 +570,21 @@ export function PublicQueueDisplayClient() {
               <VolumeX size={12} className="text-amber-600 shrink-0" />
               <span className="hidden sm:inline">Audio Sentral Nonaktif</span>
             </div>
+          )}
+
+          {/* Tombol Ringan Aktivasi Suara Browser Mode Collapsed Saat Autoplay Diblokir */}
+          {showAutoplayUnlockPrompt && (
+            <button
+              id="public-display-autoplay-unlock-button-collapsed"
+              type="button"
+              onClick={() => void handleActivateBrowserAudio()}
+              title="Browser memblokir pemutaran suara otomatis. Klik untuk mengizinkan suara panggilan antrean pada tab ini."
+              aria-label="Izinkan Suara Browser"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300 bg-amber-50/95 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold shadow-sm backdrop-blur-xs transition-colors cursor-pointer animate-in fade-in duration-200"
+            >
+              <Volume2 size={12} className="text-amber-700 shrink-0" />
+              <span className="hidden sm:inline">Izinkan Suara</span>
+            </button>
           )}
 
           {/* Tombol Toggle Layar Penuh Cepat */}

@@ -15,6 +15,11 @@ const origLoad = (Module as any)._load;
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+// @ts-expect-error jsdom does not bundle TypeScript declaration files
+import { JSDOM } from "jsdom";
+(globalThis as any).React = React;
 
 import {
   type PublicDisplayScope,
@@ -424,7 +429,7 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
 
     // Verifikasi tambahan (§1.F): Jika saklar master nonaktif, suara laptop otomatis tidak akan berbunyi
     // sekalipun opsi "Audio Meja" diaktifkan oleh operator.
-    let isMasterAudioAllowed = false;
+    const isMasterAudioAllowed = false;
     const handleQueueAudioSyncWithMaster = (latestCall: QueueCallSignal | null) => {
       const activeCall = (isDeskAudioEnabled && isMasterAudioAllowed) ? latestCall : null;
       if (activeCall) {
@@ -787,5 +792,432 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
     await setGlobalAudioMasterState(true);
     setMasterAudioLocalState(true);
     setDeskAudioEnabled(false);
+  });
+
+  await t.test("9. Verifikasi Konsistensi Snapshot RepeatableRead & Panggilan Pertama Kondisi Awal Kosong pada Layar Publik", async () => {
+    const { default: prisma } = await import("../src/lib/prisma");
+    const {
+      setGlobalAudioMasterState,
+      getOperationalDate,
+      allocateQueueReceipt,
+      confirmQueueReceipt,
+      callOperationalQueue,
+      resetAudioCallQueueForTesting,
+    } = await import("../src/server/queue");
+    const { createPublicDisplayPairing, getPublicDisplayQueueSnapshot } =
+      await import("../src/server/public-display");
+    const { jenis_kelamin, status_keluarga, status_pernikahan } = await import("@prisma/client");
+
+    const opDate = getOperationalDate();
+    const stamp = Date.now();
+    const testNik = `888801${stamp.toString().slice(-10)}`;
+    const createdPairingIds: string[] = [];
+    let createdWargaId: number | null = null;
+    let createdAllocationId: string | null = null;
+    let createdQueueId: string | null = null;
+    let createdRegId: number | null = null;
+
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const origFetch = globalThis.fetch;
+    const origActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://localhost:3000/layar-publik",
+    });
+
+    let root: ReturnType<typeof createRoot> | null = null;
+    const manager = getAudioManager();
+    const origEnqueue = manager.enqueueCall.bind(manager);
+
+    try {
+      resetAudioCallQueueForTesting();
+      await setGlobalAudioMasterState(true);
+
+      // 1. Buat pairing display & pastikan jalur PAIRING -> CONNECTED dan jalur CONNECTED RepeatableRead berjalan konsisten
+      const pairing = await createPublicDisplayPairing("KLUSTER_2_AND_3");
+      createdPairingIds.push(pairing.displayId);
+
+      // Panggilan 1: PAIRING -> CONNECTED
+      const initialConnectedSnapshot = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+      // Panggilan 2: CONNECTED (melewati transaksi RepeatableRead)
+      const secondConnectedSnapshot = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+
+      assert.strictEqual(initialConnectedSnapshot.isAudioMasterEnabled, true);
+      assert.strictEqual(secondConnectedSnapshot.version, initialConnectedSnapshot.version);
+
+      // 2. Siapkan warga & antrean status MENUNGGU di database sida_mukti_test sebelum panggilan pertama terjadi
+      const warga = await prisma.master_warga.create({
+        data: {
+          nik: testNik,
+          nama: `Warga Test First Call ${stamp}`,
+          no_kk: testNik,
+          jenis_kelamin: jenis_kelamin.PEREMPUAN,
+          tanggal_lahir: new Date("2018-04-12"),
+          rt_rw: "01/02",
+          status_keluarga: status_keluarga.ANAK,
+          status_pernikahan: status_pernikahan.BELUM_KAWIN,
+        },
+      });
+      createdWargaId = warga.id;
+
+      const alloc = await allocateQueueReceipt({
+        idempotencyKey: `first-call-alloc-${stamp}`,
+        wargaId: warga.id,
+      });
+      createdAllocationId = alloc.allocationId;
+      const conf = await confirmQueueReceipt(alloc.allocationId);
+      createdQueueId = conf.queueId;
+      createdRegId = conf.registrationId;
+
+      // 3. Uji UI PublicQueueDisplayClient saat kondisi awal tanpa panggilan baru (kosong) -> panggilan pertama dari Dashboard
+      let currentSnapshot: QueueSynchronizationSnapshot = {
+        ...secondConnectedSnapshot,
+        latestCall: null,
+        recentCalls: [],
+        isAudioMasterEnabled: true,
+      };
+
+      const enqueuedCalls: Array<{ category: string; queueNumber: number | string }> = [];
+      (manager as any).enqueueCall = async (category: "KLUSTER_2" | "KLUSTER_3", queueNumber: number | string) => {
+        enqueuedCalls.push({ category, queueNumber });
+        return true;
+      };
+
+      Object.defineProperty(dom.window.document, "visibilityState", {
+        value: "visible",
+        configurable: true,
+      });
+      Object.defineProperty(dom.window.document, "hidden", {
+        value: false,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "navigator", {
+        value: { ...dom.window.navigator, onLine: true },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "sessionStorage", {
+        value: dom.window.sessionStorage,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "localStorage", {
+        value: dom.window.localStorage,
+        configurable: true,
+        writable: true,
+      });
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+      dom.window.sessionStorage.setItem(
+        "sipm.public-display.credentials",
+        JSON.stringify({ displayId: pairing.displayId, credential: pairing.credential }),
+      );
+      dom.window.localStorage.setItem("sipm:tv-audio-enabled", "true");
+      dom.window.sessionStorage.setItem("sipm:tv-audio-enabled", "true");
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/api/v1/public-display/snapshot")) {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(JSON.stringify(currentSnapshot), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const { PublicQueueDisplayClient } = await import("../src/components/queue/public-queue-display-client");
+      const mountNode = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(mountNode);
+      root = createRoot(mountNode);
+
+      await act(async () => {
+        root!.render(React.createElement(PublicQueueDisplayClient));
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      assert.strictEqual(enqueuedCalls.length, 0, "Tidak boleh memutar suara saat belum ada panggilan");
+      assert.strictEqual(
+        dom.window.sessionStorage.getItem(CALL_VERSION_STORAGE_KEY),
+        "0",
+        "Baseline awal saat belum ada panggilan harus tercatat sebagai '0'",
+      );
+
+      // 4. Operator menekan Panggil Warga pertama kali dari Dashboard Kluster
+      await callOperationalQueue(conf.queueId, conf.category);
+
+      // Ambil snapshot konsisten dari backend RepeatableRead setelah panggilan pertama
+      const afterFirstCallSnapshot = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+
+      assert.ok(afterFirstCallSnapshot.latestCall, "Snapshot harus memuat sinyal panggilan pertama");
+      assert.strictEqual(afterFirstCallSnapshot.latestCall?.queueNumber, conf.queueNumber);
+      assert.strictEqual(afterFirstCallSnapshot.latestCall?.category, conf.category);
+      assert.ok(
+        BigInt(afterFirstCallSnapshot.version) >= BigInt(afterFirstCallSnapshot.latestCall!.version),
+        "Versi snapshot harus konsisten dengan versi sinyal panggilan terbaru",
+      );
+
+      // Kirim snapshot hasil panggilan pertama ke tab Layar Publik melalui visibilitychange immediate refresh
+      currentSnapshot = afterFirstCallSnapshot;
+      await act(async () => {
+        dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await new Promise((r) => setTimeout(r, 80));
+      });
+
+      assert.strictEqual(
+        enqueuedCalls.length,
+        1,
+        "Panggilan pertama dari Dashboard HARUS langsung membunyikan suara di Layar Publik",
+      );
+      assert.deepStrictEqual(enqueuedCalls[0], {
+        category: conf.category,
+        queueNumber: conf.queueNumber,
+      });
+    } finally {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+      }
+      (manager as any).enqueueCall = origEnqueue;
+      manager.clearAudioQueue();
+      globalThis.fetch = origFetch;
+      if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
+      else delete (globalThis as any).document;
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);
+      else delete (globalThis as any).navigator;
+      if (origSessionStorage) Object.defineProperty(globalThis, "sessionStorage", origSessionStorage);
+      else delete (globalThis as any).sessionStorage;
+      if (origLocalStorage) Object.defineProperty(globalThis, "localStorage", origLocalStorage);
+      else delete (globalThis as any).localStorage;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = origActEnv;
+      dom.window.close();
+
+      if (createdPairingIds.length > 0) {
+        await prisma.sesi_public_display.deleteMany({ where: { id: { in: createdPairingIds } } });
+        await prisma.public_display.deleteMany({ where: { display_id: { in: createdPairingIds } } });
+      }
+      if (createdQueueId) {
+        await prisma.event_sinkronisasi_antrean.deleteMany({ where: { antrean_id: createdQueueId } });
+        await prisma.antrean.deleteMany({ where: { id: createdQueueId } });
+      }
+      if (createdAllocationId) {
+        await prisma.alokasi_nomor_antrean.deleteMany({ where: { id: createdAllocationId } });
+      }
+      if (createdRegId) {
+        await prisma.riwayat_pendaftaran.deleteMany({ where: { id: createdRegId } });
+      }
+      if (createdWargaId) {
+        await prisma.master_warga.deleteMany({ where: { id: createdWargaId } });
+      }
+      await prisma.counter_nomor_antrean.deleteMany({
+        where: { tanggal_operasional: opDate },
+      }).catch(() => {});
+      await setGlobalAudioMasterState(true);
+    }
+  });
+
+  await t.test("10. Deteksi Blokir Autoplay (NotAllowedError), Tombol Izinkan Suara, & Unlock via Interaksi Keydown", async () => {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://localhost:3000/layar-publik",
+    });
+
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const origAudio = Object.getOwnPropertyDescriptor(globalThis, "Audio");
+    const origCreateObjectURL = globalThis.URL.createObjectURL;
+    const origRevokeObjectURL = globalThis.URL.revokeObjectURL;
+    const origFetch = globalThis.fetch;
+    const origActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+
+    let shouldBlockAutoplay = true;
+    class MockBlockingAudio {
+      public src = "";
+      public preload = "";
+      public playbackRate = 1;
+      private listeners: Record<string, Array<() => void>> = {};
+
+      public addEventListener(event: string, cb: () => void) {
+        this.listeners[event] = this.listeners[event] || [];
+        this.listeners[event]!.push(cb);
+      }
+      public removeEventListener(event: string, cb: () => void) {
+        if (!this.listeners[event]) return;
+        this.listeners[event] = this.listeners[event]!.filter((fn) => fn !== cb);
+      }
+      public async play() {
+        if (shouldBlockAutoplay) {
+          const err = new Error("play() failed because the user didn't interact with the document first.");
+          err.name = "NotAllowedError";
+          throw err;
+        }
+        setTimeout(() => {
+          for (const cb of this.listeners["ended"] ?? []) cb();
+        }, 5);
+      }
+      public pause() {}
+    }
+
+    let root: ReturnType<typeof createRoot> | null = null;
+    const manager = getAudioManager();
+
+    try {
+      Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "navigator", {
+        value: { ...dom.window.navigator, onLine: true },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "sessionStorage", {
+        value: dom.window.sessionStorage,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "localStorage", {
+        value: dom.window.localStorage,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "Audio", {
+        value: MockBlockingAudio,
+        configurable: true,
+        writable: true,
+      });
+      globalThis.URL.createObjectURL = () => "blob:mock-autoplay-test";
+      globalThis.URL.revokeObjectURL = () => {};
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+      // Reset state singleton AudioManager agar menguji blokir autoplay secara bersih
+      assert.strictEqual(INITIAL_AUDIO_MANAGER_STATE.isAutoplayBlocked, false);
+      manager.clearAudioQueue();
+      (manager as any).isUnlocked = false;
+      (manager as any).isUnlockListenersAttached = false;
+      (manager as any).persistentAudio = new MockBlockingAudio();
+      (manager as any).state.lastCallTimestamp = 0;
+      (manager as any).updateState({ isAutoplayBlocked: false });
+      manager.setAudioEnabled(true);
+
+      // 1. Uji bahwa NotAllowedError di playAudioClipSequence tidak tertelan diam-diam
+      await manager.enqueueCall("KLUSTER_2", "A001");
+      while ((manager as any).isProcessingQueue || (manager as any).audioQueue.length > 0) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      assert.strictEqual(
+        manager.getState().isAutoplayBlocked,
+        true,
+        "NotAllowedError pada rangkaian klip audio wajib terdeteksi sebagai isAutoplayBlocked: true",
+      );
+      assert.match(
+        manager.getState().feedback,
+        /autoplay policy/i,
+        "Feedback harus menjelaskan pemblokiran autoplay browser",
+      );
+
+      // 2. Uji UI PublicQueueDisplayClient menampilkan tombol ringan 'Izinkan Suara' saat audio aktif namun diblokir autoplay
+      dom.window.sessionStorage.setItem(
+        "sipm.public-display.credentials",
+        JSON.stringify({ displayId: "disp-autoplay-ui", credential: "cred-autoplay-ui-secret" }),
+      );
+      dom.window.localStorage.setItem("sipm:tv-audio-enabled", "true");
+      dom.window.sessionStorage.setItem("sipm:tv-audio-enabled", "true");
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/api/v1/public-display/snapshot")) {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            categories: [
+              {
+                category: "KLUSTER_2",
+                activeQueueNumber: null,
+                totalQueue: 1,
+                waitingQueue: 1,
+              },
+            ],
+            generatedAt: new Date().toISOString(),
+            version: "1",
+            latestCall: null,
+            recentCalls: [],
+            isAudioMasterEnabled: true,
+          } satisfies QueueSynchronizationSnapshot),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      const { PublicQueueDisplayClient } = await import("../src/components/queue/public-queue-display-client");
+      const mountNode = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(mountNode);
+      root = createRoot(mountNode);
+
+      await act(async () => {
+        root!.render(React.createElement(PublicQueueDisplayClient));
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      const unlockBtn = dom.window.document.getElementById("public-display-autoplay-unlock-button");
+      assert.ok(unlockBtn, "Tombol aktivasi 'Izinkan Suara' wajib tampil saat audio aktif tetapi diblokir autoplay");
+      assert.ok(unlockBtn.textContent?.includes("Izinkan Suara"));
+
+      // 3. Simulasikan interaksi keydown dari pengguna untuk membuka kunci autoplay
+      shouldBlockAutoplay = false;
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.strictEqual(
+        manager.getState().isAutoplayBlocked,
+        false,
+        "Interaksi keydown wajib membuka blokir autoplay dan menormalkan status isAutoplayBlocked",
+      );
+      assert.strictEqual(
+        dom.window.document.getElementById("public-display-autoplay-unlock-button"),
+        null,
+        "Tombol 'Izinkan Suara' wajib menghilang otomatis setelah izin suara aktif",
+      );
+    } finally {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+      }
+      manager.clearAudioQueue();
+      (manager as any).updateState({ isAutoplayBlocked: false });
+      globalThis.fetch = origFetch;
+      if (origAudio) Object.defineProperty(globalThis, "Audio", origAudio);
+      else delete (globalThis as any).Audio;
+      globalThis.URL.createObjectURL = origCreateObjectURL;
+      globalThis.URL.revokeObjectURL = origRevokeObjectURL;
+      if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
+      else delete (globalThis as any).document;
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);
+      else delete (globalThis as any).navigator;
+      if (origSessionStorage) Object.defineProperty(globalThis, "sessionStorage", origSessionStorage);
+      else delete (globalThis as any).sessionStorage;
+      if (origLocalStorage) Object.defineProperty(globalThis, "localStorage", origLocalStorage);
+      else delete (globalThis as any).localStorage;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = origActEnv;
+      dom.window.close();
+    }
   });
 });

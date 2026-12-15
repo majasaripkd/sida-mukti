@@ -24,7 +24,6 @@ import {
 
 import {
   getOperationalDate,
-  getQueueSynchronizationSnapshot,
   getQueueSynchronizationSnapshotInTransaction,
   getGlobalAudioMasterState
 } from "./queue";
@@ -538,15 +537,49 @@ export async function getPublicDisplayQueueSnapshot(input: {
       });
     }
 
-    // Mengambil snapshot antrean tanpa transaksi serializable yang mengunci tabel sesi
+    // Mengambil snapshot antrean, sinyal panggilan terbaru, dan saklar induk dalam satu
+    // transaksi baca RepeatableRead agar version dan recentCalls selalu konsisten satu versi
     const categories = getCategoriesForScope(candidate.scope);
     const operationalDate = getOperationalDate();
-    const [snapshot, recentCalls, isAudioMasterEnabled] = await Promise.all([
-      getQueueSynchronizationSnapshot(categories, { retainLastCalledForDisplay: true }),
-      getRecentCallSignalsForScope(prisma, candidate.scope, operationalDate),
-      getGlobalAudioMasterState()
-    ]);
 
+    let readResult:
+      | {
+          snapshot: QueueSynchronizationSnapshot;
+          recentCalls: QueueCallSignal[];
+          isAudioMasterEnabled: boolean;
+        }
+      | undefined;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        readResult = await prisma.$transaction(
+          async (tx) => {
+            const [snapshotData, recentCallSignals, audioMasterEnabled] = await Promise.all([
+              getQueueSynchronizationSnapshotInTransaction(tx, categories, { retainLastCalledForDisplay: true }),
+              getRecentCallSignalsForScope(tx, candidate.scope, operationalDate),
+              getGlobalAudioMasterState(tx)
+            ]);
+
+            return {
+              snapshot: snapshotData,
+              recentCalls: recentCallSignals,
+              isAudioMasterEnabled: audioMasterEnabled
+            };
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000, maxWait: 15000 }
+        );
+        break;
+      } catch (error) {
+        const isSerializationError =
+          error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+        if (!isSerializationError || attempt === 2) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+      }
+    }
+
+    const { snapshot, recentCalls, isAudioMasterEnabled } = readResult!;
     const latestCall = recentCalls[0] ?? null;
 
     return {

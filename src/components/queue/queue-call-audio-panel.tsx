@@ -18,8 +18,10 @@ function isNewerVersion(candidate: string, current: string): boolean {
 
 export function QueueCallAudioPanel({
   latestCall,
+  isReady = true,
 }: {
   latestCall: QueueCallSignal | null;
+  isReady?: boolean;
 }) {
   const {
     activeOutputLabel,
@@ -51,26 +53,40 @@ export function QueueCallAudioPanel({
 
   // Auto-play latestCall dari backend synchronization jika benar-benar baru (§2.5.2)
   useEffect(() => {
-    if (!latestCall) return;
+    if (!isReady) {
+      observedCallVersionRef.current = null;
+      return;
+    }
 
-    // Saat inisialisasi pertama kali pada tab (observedCallVersionRef masih null),
-    // catat versi sebagai baseline tanpa memutar panggilan lama secara otomatis (§2.5.2)
+    // Saat inisialisasi pertama kali pada tab setelah snapshot siap (observedCallVersionRef masih null),
+    // catat versi sebagai baseline (atau "0" jika belum ada panggilan) tanpa memutar panggilan lama (§2.5.2)
     if (observedCallVersionRef.current === null) {
-      observedCallVersionRef.current = latestCall.version;
+      const baselineVersion = latestCall?.version ?? "0";
+      observedCallVersionRef.current = baselineVersion;
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(CALL_VERSION_STORAGE_KEY, latestCall.version);
+        try {
+          window.sessionStorage?.setItem(CALL_VERSION_STORAGE_KEY, baselineVersion);
+        } catch {
+          // Ignored
+        }
       }
       return;
     }
 
+    if (!latestCall) return;
+
     if (isNewerVersion(latestCall.version, observedCallVersionRef.current)) {
       observedCallVersionRef.current = latestCall.version;
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(CALL_VERSION_STORAGE_KEY, latestCall.version);
+        try {
+          window.sessionStorage?.setItem(CALL_VERSION_STORAGE_KEY, latestCall.version);
+        } catch {
+          // Ignored
+        }
       }
       void callQueueAudio(latestCall.category, latestCall.queueNumber);
     }
-  }, [latestCall, callQueueAudio]);
+  }, [latestCall, isReady, callQueueAudio]);
 
   const handleSelectBluetooth = async () => {
     if (!bluetoothToggle) {

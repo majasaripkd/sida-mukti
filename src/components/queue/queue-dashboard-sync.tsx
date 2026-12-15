@@ -54,9 +54,13 @@ export function QueueDashboardSync() {
   }, [contextPolling, data?.isAudioMasterEnabled]);
 
   const isAudioMasterAllowed = data?.isAudioMasterEnabled !== false;
+  const isFallbackAudioReady =
+    !contextPolling && Boolean(data) && isDeskAudioEnabled && isAudioMasterAllowed;
+
   useQueueAudioSync(
-    !contextPolling && isDeskAudioEnabled && isAudioMasterAllowed ? (data?.latestCall ?? null) : null,
-    !contextPolling && isDeskAudioEnabled && isAudioMasterAllowed ? (data?.recentCalls ?? null) : null,
+    isFallbackAudioReady ? (data?.latestCall ?? null) : null,
+    isFallbackAudioReady ? (data?.recentCalls ?? null) : null,
+    { isReady: isFallbackAudioReady },
   );
 
   const connectionText = !isOnline

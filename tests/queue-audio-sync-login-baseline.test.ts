@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+// @ts-expect-error jsdom does not bundle TypeScript declaration files
+import { JSDOM } from "jsdom";
+import { type QueueCallSignal } from "../src/types/queue";
 
 /**
  * Test logic behavior for queue audio synchronization baseline.
@@ -104,5 +109,131 @@ test("useQueueAudioSync — Inisialisasi Login & Panggilan Real-Time Test Suite"
 
     assert.strictEqual(harness.playedCalls.length, 2, "Audio harus berbunyi lagi untuk panggilan baru selanjutnya");
     assert.deepStrictEqual(harness.playedCalls[1], { category: "KLUSTER_2", queueNumber: 3 });
+  });
+
+  async function runHookSyncScenario(
+    scenario: (ctx: {
+      renderState: (props: {
+        latestCall: QueueCallSignal | null;
+        recentCalls: QueueCallSignal[] | null;
+        isReady: boolean;
+      }) => Promise<void>;
+      enqueuedCalls: Array<{ category: string; queueNumber: number | string }>;
+      sessionStorage: Storage;
+    }) => Promise<void>,
+  ) {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://localhost:3000/layar-publik",
+    });
+
+    const origWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const globalObj = globalThis as unknown as Record<string, unknown>;
+    const origActEnv = globalObj.IS_REACT_ACT_ENVIRONMENT;
+
+    Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true, writable: true });
+    globalObj.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const { useQueueAudioSync } = await import("../src/hooks/use-queue-audio-sync");
+    const { getAudioManager } = await import("../src/lib/audio-manager");
+    const manager = getAudioManager();
+    manager.init();
+    manager.setAudioEnabled(true);
+    manager.clearAudioQueue();
+
+    const enqueuedCalls: Array<{ category: string; queueNumber: number | string }> = [];
+    const origEnqueue = manager.enqueueCall.bind(manager);
+    manager.enqueueCall = async (category: "KLUSTER_2" | "KLUSTER_3", queueNumber: number | string) => {
+      enqueuedCalls.push({ category, queueNumber });
+      return true;
+    };
+
+    function TestSyncProbe(props: {
+      latestCall: QueueCallSignal | null;
+      recentCalls: QueueCallSignal[] | null;
+      isReady: boolean;
+    }) {
+      useQueueAudioSync(props.latestCall, props.recentCalls, { isReady: props.isReady });
+      return null;
+    }
+
+    const host = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await scenario({
+        renderState: async (props) => {
+          await act(async () => {
+            root.render(React.createElement(TestSyncProbe, props));
+          });
+        },
+        enqueuedCalls,
+        sessionStorage: dom.window.sessionStorage,
+      });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      manager.enqueueCall = origEnqueue;
+      dom.window.close();
+      if (origWindow) Object.defineProperty(globalThis, "window", origWindow);
+      else delete globalObj.window;
+      if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
+      else delete globalObj.document;
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);
+      else delete globalObj.navigator;
+      globalObj.IS_REACT_ACT_ENVIRONMENT = origActEnv;
+    }
+  }
+
+  await t.test("4. Hook useQueueAudioSync nyata — Tab dibuka saat belum ada panggilan (kosong) lalu menerima panggilan pertama dari Dashboard", async () => {
+    await runHookSyncScenario(async ({ renderState, enqueuedCalls, sessionStorage }) => {
+      // 1. Snapshot belum diterima (isReady: false) -> belum mencatat baseline
+      await renderState({ latestCall: null, recentCalls: null, isReady: false });
+      assert.strictEqual(sessionStorage.getItem(CALL_VERSION_STORAGE_KEY), null);
+      assert.strictEqual(enqueuedCalls.length, 0);
+
+      // 2. Snapshot awal diterima dalam kondisi kosong (belum ada panggilan hari ini, isReady: true)
+      await renderState({ latestCall: null, recentCalls: [], isReady: true });
+      assert.strictEqual(
+        sessionStorage.getItem(CALL_VERSION_STORAGE_KEY),
+        "0",
+        "Baseline harus diinisialisasi ke '0' saat snapshot awal kosong",
+      );
+      assert.strictEqual(enqueuedCalls.length, 0, "Tidak ada suara yang berbunyi saat kondisi awal kosong");
+
+      // 3. Panggilan pertama dari menu Dashboard Kluster 2 (versi 4) tiba
+      const firstCall: QueueCallSignal = { category: "KLUSTER_2", queueNumber: 1, version: "4" };
+      await renderState({ latestCall: firstCall, recentCalls: [firstCall], isReady: true });
+
+      assert.strictEqual(
+        enqueuedCalls.length,
+        1,
+        "Panggilan pertama dari Dashboard HARUS langsung memicu audio di Layar Publik",
+      );
+      assert.deepStrictEqual(enqueuedCalls[0], { category: "KLUSTER_2", queueNumber: 1 });
+      assert.strictEqual(sessionStorage.getItem(CALL_VERSION_STORAGE_KEY), "4");
+    });
+  });
+
+  await t.test("5. Hook useQueueAudioSync nyata — Tab dibuka saat sudah ada panggilan lama tetap tidak memutar panggilan lama", async () => {
+    await runHookSyncScenario(async ({ renderState, enqueuedCalls, sessionStorage }) => {
+      const oldCall: QueueCallSignal = { category: "KLUSTER_3", queueNumber: 2, version: "15" };
+
+      // 1. Snapshot awal datang dengan panggilan historis (versi 15)
+      await renderState({ latestCall: oldCall, recentCalls: [oldCall], isReady: true });
+      assert.strictEqual(enqueuedCalls.length, 0, "Panggilan historis pada snapshot awal TIDAK boleh berbunyi");
+      assert.strictEqual(sessionStorage.getItem(CALL_VERSION_STORAGE_KEY), "15");
+
+      // 2. Panggilan baru berikutnya (versi 16) datang -> HARUS berbunyi
+      const newCall: QueueCallSignal = { category: "KLUSTER_2", queueNumber: 5, version: "16" };
+      await renderState({ latestCall: newCall, recentCalls: [newCall, oldCall], isReady: true });
+      assert.strictEqual(enqueuedCalls.length, 1);
+      assert.deepStrictEqual(enqueuedCalls[0], { category: "KLUSTER_2", queueNumber: 5 });
+    });
   });
 });

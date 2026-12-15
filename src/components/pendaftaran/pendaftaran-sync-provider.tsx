@@ -58,26 +58,30 @@ export function PendaftaranSyncProvider({ children }: Readonly<{ children: React
   }, [data?.isAudioMasterEnabled]);
 
   const isAudioMasterAllowed = data?.isAudioMasterEnabled !== false;
+  const isAudioReady = Boolean(data) && isDeskAudioEnabled && isAudioMasterAllowed;
 
   // Efek aktivasi AudioManager saat status Audio Meja aktif
   useEffect(() => {
+    const manager = getAudioManager();
+    manager.init();
     if (isDeskAudioEnabled && isAudioMasterAllowed) {
-      const manager = getAudioManager();
-      manager.init();
       manager.setAudioEnabled(true);
+    } else {
+      manager.setAudioEnabled(false);
     }
   }, [isDeskAudioEnabled, isAudioMasterAllowed]);
 
-  // Membuka pembatasan autoplay browser pada interaksi pertama pengguna di meja pendaftaran
+  // Membuka pembatasan autoplay browser pada interaksi pengguna di meja pendaftaran
   useEffect(() => {
     const unlockAudio = () => {
       const manager = getAudioManager();
       manager.init();
+      void manager.unlockAudio(true);
     };
 
-    window.addEventListener("click", unlockAudio, { once: true });
-    window.addEventListener("keydown", unlockAudio, { once: true });
-    window.addEventListener("touchstart", unlockAudio, { once: true });
+    window.addEventListener("click", unlockAudio);
+    window.addEventListener("keydown", unlockAudio);
+    window.addEventListener("touchstart", unlockAudio);
 
     return () => {
       window.removeEventListener("click", unlockAudio);
@@ -87,8 +91,9 @@ export function PendaftaranSyncProvider({ children }: Readonly<{ children: React
   }, []);
 
   useQueueAudioSync(
-    isDeskAudioEnabled && isAudioMasterAllowed ? (data?.latestCall ?? null) : null,
-    isDeskAudioEnabled && isAudioMasterAllowed ? (data?.recentCalls ?? null) : null,
+    isAudioReady ? (data?.latestCall ?? null) : null,
+    isAudioReady ? (data?.recentCalls ?? null) : null,
+    { isReady: isAudioReady },
   );
 
   return (

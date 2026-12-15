@@ -49,6 +49,7 @@ export interface AudioManagerState {
   bluetoothAvailable: boolean | null;
   isOutputSelectionSupported: boolean;
   isPlaying: boolean;
+  isAutoplayBlocked: boolean;
   feedback: string;
   lastCallTimestamp: number;
   cooldownRemaining: number;
@@ -73,11 +74,23 @@ export const INITIAL_AUDIO_MANAGER_STATE: AudioManagerState = Object.freeze({
   bluetoothAvailable: null,
   isOutputSelectionSupported: false,
   isPlaying: false,
+  isAutoplayBlocked: false,
   feedback: '',
   lastCallTimestamp: 0,
   cooldownRemaining: 0,
   lastCallItem: null,
 });
+
+const SILENT_UNLOCK_WAV =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function isNotAllowedError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const name = 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  if (name === 'NotAllowedError') return true;
+  const message = 'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return /notallowederror|play\(\) failed because the user didn't interact/i.test(message);
+}
 
 /**
  * Storage helpers yang mendukung sinkronisasi baik sessionStorage maupun localStorage
@@ -548,9 +561,130 @@ class AudioManager {
   private isInitialized = false;
   private clipBlobUrlCache = new Map<string, string>();
   private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private unlockHandler: (() => void) | null = null;
+  private isUnlockListenersAttached = false;
+  private unlockListenersTarget: Window | null = null;
 
   constructor() {
     this.state = { ...INITIAL_AUDIO_MANAGER_STATE };
+  }
+
+  private attachUnlockListeners() {
+    if (typeof window === 'undefined') return;
+    if (this.isUnlockListenersAttached && this.unlockListenersTarget === window) return;
+
+    this.detachUnlockListeners();
+
+    if (!this.unlockHandler) {
+      this.unlockHandler = () => {
+        void this.unlockAudio(true);
+      };
+    }
+
+    window.addEventListener?.('click', this.unlockHandler);
+    window.addEventListener?.('keydown', this.unlockHandler);
+    window.addEventListener?.('touchstart', this.unlockHandler);
+    this.isUnlockListenersAttached = true;
+    this.unlockListenersTarget = window;
+  }
+
+  private detachUnlockListeners() {
+    if (!this.isUnlockListenersAttached || !this.unlockHandler) return;
+    const target = this.unlockListenersTarget ?? (typeof window !== 'undefined' ? window : null);
+    try {
+      target?.removeEventListener?.('click', this.unlockHandler);
+      target?.removeEventListener?.('keydown', this.unlockHandler);
+      target?.removeEventListener?.('touchstart', this.unlockHandler);
+    } catch {
+      // Ignored
+    }
+    this.isUnlockListenersAttached = false;
+    this.unlockListenersTarget = null;
+  }
+
+  /**
+   * Membuka blokir izin suara browser (autoplay policy) dan membersihkan status blokir
+   * saat pengguna berinteraksi dengan layar atau ketika izin sudah diberikan.
+   */
+  public async unlockAudio(fromUserGesture = true): Promise<boolean> {
+    if (this.isUnlocked && !this.state.isAutoplayBlocked) {
+      return true;
+    }
+
+    if (typeof window === 'undefined') {
+      this.isUnlocked = true;
+      if (this.state.isAutoplayBlocked) {
+        this.updateState({ isAutoplayBlocked: false });
+      }
+      return true;
+    }
+
+    // Jangan menginterupsi pemutaran panggilan yang sedang berlangsung
+    if (this.state.isPlaying || this.activeAudio) {
+      return true;
+    }
+
+    if (fromUserGesture && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        const u = new SpeechSynthesisUtterance('');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      } catch {
+        // Fallback
+      }
+    }
+
+    if (!this.persistentAudio && typeof Audio !== 'undefined') {
+      this.persistentAudio = new Audio();
+    }
+
+    if (!this.persistentAudio) {
+      if (fromUserGesture) {
+        this.isUnlocked = true;
+        this.detachUnlockListeners();
+        if (this.state.isAutoplayBlocked) {
+          this.updateState({ isAutoplayBlocked: false });
+        }
+      }
+      return true;
+    }
+
+    try {
+      this.persistentAudio.src = SILENT_UNLOCK_WAV;
+      const playPromise = this.persistentAudio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        await playPromise;
+      }
+      try {
+        if (!this.state.isPlaying && !this.activeAudio) {
+          this.persistentAudio.pause();
+        }
+      } catch {
+        // Ignored
+      }
+      this.isUnlocked = true;
+      this.detachUnlockListeners();
+      if (this.state.isAutoplayBlocked) {
+        this.updateState({
+          isAutoplayBlocked: false,
+          feedback: 'Izin pemutaran audio browser aktif. Panggilan antrean siap berbunyi.',
+        });
+      }
+      return true;
+    } catch (err) {
+      if (isNotAllowedError(err)) {
+        this.isUnlocked = false;
+        this.attachUnlockListeners();
+        if (!this.state.isAutoplayBlocked) {
+          this.updateState({
+            isAutoplayBlocked: true,
+            feedback: 'Izin pemutaran audio diblokir oleh kebijakan autoplay browser. Klik layar untuk mengaktifkan suara.',
+          });
+        }
+        return false;
+      }
+      return this.isUnlocked;
+    }
   }
 
   public init() {
@@ -560,31 +694,10 @@ class AudioManager {
     if (typeof Audio !== 'undefined') {
       this.persistentAudio = new Audio();
       // Dummy 1-sample silent WAV to allow unlocking on iOS/Android
-      this.persistentAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      this.persistentAudio.src = SILENT_UNLOCK_WAV;
     }
 
-    const unlock = () => {
-      if (this.isUnlocked) return;
-      try {
-        if (this.persistentAudio) {
-          this.persistentAudio.play().then(() => {
-            if (this.persistentAudio) this.persistentAudio.pause();
-          }).catch(() => { });
-        }
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          const u = new SpeechSynthesisUtterance('');
-          u.volume = 0;
-          window.speechSynthesis.speak(u);
-        }
-        this.isUnlocked = true;
-      } catch {
-        // Fallback
-      }
-      window.removeEventListener('click', unlock);
-      window.removeEventListener('touchstart', unlock);
-    };
-    window.addEventListener('click', unlock);
-    window.addEventListener('touchstart', unlock);
+    this.attachUnlockListeners();
 
     // Pemicu awal pemuatan suara speech jika didukung peramban
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -789,6 +902,7 @@ class AudioManager {
 
     this.updateState({
       audioEnabled: enabled,
+      ...(enabled ? {} : { isAutoplayBlocked: false }),
       feedback: enabled
         ? 'Suara panggilan antrean diaktifkan.'
         : 'Suara panggilan antrean dinonaktifkan. Proses antrean tetap berjalan normal.',
@@ -1119,7 +1233,7 @@ class AudioManager {
     });
     this.startCooldownTicker(COOLDOWN_DURATION_MS);
 
-    if (!played && this.state.isCustomOutputActive) {
+    if (!played && this.state.isCustomOutputActive && !this.state.isAutoplayBlocked) {
       await this.handleOutputLost(
         'Output audio pilihan gagal digunakan saat memutar panggilan antrean.',
       );
@@ -1170,7 +1284,7 @@ class AudioManager {
         });
         this.startCooldownTicker(COOLDOWN_DURATION_MS);
 
-        if (!played && this.state.isCustomOutputActive) {
+        if (!played && this.state.isCustomOutputActive && !this.state.isAutoplayBlocked) {
           // Fallback otomatis jika output pilihan gagal (§2.5.5)
           await this.handleOutputLost(
             'Output audio pilihan gagal digunakan saat memutar panggilan antrean.',
@@ -1242,16 +1356,28 @@ class AudioManager {
       if (!clipUrl) continue;
       const sourceUrl = this.clipBlobUrlCache.get(clipUrl) || clipUrl;
 
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         let finished = false;
         let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+          if (safetyTimer) {
+            clearTimeout(safetyTimer);
+            safetyTimer = null;
+          }
+          audioElement.removeEventListener('ended', done);
+          audioElement.removeEventListener('error', done);
+        };
         const done = () => {
           if (finished) return;
           finished = true;
-          if (safetyTimer) clearTimeout(safetyTimer);
-          audioElement.removeEventListener('ended', done);
-          audioElement.removeEventListener('error', done);
+          cleanup();
           resolve();
+        };
+        const fail = (err: unknown) => {
+          if (finished) return;
+          finished = true;
+          cleanup();
+          reject(err);
         };
 
         audioElement.addEventListener('ended', done, { once: true });
@@ -1267,11 +1393,23 @@ class AudioManager {
 
         safetyTimer = setTimeout(done, 4000);
 
-        const playPromise = audioElement.play();
-        if (playPromise && typeof playPromise.then === 'function') {
-          playPromise.catch(() => {
-            done();
-          });
+        try {
+          const playPromise = audioElement.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise.catch((err: unknown) => {
+              if (isNotAllowedError(err)) {
+                fail(err);
+                return;
+              }
+              done();
+            });
+          }
+        } catch (err) {
+          if (isNotAllowedError(err)) {
+            fail(err);
+            return;
+          }
+          done();
         }
       });
     }
@@ -1338,8 +1476,12 @@ class AudioManager {
         audio.addEventListener(
           'ended',
           () => {
+            this.isUnlocked = true;
             cleanUp();
-            this.updateState({ feedback: `Playback uji berhasil diputar melalui ${label}.` });
+            this.updateState({
+              isAutoplayBlocked: false,
+              feedback: `Playback uji berhasil diputar melalui ${label}.`,
+            });
             resolve(true);
           },
           { once: true },
@@ -1366,12 +1508,18 @@ class AudioManager {
           } catch (err) {
             cleanUp();
             let errDesc = 'Browser tidak dapat memutar audio pada output yang dipilih.';
-            if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            const blocked = isNotAllowedError(err);
+            if (blocked) {
+              this.isUnlocked = false;
+              this.attachUnlockListeners();
               errDesc = 'Izin pemutaran audio ditolak atau diblokir oleh browser autoplay policy.';
             } else if (err instanceof DOMException && err.name === 'NotFoundError') {
               errDesc = 'Perangkat output audio tidak lagi tersedia.';
             }
-            this.updateState({ feedback: `${errDesc} State transaksi antrean tetap aman.` });
+            this.updateState({
+              ...(blocked ? { isAutoplayBlocked: true } : {}),
+              feedback: `${errDesc} State transaksi antrean tetap aman.`,
+            });
             resolve(false);
           }
         };
@@ -1423,6 +1571,7 @@ class AudioManager {
             // Skenario A: Suara perempuan resmi natural pada desktop (misal: Microsoft Siti / Gadis Online Natural di Edge)
             // 1. Putar nada chime dan tunggu hingga selesai seutuhnya agar tidak bertabrakan dengan nada bicara
             audio.src = src;
+            let chimeNotAllowedError: unknown = null;
             await new Promise<void>((chimeResolve) => {
               let done = false;
               const onDone = () => {
@@ -1440,17 +1589,38 @@ class AudioManager {
               if (typeof HTMLAudioElement !== 'undefined' && audio instanceof HTMLAudioElement) {
                 audio.addEventListener('ended', onDone, { once: true });
                 audio.addEventListener('error', onDone, { once: true });
-                audio.play().catch(() => onDone());
+                try {
+                  audio.play().catch((err: unknown) => {
+                    if (isNotAllowedError(err)) {
+                      chimeNotAllowedError = err;
+                    }
+                    onDone();
+                  });
+                } catch (err) {
+                  if (isNotAllowedError(err)) {
+                    chimeNotAllowedError = err;
+                  }
+                  onDone();
+                }
                 setTimeout(onDone, 1800);
               } else {
                 const p = audio.play();
                 if (p && typeof p.then === 'function') {
-                  p.then(() => onDone()).catch(() => onDone());
+                  p.then(() => onDone()).catch((err: unknown) => {
+                    if (isNotAllowedError(err)) {
+                      chimeNotAllowedError = err;
+                    }
+                    onDone();
+                  });
                 } else {
                   onDone();
                 }
               }
             });
+
+            if (chimeNotAllowedError) {
+              throw chimeNotAllowedError;
+            }
 
             // Beri jeda hening transisi singkat 60ms setelah nada chime
             if (typeof HTMLAudioElement !== 'undefined' && audio instanceof HTMLAudioElement) {
@@ -1532,34 +1702,64 @@ class AudioManager {
             await this.playAudioClipSequence(clipUrls, sinkId, audio);
           }
 
+          this.isUnlocked = true;
+          this.detachUnlockListeners();
           cleanUpCall();
           this.updateState({
+            isAutoplayBlocked: false,
             feedback: `Panggilan antrean ${queueNumber} selesai diputar melalui ${label}.`,
           });
           resolve(true);
         } catch (err) {
-          // Jika terjadi kendala pada audio clip atau speech, coba putar rangkaian klip audio pada output default
+          if (isNotAllowedError(err)) {
+            this.isUnlocked = false;
+            this.attachUnlockListeners();
+            cleanUpCall();
+            this.updateState({
+              isAutoplayBlocked: true,
+              feedback:
+                'Izin pemutaran audio ditolak atau diblokir oleh browser autoplay policy. State transaksi antrean tetap aman.',
+            });
+            resolve(false);
+            return;
+          }
+
+          // Jika terjadi kendala non-autoplay pada audio clip atau speech, coba putar rangkaian klip audio pada output default
+          let fallbackErr: unknown = null;
           try {
             const cat = category || (String(queueNumber).startsWith('B') ? 'KLUSTER_3' : 'KLUSTER_2');
             const clipUrls = getQueueCallAudioClips(cat, queueNumber);
             await this.playAudioClipSequence(clipUrls, '', audio);
-          } catch {
-            try {
-              audio.src = src;
-              await audio.play();
-            } catch {
-              // Ignored
+          } catch (innerErr) {
+            fallbackErr = innerErr;
+            if (!isNotAllowedError(innerErr)) {
+              try {
+                audio.src = src;
+                await audio.play();
+              } catch (playErr) {
+                if (isNotAllowedError(playErr)) {
+                  fallbackErr = playErr;
+                }
+              }
             }
           }
 
+          const effectiveErr = isNotAllowedError(fallbackErr) ? fallbackErr : err;
+          const blocked = isNotAllowedError(effectiveErr);
+
           cleanUpCall();
           let errDesc = 'Browser tidak dapat memutar audio pada output yang dipilih.';
-          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          if (blocked) {
+            this.isUnlocked = false;
+            this.attachUnlockListeners();
             errDesc = 'Izin pemutaran audio ditolak atau diblokir oleh browser autoplay policy.';
-          } else if (err instanceof DOMException && err.name === 'NotFoundError') {
+          } else if (effectiveErr instanceof DOMException && effectiveErr.name === 'NotFoundError') {
             errDesc = 'Perangkat output audio tidak lagi tersedia.';
           }
-          this.updateState({ feedback: `${errDesc} State transaksi antrean tetap aman.` });
+          this.updateState({
+            ...(blocked ? { isAutoplayBlocked: true } : {}),
+            feedback: `${errDesc} State transaksi antrean tetap aman.`,
+          });
           resolve(false);
         }
       };

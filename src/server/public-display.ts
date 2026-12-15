@@ -25,7 +25,6 @@ import {
 import {
   getOperationalDate,
   getQueueSynchronizationSnapshotInTransaction,
-  getGlobalAudioMasterState
 } from "./queue";
 
 const DISPLAY_SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -537,8 +536,8 @@ export async function getPublicDisplayQueueSnapshot(input: {
       });
     }
 
-    // Mengambil snapshot antrean, sinyal panggilan terbaru, dan saklar induk dalam satu
-    // transaksi baca RepeatableRead agar version dan recentCalls selalu konsisten satu versi
+    // Mengambil snapshot antrean dan sinyal panggilan terbaru dalam satu transaksi
+    // baca RepeatableRead agar version, isAudioMasterEnabled, dan recentCalls selalu konsisten satu versi
     const categories = getCategoriesForScope(candidate.scope);
     const operationalDate = getOperationalDate();
 
@@ -546,7 +545,6 @@ export async function getPublicDisplayQueueSnapshot(input: {
       | {
           snapshot: QueueSynchronizationSnapshot;
           recentCalls: QueueCallSignal[];
-          isAudioMasterEnabled: boolean;
         }
       | undefined;
 
@@ -554,16 +552,14 @@ export async function getPublicDisplayQueueSnapshot(input: {
       try {
         readResult = await prisma.$transaction(
           async (tx) => {
-            const [snapshotData, recentCallSignals, audioMasterEnabled] = await Promise.all([
+            const [snapshotData, recentCallSignals] = await Promise.all([
               getQueueSynchronizationSnapshotInTransaction(tx, categories, { retainLastCalledForDisplay: true }),
               getRecentCallSignalsForScope(tx, candidate.scope, operationalDate),
-              getGlobalAudioMasterState(tx)
             ]);
 
             return {
               snapshot: snapshotData,
               recentCalls: recentCallSignals,
-              isAudioMasterEnabled: audioMasterEnabled
             };
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000, maxWait: 15000 }
@@ -579,7 +575,8 @@ export async function getPublicDisplayQueueSnapshot(input: {
       }
     }
 
-    const { snapshot, recentCalls, isAudioMasterEnabled } = readResult!;
+    const { snapshot, recentCalls } = readResult!;
+    const isAudioMasterEnabled = snapshot.isAudioMasterEnabled !== false;
     const latestCall = recentCalls[0] ?? null;
 
     return {
@@ -640,12 +637,12 @@ export async function getPublicDisplayQueueSnapshot(input: {
 
       const categories = getCategoriesForScope(session.scope);
       const operationalDate = getOperationalDate();
-      const [snapshot, recentCalls, isAudioMasterEnabled] = await Promise.all([
+      const [snapshot, recentCalls] = await Promise.all([
         getQueueSynchronizationSnapshotInTransaction(tx, categories, { retainLastCalledForDisplay: true }),
         getRecentCallSignalsForScope(tx, session.scope, operationalDate),
-        getGlobalAudioMasterState(tx)
       ]);
 
+      const isAudioMasterEnabled = snapshot.isAudioMasterEnabled !== false;
       const latestCall = recentCalls[0] ?? null;
 
       return {

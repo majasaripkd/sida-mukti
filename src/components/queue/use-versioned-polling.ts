@@ -13,21 +13,22 @@ import {
 /**
  * Explicit HTTP-polling contract:
  * - normal interval: 2 seconds (responsif untuk antrean dan hemat daya CPU server);
- * - maximum acceptable stale/response delay: 10 seconds;
- * - retry: at most 5 consecutive retries;
- * - exponential backoff: 2s, 4s, 8s, capped at 30s.
+ * - maximum acceptable stale/response delay: 15 seconds (toleran untuk jaringan lambat);
+ * - reconnecting threshold: 2 consecutive failures (cegah kedip pada gangguan sesaat);
+ * - exponential backoff: 1s, 2s, 4s, capped at 6s untuk pemulihan cepat.
  *
  * A successful response is always a full backend snapshot, not a client-side
  * patch. This is the reconciliation mechanism after reconnect and retries.
  */
 export const QUEUE_HTTP_POLLING_POLICY = {
   intervalMs: 2_000,
-  maximumAcceptableDelayMs: 10_000,
+  maximumAcceptableDelayMs: 15_000,
+  reconnectingFailureThreshold: 2,
   retry: {
     backoffMultiplier: 2,
-    initialDelayMs: 2_000,
-    maximumDelayMs: 30_000,
-    maximumRetryAttempts: 5
+    initialDelayMs: 1_000,
+    maximumDelayMs: 6_000,
+    maximumRetryAttempts: 4
   }
 } as const;
 
@@ -125,6 +126,8 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
   const retryAttemptRef = useRef(0);
   const inFlightRef = useRef(false);
   const isMountedRef = useRef(true);
+  const isReconnectingRef = useRef(isReconnecting);
+  isReconnectingRef.current = isReconnecting;
   const timerRef = useRef<number | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const pollRef = useRef<() => void>(() => undefined);
@@ -279,28 +282,32 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
 
           const nextError = toError(effectiveError);
           setError(nextError);
-          setIsLoading(false);
 
           if (isTerminalErrorRef.current?.(effectiveError)) {
+            retryAttemptRef.current = 0;
+            setIsLoading(false);
             setIsReconnecting(false);
             onTerminalErrorRef.current?.(effectiveError);
             return;
           }
 
-          setIsReconnecting(true);
           retryAttemptRef.current += 1;
           const retryAttempt = retryAttemptRef.current;
 
-          if (retryAttempt > QUEUE_HTTP_POLLING_POLICY.retry.maximumRetryAttempts) {
-            retryAttemptRef.current = 0;
-            const isBackgroundRetry = typeof document !== "undefined" && document.hidden;
-            schedulePoll(isBackgroundRetry ? BACKGROUND_POLLING_INTERVAL_MS : intervalMsRef.current);
-            return;
+          if (retryAttempt >= QUEUE_HTTP_POLLING_POLICY.reconnectingFailureThreshold) {
+            setIsLoading(false);
+            setIsReconnecting(true);
+          } else if (dataRef.current !== null) {
+            setIsLoading(false);
           }
 
+          const cappedAttempt = Math.min(
+            retryAttempt,
+            QUEUE_HTTP_POLLING_POLICY.retry.maximumRetryAttempts
+          );
           const delay = Math.min(
             QUEUE_HTTP_POLLING_POLICY.retry.initialDelayMs *
-            QUEUE_HTTP_POLLING_POLICY.retry.backoffMultiplier ** (retryAttempt - 1),
+              QUEUE_HTTP_POLLING_POLICY.retry.backoffMultiplier ** (cappedAttempt - 1),
             QUEUE_HTTP_POLLING_POLICY.retry.maximumDelayMs
           );
           schedulePoll(delay);
@@ -326,7 +333,10 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
       controllerRef.current = null;
     }
     inFlightRef.current = false;
-    setIsReconnecting(dataRef.current !== null);
+    retryAttemptRef.current = 0;
+    if (dataRef.current === null && !isReconnectingRef.current) {
+      setIsLoading(true);
+    }
     pollRef.current();
   }, [clearScheduledPoll]);
 
@@ -343,6 +353,7 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
         controllerRef.current = null;
       }
       inFlightRef.current = false;
+      retryAttemptRef.current = 0;
       setIsLoading(false);
       setIsReconnecting(false);
       return;
@@ -413,7 +424,7 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
       window.removeEventListener("offline", handleOffline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [clearScheduledPoll, enabled]);
+  }, [clearScheduledPoll, enabled, schedulePoll]);
 
   return { data, error, isLoading, isOnline, isReconnecting, refresh, lastSyncTime };
 }

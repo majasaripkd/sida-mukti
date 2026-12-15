@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  extractResponseErrorMessage,
   fetchClient,
   getFriendlyErrorMessage,
   isAbortError,
+  readJsonSafely,
   safeAbortController,
 } from '@/lib/fetch-client';
 import {
@@ -112,6 +114,9 @@ export function PublicDisplayDialog({
   onActiveCountChange,
 }: Readonly<PublicDisplayDialogProps>) {
   const [pairings, setPairings] = useState<PublicDisplayPairingStatus[]>([]);
+  const [hasLoadedPairings, setHasLoadedPairings] = useState(false);
+  const [isLoadingPairings, setIsLoadingPairings] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [scope, setScope] = useState<PublicDisplayScope>('KLUSTER_2_AND_3');
   const [createdPairing, setCreatedPairing] = useState<CreatedPublicDisplayPairing | null>(null);
   const [isWorking, setIsWorking] = useState(false);
@@ -120,6 +125,10 @@ export function PublicDisplayDialog({
   const [copiedDisplayId, setCopiedDisplayId] = useState<string | null>(null);
   const [storedCredentials, setStoredCredentials] = useState<Record<string, string>>({});
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+
+  const hasLoadedPairingsRef = useRef(false);
+  const onActiveCountChangeRef = useRef(onActiveCountChange);
+  onActiveCountChangeRef.current = onActiveCountChange;
 
   useEffect(() => {
     try {
@@ -138,8 +147,16 @@ export function PublicDisplayDialog({
     if (isBackground) {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      // Jangan memotong permintaan aktif yang masih berlangsung saat jaringan lambat
+      if (pollControllerRef.current) return;
+    } else {
+      safeAbortController(pollControllerRef.current);
+      setLoadError(null);
+      if (!hasLoadedPairingsRef.current) {
+        setIsLoadingPairings(true);
+      }
     }
-    safeAbortController(pollControllerRef.current);
+
     const controller = new AbortController();
     pollControllerRef.current = controller;
 
@@ -148,29 +165,61 @@ export function PublicDisplayDialog({
         cache: 'no-store',
         credentials: 'same-origin',
         retries: isBackground ? 0 : 1,
-        timeoutMs: 8_000,
+        timeoutMs: isBackground ? 12_000 : 15_000,
         signal: controller.signal,
         errorContext: 'PublicDisplayDialog.loadPairings',
       });
-      if (!response.ok) return;
-      const items = await readResponse<PublicDisplayPairingStatus[]>(response);
+      if (!response.ok) {
+        if (!isBackground) {
+          const payload = await readJsonSafely(response);
+          throw new Error(
+            extractResponseErrorMessage(
+              payload,
+              'Daftar layar publik belum dapat dimuat. Silakan coba lagi.',
+            ),
+          );
+        }
+        return;
+      }
+      const items = (await response.json()) as PublicDisplayPairingStatus[];
       if (controller.signal.aborted) return;
       setPairings(items);
+      hasLoadedPairingsRef.current = true;
+      setHasLoadedPairings(true);
+      setLoadError(null);
 
       const activeCount = items.filter((p) => p.status === 'CONNECTED' || p.status === 'PAIRING').length;
-      onActiveCountChange?.(activeCount);
+      onActiveCountChangeRef.current?.(activeCount);
     } catch (err) {
-      if (isAbortError(err)) return;
-      // Polling fallback
+      if (isAbortError(err) || controller.signal.aborted) return;
+      if (!isBackground) {
+        setLoadError(
+          getFriendlyErrorMessage(
+            err,
+            'Daftar layar publik belum dapat dimuat. Periksa koneksi jaringan lalu muat ulang.',
+            'PublicDisplayDialog.loadPairings',
+          ),
+        );
+      }
     } finally {
       if (pollControllerRef.current === controller) {
         pollControllerRef.current = null;
+        if (!isBackground) {
+          setIsLoadingPairings(false);
+        }
       }
     }
-  }, [onActiveCountChange]);
+  }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      hasLoadedPairingsRef.current = false;
+      setHasLoadedPairings(false);
+      setIsLoadingPairings(false);
+      setLoadError(null);
+      setError(null);
+      return;
+    }
     let isMounted = true;
     let timerId: ReturnType<typeof setTimeout> | null = null;
 
@@ -224,6 +273,7 @@ export function PublicDisplayDialog({
       clearTimer();
       safeAbortController(pollControllerRef.current);
       pollControllerRef.current = null;
+      setIsLoadingPairings(false);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
@@ -445,6 +495,8 @@ export function PublicDisplayDialog({
     }, 2000);
   };
 
+  const hasExpiredPairings = pairings.some((p) => p.status === 'EXPIRED');
+
   if (!isOpen) return null;
 
   return (
@@ -505,10 +557,14 @@ export function PublicDisplayDialog({
               <button
                 type="button"
                 id="clear-expired-pairings-btn"
-                disabled={isWorking}
+                disabled={isWorking || !hasExpiredPairings}
                 onClick={() => void clearExpiredPairings()}
-                className="inline-flex items-center justify-center gap-1.5 h-9 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 px-3.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50 shadow-xs shrink-0"
-                title="Bersihkan semua riwayat pairing yang sudah kedaluwarsa"
+                className="inline-flex items-center justify-center gap-1.5 h-9 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 px-3.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-xs shrink-0"
+                title={
+                  hasExpiredPairings
+                    ? 'Bersihkan semua riwayat pairing yang sudah kedaluwarsa'
+                    : 'Belum ada riwayat pairing yang kedaluwarsa'
+                }
               >
                 {isWorking ? <RefreshCw size={13} className="animate-spin shrink-0" /> : <Trash2 size={14} className="shrink-0" />}
                 <span>Hapus Riwayat Pairing</span>
@@ -564,17 +620,74 @@ export function PublicDisplayDialog({
             </div>
           )}
 
+          {hasLoadedPairings && loadError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                id="reload-pairings-btn"
+                disabled={isWorking}
+                onClick={() => void loadPairings(false)}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 bg-background px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted transition-colors disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw size={12} className="shrink-0" />
+                <span>Muat Ulang</span>
+              </button>
+            </div>
+          )}
+
           {/* Daftar Layar Publik Terpasang */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-foreground">Daftar Layar Publik Terpasang:</span>
-              <span className="text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
-                {pairings.length} perangkat terdaftar
-              </span>
+              {hasLoadedPairings ? (
+                <span className="text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
+                  {pairings.length} perangkat terdaftar
+                </span>
+              ) : loadError ? (
+                <span className="text-[11px] text-amber-700 dark:text-amber-400 whitespace-nowrap shrink-0">
+                  Gagal memuat daftar
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
+                  <RefreshCw size={11} className="animate-spin shrink-0" />
+                  Memuat daftar...
+                </span>
+              )}
             </div>
 
             <div className="divide-y rounded-xl border border-border bg-background overflow-hidden">
-              {pairings.length === 0 ? (
+              {!hasLoadedPairings && loadError ? (
+                <div
+                  id="pairings-load-error"
+                  role="alert"
+                  className="p-6 text-center text-xs space-y-3"
+                >
+                  <AlertTriangle size={22} className="mx-auto text-amber-600 dark:text-amber-400" />
+                  <p className="text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                    {loadError}
+                  </p>
+                  <button
+                    type="button"
+                    id="reload-pairings-btn"
+                    disabled={isWorking}
+                    onClick={() => void loadPairings(false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} className="shrink-0" />
+                    <span>Muat Ulang</span>
+                  </button>
+                </div>
+              ) : !hasLoadedPairings || (isLoadingPairings && pairings.length === 0) ? (
+                <div
+                  id="pairings-loading-state"
+                  role="status"
+                  className="p-6 text-center text-xs text-muted-foreground"
+                >
+                  <RefreshCw size={22} className="mx-auto mb-2 animate-spin text-primary/70" />
+                  Memuat daftar layar publik...
+                </div>
+              ) : pairings.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">
                   <Tv size={24} className="mx-auto mb-2 opacity-40" />
                   Belum ada TV atau proyektor nirkabel yang dipairing saat ini.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
@@ -158,6 +158,53 @@ function LogoutButton({
   );
 }
 
+function HeaderClockAndGreeting() {
+  const [greeting, setGreeting] = useState<string>(() =>
+    getGreetingByHour(getJakartaHour())
+  );
+  const [timeInfo, setTimeInfo] = useState<{ dayDate: string; time: string }>({
+    dayDate: '',
+    time: '',
+  });
+
+  // 1. Client-Side Real-Time Clock & Dynamic Greeting (§2.2 & §2.3)
+  useEffect(() => {
+    const updateTimeAndGreeting = () => {
+      const now = new Date();
+      const currentHour = getJakartaHour(now);
+      setGreeting(getGreetingByHour(currentHour));
+      setTimeInfo(formatJakartaDateTime(now));
+    };
+
+    updateTimeAndGreeting();
+    const timer = setInterval(updateTimeAndGreeting, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <>
+      <h1
+        id="header-greeting"
+        suppressHydrationWarning
+        className="text-[11px] xs:text-xs sm:text-base md:text-lg font-bold tracking-tight text-foreground whitespace-nowrap shrink-0"
+      >
+        {greeting}
+      </h1>
+      {/* Real-time Clock Info di sisi Client (§2.2 & _Global/02.md §17.1) */}
+      {timeInfo.time && (
+        <div
+          id="header-realtime-clock"
+          className="flex items-center gap-1 sm:gap-1.5 text-[8.5px] min-[360px]:text-[9px] min-[390px]:text-[10px] sm:text-xs text-muted-foreground bg-muted/50 px-2 sm:px-2.5 py-0.5 rounded-full border border-border/50 whitespace-nowrap shrink-0"
+        >
+          <Clock size={10} className="text-primary shrink-0 sm:w-3 sm:h-3" />
+          <span className="whitespace-nowrap">{timeInfo.dayDate}</span>
+          <span className="font-semibold text-foreground shrink-0">• {timeInfo.time}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 interface TopHeaderProps {
   title?: string;
   moduleType?: 'bidan' | 'pendaftaran' | 'kluster-2' | 'kluster-3';
@@ -168,13 +215,6 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
   // Prevent SSR/client hydration mismatch: module-context buttons depend on
   // pathname which is null on the server but set on the client.
   const [mounted, setMounted] = useState<boolean>(false);
-  const [greeting, setGreeting] = useState<string>(() =>
-    getGreetingByHour(getJakartaHour())
-  );
-  const [timeInfo, setTimeInfo] = useState<{ dayDate: string; time: string }>({
-    dayDate: '',
-    time: '',
-  });
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isNotifOpen, setIsNotifOpen] = useState<boolean>(false);
@@ -235,18 +275,28 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     setMounted(true);
   }, []);
 
-  // 1. Client-Side Real-Time Clock & Dynamic Greeting (§2.2 & §2.3)
-  useEffect(() => {
-    const updateTimeAndGreeting = () => {
-      const now = new Date();
-      const currentHour = getJakartaHour(now);
-      setGreeting(getGreetingByHour(currentHour));
-      setTimeInfo(formatJakartaDateTime(now));
-    };
+  const handleClosePrinter = useCallback(() => {
+    setIsPrinterOpen(false);
+  }, []);
 
-    updateTimeAndGreeting();
-    const timer = setInterval(updateTimeAndGreeting, 1000);
-    return () => clearInterval(timer);
+  const handlePrinterStatusChange = useCallback(
+    (newStatus: BluetoothPrinterStatus, newDeviceName: string | null) => {
+      setPrinterStatus(newStatus);
+      setPrinterDeviceName(newDeviceName);
+    },
+    [],
+  );
+
+  const handleCloseTicket = useCallback(() => {
+    setIsTicketOpen(false);
+  }, []);
+
+  const handleActiveDisplayCountChange = useCallback((count: number) => {
+    setActiveDisplayCount(count);
+  }, []);
+
+  const handleCloseAudioConfig = useCallback(() => {
+    setIsAudioConfigOpen(false);
   }, []);
 
   // 2. Fetch Notifikasi khusus Modul Bidan
@@ -579,24 +629,7 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
       <header className="sticky top-0 z-30 grid grid-cols-[1fr_auto] items-center border-b bg-background/95 backdrop-blur-md px-2.5 sm:px-4 md:px-6 py-1.5 sm:py-2 md:py-3 md:h-20 min-h-14 sm:min-h-16 shadow-xs transition-all gap-x-1.5 sm:gap-x-3">
         {/* Area Kiri: Greeting Dinamis, Waktu Real-Time, dan Dropdown Mobile Meja Pendaftaran (§2.1, §2.2) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <h1
-            id="header-greeting"
-            suppressHydrationWarning
-            className="text-[11px] xs:text-xs sm:text-base md:text-lg font-bold tracking-tight text-foreground whitespace-nowrap shrink-0"
-          >
-            {greeting}
-          </h1>
-          {/* Real-time Clock Info di sisi Client (§2.2 & _Global/02.md §17.1) */}
-          {timeInfo.time && (
-            <div
-              id="header-realtime-clock"
-              className="flex items-center gap-1 sm:gap-1.5 text-[8.5px] min-[360px]:text-[9px] min-[390px]:text-[10px] sm:text-xs text-muted-foreground bg-muted/50 px-2 sm:px-2.5 py-0.5 rounded-full border border-border/50 whitespace-nowrap shrink-0"
-            >
-              <Clock size={10} className="text-primary shrink-0 sm:w-3 sm:h-3" />
-              <span className="whitespace-nowrap">{timeInfo.dayDate}</span>
-              <span className="font-semibold text-foreground shrink-0">• {timeInfo.time}</span>
-            </div>
-          )}
+          <HeaderClockAndGreeting />
 
           {/* Dropdown Khusus Mobile Meja Pendaftaran (< md) */}
           {isPendaftaran && (
@@ -962,11 +995,8 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
       {isPendaftaran && (
         <BluetoothPrinterDialog
           isOpen={isPrinterOpen}
-          onClose={() => setIsPrinterOpen(false)}
-          onStatusChange={(newStatus, newDeviceName) => {
-            setPrinterStatus(newStatus);
-            setPrinterDeviceName(newDeviceName);
-          }}
+          onClose={handleClosePrinter}
+          onStatusChange={handlePrinterStatusChange}
         />
       )}
 
@@ -974,8 +1004,8 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
       {showPublicDisplay && (
         <PublicDisplayDialog
           isOpen={isTicketOpen}
-          onClose={() => setIsTicketOpen(false)}
-          onActiveCountChange={(count) => setActiveDisplayCount(count)}
+          onClose={handleCloseTicket}
+          onActiveCountChange={handleActiveDisplayCountChange}
         />
       )}
 
@@ -983,7 +1013,7 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
       {showAudioConfig && (
         <AudioConfigDialog
           isOpen={isAudioConfigOpen}
-          onClose={() => setIsAudioConfigOpen(false)}
+          onClose={handleCloseAudioConfig}
         />
       )}
 

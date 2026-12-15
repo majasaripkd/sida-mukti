@@ -1220,4 +1220,299 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
       dom.window.close();
     }
   });
+
+  await t.test("11. Pemulihan Cepat Reconnecting, Pencegahan Kedip Sesaat, & Klik Badge Reconnecting (sida_mukti_test)", async () => {
+    const { QUEUE_HTTP_POLLING_POLICY } = await import("../src/components/queue/use-versioned-polling");
+    const { createPublicDisplayPairing, getPublicDisplayQueueSnapshot } = await import("../src/server/public-display");
+    const { default: prisma } = await import("../src/lib/prisma");
+
+    // Verifikasi kebijakan polling lebih responsif dan toleran jaringan lambat
+    assert.ok(
+      QUEUE_HTTP_POLLING_POLICY.maximumAcceptableDelayMs >= 15_000,
+      "Batas tunggu (timeout) minimal 15 detik agar toleran jaringan lambat"
+    );
+    assert.ok(
+      QUEUE_HTTP_POLLING_POLICY.retry.initialDelayMs <= 1_000,
+      "Jeda awal coba ulang harus cepat (<= 1 detik)"
+    );
+    assert.ok(
+      QUEUE_HTTP_POLLING_POLICY.retry.maximumDelayMs <= 8_000,
+      "Batas jeda maksimal coba ulang harus singkat (<= 8 detik, tidak sampai 30 detik)"
+    );
+
+    const pairing = await createPublicDisplayPairing("KLUSTER_2");
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://localhost:3000/public-display",
+    });
+
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const origFetch = globalThis.fetch;
+    const origWarn = console.warn;
+    const origActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+
+    let root: ReturnType<typeof createRoot> | null = null;
+
+    try {
+      const realSnapshot = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+
+      Object.defineProperty(dom.window.document, "visibilityState", {
+        value: "visible",
+        configurable: true,
+      });
+      Object.defineProperty(dom.window.document, "hidden", {
+        value: false,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "navigator", {
+        value: { ...dom.window.navigator, onLine: true },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "sessionStorage", {
+        value: dom.window.sessionStorage,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "localStorage", {
+        value: dom.window.localStorage,
+        configurable: true,
+        writable: true,
+      });
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+      console.warn = () => {};
+
+      dom.window.sessionStorage.setItem(
+        "sipm.public-display.credentials",
+        JSON.stringify({ displayId: pairing.displayId, credential: pairing.credential }),
+      );
+
+      let failRemaining = 0;
+      let snapshotFetchCount = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/api/v1/public-display/snapshot")) {
+          return new Response(null, { status: 404 });
+        }
+        snapshotFetchCount += 1;
+        if (failRemaining > 0) {
+          failRemaining -= 1;
+          return new Response(JSON.stringify({ code: "INTERNAL_SERVER_ERROR" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify(realSnapshot), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const { PublicQueueDisplayClient } = await import("../src/components/queue/public-queue-display-client");
+      const mountNode = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(mountNode);
+      root = createRoot(mountNode);
+
+      // 1. Koneksi awal berhasil -> Connected
+      await act(async () => {
+        root!.render(React.createElement(PublicQueueDisplayClient));
+        await new Promise((r) => setTimeout(r, 60));
+      });
+      assert.strictEqual(
+        dom.window.document.getElementById("display-connection-status")?.textContent?.trim(),
+        "Connected"
+      );
+
+      // 2. Satu kegagalan sesaat TIDAK boleh mengedipkan badge ke Reconnecting
+      failRemaining = 1;
+      await act(async () => {
+        // Picu poll berikutnya via visibilitychange agar langsung berjalan
+        dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await new Promise((r) => setTimeout(r, 60));
+      });
+      assert.strictEqual(
+        dom.window.document.getElementById("display-connection-status")?.textContent?.trim(),
+        "Connected",
+        "Gangguan sesaat 1 kali tidak boleh langsung mengubah badge menjadi Reconnecting"
+      );
+
+      // 3. Dua kegagalan berturut-turut -> tampil Reconnecting sebagai tombol yang bisa diklik
+      failRemaining = 2;
+      await act(async () => {
+        dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await new Promise((r) => setTimeout(r, 1_200));
+      });
+
+      const reconnectingBadge = dom.window.document.getElementById("display-connection-status");
+      assert.strictEqual(
+        reconnectingBadge?.textContent?.trim(),
+        "Reconnecting",
+        "Dua kegagalan berturut-turut wajib memunculkan status Reconnecting"
+      );
+      assert.strictEqual(
+        reconnectingBadge?.tagName.toLowerCase(),
+        "button",
+        "Badge Reconnecting harus berupa tombol yang dapat ditekan operator untuk memicu sambung ulang instan"
+      );
+
+      // 4. Operator menekan badge Reconnecting saat server sudah pulih -> langsung kembali Connected
+      failRemaining = 0;
+      const callsBeforeClick = snapshotFetchCount;
+      await act(async () => {
+        (reconnectingBadge as HTMLButtonElement).click();
+        await new Promise((r) => setTimeout(r, 60));
+      });
+
+      assert.ok(
+        snapshotFetchCount > callsBeforeClick,
+        "Klik badge Reconnecting harus memicu permintaan penyambungan ulang secara instan"
+      );
+      assert.strictEqual(
+        dom.window.document.getElementById("display-connection-status")?.textContent?.trim(),
+        "Connected",
+        "Status harus segera pulih menjadi Connected setelah sambung ulang berhasil"
+      );
+    } finally {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+      }
+      console.warn = origWarn;
+      globalThis.fetch = origFetch;
+      if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
+      else delete (globalThis as any).document;
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);
+      else delete (globalThis as any).navigator;
+      if (origSessionStorage) Object.defineProperty(globalThis, "sessionStorage", origSessionStorage);
+      else delete (globalThis as any).sessionStorage;
+      if (origLocalStorage) Object.defineProperty(globalThis, "localStorage", origLocalStorage);
+      else delete (globalThis as any).localStorage;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = origActEnv;
+      dom.window.close();
+
+      await prisma.sesi_public_display.deleteMany({ where: { id: pairing.displayId } });
+      await prisma.public_display.deleteMany({ where: { display_id: pairing.displayId } });
+    }
+  });
+
+  await t.test("12. Penanganan 401 INVALID_DISPLAY_CREDENTIAL Segera Berhenti Tanpa Terjebak di Reconnecting", async () => {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://localhost:3000/public-display",
+    });
+
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const origFetch = globalThis.fetch;
+    const origWarn = console.warn;
+    const origActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+
+    let root: ReturnType<typeof createRoot> | null = null;
+
+    try {
+      Object.defineProperty(dom.window.document, "visibilityState", {
+        value: "visible",
+        configurable: true,
+      });
+      Object.defineProperty(dom.window.document, "hidden", {
+        value: false,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "navigator", {
+        value: { ...dom.window.navigator, onLine: true },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "sessionStorage", {
+        value: dom.window.sessionStorage,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "localStorage", {
+        value: dom.window.localStorage,
+        configurable: true,
+        writable: true,
+      });
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+      console.warn = () => {};
+
+      dom.window.sessionStorage.setItem(
+        "sipm.public-display.credentials",
+        JSON.stringify({ displayId: "disp-invalid-401", credential: "invalid-cred-secret" }),
+      );
+
+      let fetchCalls = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/api/v1/public-display/snapshot")) {
+          return new Response(null, { status: 404 });
+        }
+        fetchCalls += 1;
+        return new Response(JSON.stringify({ code: "INVALID_DISPLAY_CREDENTIAL" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const { PublicQueueDisplayClient } = await import("../src/components/queue/public-queue-display-client");
+      const mountNode = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(mountNode);
+      root = createRoot(mountNode);
+
+      await act(async () => {
+        root!.render(React.createElement(PublicQueueDisplayClient));
+        await new Promise((r) => setTimeout(r, 1_300));
+      });
+
+      assert.strictEqual(
+        fetchCalls,
+        1,
+        "Polling wajib segera berhenti setelah menerima 401 INVALID_DISPLAY_CREDENTIAL"
+      );
+      assert.strictEqual(
+        dom.window.document.getElementById("display-connection-status")?.textContent?.trim(),
+        "Unpaired",
+        "Status koneksi harus beralih ke Unpaired, bukan terjebak di Reconnecting"
+      );
+      assert.ok(
+        mountNode.textContent?.includes("Kredensial Layar Tidak Valid"),
+        "Harus menampilkan pesan 'Kredensial Layar Tidak Valid' kepada operator"
+      );
+      assert.strictEqual(
+        dom.window.sessionStorage.getItem("sipm.public-display.credentials"),
+        null,
+        "Kredensial tidak valid harus langsung dibersihkan dari sessionStorage"
+      );
+    } finally {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+      }
+      console.warn = origWarn;
+      globalThis.fetch = origFetch;
+      if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
+      else delete (globalThis as any).document;
+      if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);
+      else delete (globalThis as any).navigator;
+      if (origSessionStorage) Object.defineProperty(globalThis, "sessionStorage", origSessionStorage);
+      else delete (globalThis as any).sessionStorage;
+      if (origLocalStorage) Object.defineProperty(globalThis, "localStorage", origLocalStorage);
+      else delete (globalThis as any).localStorage;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = origActEnv;
+      dom.window.close();
+    }
+  });
 });

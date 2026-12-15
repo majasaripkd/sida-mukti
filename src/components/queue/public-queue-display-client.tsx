@@ -31,7 +31,7 @@ import { getAudioManager } from "@/lib/audio-manager";
 import { useAudioOutput } from "@/hooks/use-audio-output";
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useTvAudio } from "@/hooks/use-tv-audio";
-import { useVersionedPolling } from "./use-versioned-polling";
+import { QUEUE_HTTP_POLLING_POLICY, useVersionedPolling } from "./use-versioned-polling";
 import { fetchClient, readJsonSafely } from "@/lib/fetch-client";
 
 const DISPLAY_CREDENTIAL_STORAGE_KEY = "sipm.public-display.credentials";
@@ -286,7 +286,7 @@ export function PublicQueueDisplayClient() {
       const response = await fetchClient("/api/v1/public-display/snapshot", {
         cache: "no-store",
         retries: 0,
-        timeoutMs: 10_000,
+        timeoutMs: QUEUE_HTTP_POLLING_POLICY.maximumAcceptableDelayMs,
         errorContext: "PublicQueueDisplay.snapshot",
         headers: {
           "x-public-display-credential": credentials.credential,
@@ -309,7 +309,10 @@ export function PublicQueueDisplayClient() {
           throw new DisplaySessionError("DISPLAY_DISCONNECTED");
         }
 
-        if (response.status === 401 && body?.code === "INVALID_DISPLAY_CREDENTIAL") {
+        if (
+          response.status === 401 &&
+          (!body?.code || body.code === "INVALID_DISPLAY_CREDENTIAL")
+        ) {
           throw new DisplaySessionError("INVALID_DISPLAY_CREDENTIAL");
         }
 
@@ -329,25 +332,34 @@ export function PublicQueueDisplayClient() {
 
   const handleTerminalError = useCallback((error: unknown) => {
     // Fungsi ini HANYA dipanggil jika server secara eksplisit mengembalikan
-    // status kedaluwarsa sesi (DISPLAY_SESSION_EXPIRED) atau izin telah dicabut.
-    if (
-      !(error instanceof DisplaySessionError) ||
-      error.code !== "DISPLAY_SESSION_EXPIRED"
-    ) {
+    // status kedaluwarsa sesi (DISPLAY_SESSION_EXPIRED) atau kredensial tidak valid (INVALID_DISPLAY_CREDENTIAL).
+    if (!(error instanceof DisplaySessionError)) {
       return;
     }
 
-    setTerminalReason("DISPLAY_SESSION_EXPIRED");
-    setTerminalState("Expired");
-    setCredentials(null);
-    clearDisplayCredentials();
+    if (error.code === "DISPLAY_SESSION_EXPIRED") {
+      setTerminalReason("DISPLAY_SESSION_EXPIRED");
+      setTerminalState("Expired");
+      setCredentials(null);
+      clearDisplayCredentials();
+      return;
+    }
+
+    if (error.code === "INVALID_DISPLAY_CREDENTIAL") {
+      setTerminalReason("INVALID_DISPLAY_CREDENTIAL");
+      setTerminalState("Unpaired");
+      setCredentials(null);
+      clearDisplayCredentials();
+    }
   }, []);
 
   const polling = useVersionedPolling({
     enabled: credentials !== null && terminalState === null,
     fetchSnapshot,
     isTerminalError: (error) =>
-      error instanceof DisplaySessionError && error.code === "DISPLAY_SESSION_EXPIRED",
+      error instanceof DisplaySessionError &&
+      (error.code === "DISPLAY_SESSION_EXPIRED" ||
+        error.code === "INVALID_DISPLAY_CREDENTIAL"),
     onTerminalError: handleTerminalError,
     cacheKey: credentials ? `public-display:${credentials.displayId}` : undefined
   });
@@ -472,32 +484,41 @@ export function PublicQueueDisplayClient() {
             )}
 
             {/* Indikator Status Koneksi (6 State Sesuai Spesifikasi §2.4.4 & §1.4) */}
-            <div
-              id="display-connection-status"
-              role="status"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shadow-2xs ${connectionState === "Connected"
-                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                : connectionState === "Pairing"
-                  ? "bg-amber-50 text-amber-800 border-amber-300"
-                  : connectionState === "Reconnecting"
-                    ? "bg-sky-50 text-sky-800 border-sky-300"
+            {connectionState === "Reconnecting" ? (
+              <button
+                id="display-connection-status"
+                type="button"
+                onClick={polling.refresh}
+                title="Klik untuk mencoba menyambungkan ulang sekarang"
+                aria-label="Reconnecting — klik untuk menyambungkan ulang sekarang"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shadow-2xs bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <RefreshCw size={15} className="text-sky-600 animate-spin" />
+                <span>{connectionState}</span>
+              </button>
+            ) : (
+              <div
+                id="display-connection-status"
+                role="status"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shadow-2xs ${connectionState === "Connected"
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                  : connectionState === "Pairing"
+                    ? "bg-amber-50 text-amber-800 border-amber-300"
                     : connectionState === "Disconnected"
                       ? "bg-slate-100 text-slate-700 border-slate-300"
                       : connectionState === "Expired"
                         ? "bg-red-50 text-red-800 border-red-300"
                         : "bg-slate-100 text-slate-700 border-slate-300"
-                }`}
-            >
-              {connectionState === "Connected" && <CheckCircle2 size={15} className="text-emerald-600" />}
-              {connectionState === "Pairing" && <Radio size={15} className="text-amber-600 animate-pulse" />}
-              {connectionState === "Reconnecting" && (
-                <RefreshCw size={15} className="text-sky-600 animate-spin" />
-              )}
-              {connectionState === "Disconnected" && <WifiOff size={15} className="text-slate-500" />}
-              {connectionState === "Expired" && <AlertCircle size={15} className="text-red-600" />}
-              {connectionState === "Unpaired" && <Tv size={15} className="text-slate-500" />}
-              <span>{connectionState}</span>
-            </div>
+                  }`}
+              >
+                {connectionState === "Connected" && <CheckCircle2 size={15} className="text-emerald-600" />}
+                {connectionState === "Pairing" && <Radio size={15} className="text-amber-600 animate-pulse" />}
+                {connectionState === "Disconnected" && <WifiOff size={15} className="text-slate-500" />}
+                {connectionState === "Expired" && <AlertCircle size={15} className="text-red-600" />}
+                {connectionState === "Unpaired" && <Tv size={15} className="text-slate-500" />}
+                <span>{connectionState}</span>
+              </div>
+            )}
 
             {/* Indikator Visual Saklar Induk Global Nonaktif (§1.E) */}
             {!isAudioMasterEnabled && (

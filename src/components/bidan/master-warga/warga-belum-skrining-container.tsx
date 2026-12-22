@@ -1,0 +1,228 @@
+'use client';
+
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
+import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
+import { MenuPage } from '@/components/menu-page';
+import { DashboardSyncControl } from '@/components/queue/dashboard-sync-control';
+import { BidanUnscreenedCitizens } from '@/components/bidan/dashboard/bidan-unscreened-citizens';
+import {
+  POLLING_INTERVAL_MS,
+  BACKGROUND_POLLING_INTERVAL_MS,
+  MAX_ACCEPTABLE_DELAY_MS,
+  INITIAL_BACKOFF_MS,
+  MAX_BACKOFF_MS,
+  BACKOFF_MULTIPLIER,
+} from '@/components/bidan/dashboard/bidan-dashboard-container';
+
+interface WargaBelumSkriningContainerProps {
+  initialSnapshot: BidanDashboardSnapshot;
+}
+
+/**
+ * Container khusus submenu "Warga Belum Skrining" di bawah menu Master Warga.
+ * Membungkus komponen `BidanUnscreenedCitizens` dengan sinkronisasi real-time
+ * (polling `/api/bidan/dashboard`, kontrol sinkronisasi manual, indikator online/offline,
+ * serta rekonsiliasi `version`).
+ */
+export function WargaBelumSkriningContainer({
+  initialSnapshot,
+}: Readonly<WargaBelumSkriningContainerProps>) {
+  const [snapshot, setSnapshot] = useState<BidanDashboardSnapshot>(initialSnapshot);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncTime, setLastSyncTime] = useState<string>('');
+
+  const lastVersionRef = useRef<number>(Number(initialSnapshot.version) || 0);
+  const retryCountRef = useRef<number>(0);
+  const backoffDelayRef = useRef<number>(INITIAL_BACKOFF_MS);
+  const timeoutIdRef = useRef<NodeJS.Timeout | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  const fetchLatestSnapshot = useCallback(async (isBackground = false) => {
+    if (isBackground && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (isMountedRef.current) {
+        setIsOnline(false);
+      }
+      return;
+    }
+
+    safeAbortController(abortControllerRef.current);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      setIsSyncing(true);
+      const res = await fetchClient('/api/bidan/dashboard', {
+        cache: 'no-store',
+        retries: isBackground ? 0 : 1,
+        timeoutMs: MAX_ACCEPTABLE_DELAY_MS,
+        signal: controller.signal,
+        errorContext: 'WargaBelumSkrining.fetchSnapshot',
+      });
+
+      if (!res.ok) {
+        throw new Error(`Sync error with status ${res.status}`);
+      }
+
+      const data: BidanDashboardSnapshot = await res.json();
+      if (!isMountedRef.current || controller.signal.aborted) {
+        return;
+      }
+
+      // Rekonsiliasi state berdasarkan penanda urutan/version numerik
+      const incomingVersion = Number(data?.version) || 0;
+      if (data && incomingVersion > lastVersionRef.current) {
+        lastVersionRef.current = incomingVersion;
+        setSnapshot(data);
+      }
+
+      setIsOnline(true);
+      retryCountRef.current = 0;
+      backoffDelayRef.current = INITIAL_BACKOFF_MS;
+
+      setLastSyncTime(
+        new Date().toLocaleTimeString('id-ID', {
+          timeZone: 'Asia/Jakarta',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
+    } catch (err: unknown) {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+        return;
+      }
+
+      setIsOnline(false);
+      retryCountRef.current += 1;
+      backoffDelayRef.current = Math.min(
+        backoffDelayRef.current * BACKOFF_MULTIPLIER,
+        MAX_BACKOFF_MS
+      );
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setIsSyncing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+
+    setLastSyncTime(
+      new Date().toLocaleTimeString('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    );
+
+    const getNextDelay = () => {
+      const baseDelay =
+        retryCountRef.current > 0 ? backoffDelayRef.current : POLLING_INTERVAL_MS;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      return isHidden ? Math.max(baseDelay, BACKGROUND_POLLING_INTERVAL_MS) : baseDelay;
+    };
+
+    const scheduleNextPoll = (delay: number) => {
+      if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
+      timeoutIdRef.current = setTimeout(async () => {
+        if (!isMountedRef.current) return;
+        await fetchLatestSnapshot(true);
+        if (!isMountedRef.current) return;
+        scheduleNextPoll(getNextDelay());
+      }, delay);
+    };
+
+    scheduleNextPoll(getNextDelay());
+
+    const handleOnline = () => {
+      if (!isMountedRef.current) return;
+      setIsOnline(true);
+      retryCountRef.current = 0;
+      backoffDelayRef.current = INITIAL_BACKOFF_MS;
+      void fetchLatestSnapshot(true).then(() => {
+        if (isMountedRef.current) scheduleNextPoll(getNextDelay());
+      });
+    };
+
+    const handleOffline = () => {
+      if (!isMountedRef.current) return;
+      setIsOnline(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (!isMountedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        retryCountRef.current = 0;
+        backoffDelayRef.current = INITIAL_BACKOFF_MS;
+        void fetchLatestSnapshot(true).then(() => {
+          if (isMountedRef.current) scheduleNextPoll(getNextDelay());
+        });
+      } else {
+        scheduleNextPoll(getNextDelay());
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      isMountedRef.current = false;
+      if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
+      safeAbortController(abortControllerRef.current);
+      abortControllerRef.current = null;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [fetchLatestSnapshot]);
+
+  const handleManualSync = () => {
+    retryCountRef.current = 0;
+    backoffDelayRef.current = INITIAL_BACKOFF_MS;
+    void fetchLatestSnapshot(false);
+  };
+
+  const connectionText = isOnline
+    ? 'Tersinkron dengan state backend terbaru secara real-time.'
+    : 'Terputus — Menyambungkan ulang...';
+
+  return (
+    <MenuPage
+      title="Warga Belum Skrining"
+      titleSuffix={
+        <DashboardSyncControl
+          buttonId="btn-manual-sync-warga-belum-skrining"
+          connectionText={connectionText}
+          isLoading={isSyncing}
+          isOnline={isOnline}
+          onRefresh={handleManualSync}
+          suffixText={
+            lastSyncTime ? (
+              <span>
+                • <span className="hidden sm:inline">Diperbarui: </span>{lastSyncTime} WIB
+              </span>
+            ) : undefined
+          }
+        />
+      }
+    >
+      <div className="space-y-6 pb-8">
+        <BidanUnscreenedCitizens
+          daftarWarga={snapshot.daftarWargaBelumSkrining}
+          daftarRw={snapshot.daftarRw}
+          namaBidan={snapshot.namaBidan}
+        />
+      </div>
+    </MenuPage>
+  );
+}

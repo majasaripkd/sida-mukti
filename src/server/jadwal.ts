@@ -208,6 +208,7 @@ export async function createJadwalPosyandu(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/jadwal-posyandu");
   } catch (err) {
     console.warn("revalidatePath skipped in current context:", err);
   }
@@ -269,6 +270,7 @@ export async function updateJadwalPosyandu(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/jadwal-posyandu");
   } catch (err) {
     console.warn("revalidatePath skipped in current context:", err);
   }
@@ -310,6 +312,7 @@ export async function deleteJadwalPosyandu(id: number): Promise<{ id: number }> 
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/jadwal-posyandu");
   } catch (err) {
     console.warn("revalidatePath skipped in current context:", err);
   }

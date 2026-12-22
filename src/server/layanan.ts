@@ -67,6 +67,7 @@ export async function updateLayananKesehatan(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/layanan-kesehatan");
   } catch (error) {
     // Pada context test runner, revalidatePath Next.js mungkin tidak tersedia
     console.warn("revalidatePath skipped in current context:", error);
@@ -218,6 +219,7 @@ export async function saveUploadedDokumentasi(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/dokumentasi");
   } catch (error) {
     console.warn("revalidatePath skipped in current context:", error);
   }

@@ -276,6 +276,9 @@ export async function updateBidanProfile(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/user");
+    revalidatePath("/bidan/user/profile");
+    revalidatePath("/bidan/user/struktur-organisasi");
+    revalidatePath("/bidan/user/rolling-tugas");
   } catch {
     // Fallback di non-request/test context
   }
@@ -431,6 +434,9 @@ export async function gantiBidanProfile(
   try {
     revalidatePath("/");
     revalidatePath("/bidan/user");
+    revalidatePath("/bidan/user/profile");
+    revalidatePath("/bidan/user/struktur-organisasi");
+    revalidatePath("/bidan/user/rolling-tugas");
   } catch {
     // Fallback di non-request context
   }

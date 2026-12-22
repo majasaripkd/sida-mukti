@@ -968,6 +968,8 @@ export async function createKaderAction(
     try {
       revalidatePath("/");
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/data-kader");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1078,6 +1080,8 @@ export async function updateKaderAction(
     try {
       revalidatePath("/");
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/data-kader");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1133,6 +1137,8 @@ export async function deleteKaderAction(
     try {
       revalidatePath("/");
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/data-kader");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1195,6 +1201,8 @@ export async function reorderKaderAction(
     try {
       revalidatePath("/");
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/data-kader");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1322,6 +1330,7 @@ export async function saveStrukturOrganisasiBatchAction(
 
     try {
       revalidatePath("/");
+      revalidatePath("/bidan/user/struktur-organisasi");
     } catch {
       // ignore
     }
@@ -1440,6 +1449,7 @@ export async function eksekusiRollingAction(
 
     try {
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1503,6 +1513,7 @@ export async function simpanRevisiRollingAction(
 
     try {
       revalidatePath("/bidan/user");
+      revalidatePath("/bidan/user/rolling-tugas");
     } catch {
       // revalidatePath fallback di non-runtime context
     }
@@ -1591,6 +1602,7 @@ export async function ubahSandiAction(
     if (result.success) {
       try {
         revalidatePath("/bidan/user");
+        revalidatePath("/bidan/user/account");
       } catch {
         // Fallback di non-runtime context
       }

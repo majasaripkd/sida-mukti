@@ -22,31 +22,47 @@ export const LAYANAN_TABS: readonly TabNavigationItem[] = [
 
 export type LayananTabId = (typeof LAYANAN_TABS)[number]["id"];
 
+export interface BidanLayananContainerProps {
+  /** Tab awal saat mode tidak terkontrol (default: "layanan-kesehatan"). */
+  initialTab?: LayananTabId;
+  /** Tab aktif saat mode terkontrol oleh rute submenu. */
+  activeTab?: LayananTabId;
+  /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
+  hideTabBar?: boolean;
+}
+
 /**
- * BidanLayananContainer — Container Antarmuka Terpadu (Single Page) Menu Layanan
+ * BidanLayananContainer — Container Antarmuka Menu Layanan
  *
- * - Menggunakan antarmuka berbasis navigasi Tab (Tabbed Interface) (§1.1).
- * - Seluruh fungsi diakses dalam satu halaman terpadu (single page) (§1.1).
- * - Navigasi Tingkat Kedua diletakkan di bagian atas body di bawah Top Header (_Global/03.md §5.4).
- * - Active tab highlight hijau daun segar (_Global/03.md §4.1).
- * - Render tab pertama ("layanan-kesehatan") secara default (_Global/03.md §5.6).
- * - Menggunakan Micro-interactions dan Slide + Fade (op-slide-fade) (_Global/03.md §19.2).
+ * - Mendukung mode terpadu berbasis Tab maupun mode halaman submenu langsung
+ *   melalui props opsional `initialTab`, `activeTab`, dan `hideTabBar`.
+ * - Default tetap merender tab pertama ("layanan-kesehatan") dengan bar tab terlihat.
  */
-export function BidanLayananContainer() {
+export function BidanLayananContainer(
+  props: Readonly<BidanLayananContainerProps>
+) {
+  const {
+    initialTab = "layanan-kesehatan",
+    activeTab: controlledActiveTab,
+    hideTabBar = false,
+  } = props;
   // Tab pertama ("layanan-kesehatan") aktif secara default per _Global/03.md §5.6
-  const [activeTab, setActiveTab] = useState<LayananTabId>("layanan-kesehatan");
+  const [internalActiveTab, setInternalActiveTab] = useState<LayananTabId>(initialTab);
+  const activeTab = controlledActiveTab ?? internalActiveTab;
 
   return (
     <div className="space-y-6">
-      {/* Navigasi Tingkat Kedua (§5.4) */}
-      <TabNavigation
-        activeTab={activeTab}
-        label="Navigasi Menu Layanan"
-        onTabChange={(id) => setActiveTab(id as LayananTabId)}
-        tabs={LAYANAN_TABS}
-      />
+      {/* Navigasi Tingkat Kedua (§5.4) — disembunyikan bila dirender sebagai submenu */}
+      {!hideTabBar && (
+        <TabNavigation
+          activeTab={activeTab}
+          label="Navigasi Menu Layanan"
+          onTabChange={(id) => setInternalActiveTab(id as LayananTabId)}
+          tabs={LAYANAN_TABS}
+        />
+      )}
 
-      {/* Konten Halaman Terpadu Berbasis TabPanel */}
+      {/* Konten Halaman Berbasis Tab / Submenu */}
       <div className="min-h-[400px]">
         <div key={activeTab}>
           {/* TAB 1: LAYANAN KESEHATAN */}

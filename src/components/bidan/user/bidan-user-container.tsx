@@ -44,6 +44,12 @@ interface BidanUserContainerProps {
   initialAkunList?: AkunModulItem[];
   initialBidanProfile?: BidanWithDerived | null;
   initialLogResult?: PaginatedLogResult;
+  /** Tab awal saat mode tidak terkontrol (default: "data-kader"). */
+  initialTab?: UserTabId;
+  /** Tab aktif saat mode terkontrol oleh rute submenu. */
+  activeTab?: UserTabId;
+  /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
+  hideTabBar?: boolean;
 }
 
 const EMPTY_STRUKTUR_GROUPS: KelompokOrganisasiGroup[] = [];
@@ -51,7 +57,8 @@ const EMPTY_FORMASI: PenugasanKaderItem[] = [];
 const EMPTY_AKUN_LIST: AkunModulItem[] = [];
 
 /**
- * BidanUserContainer — Container Antarmuka Terpadu (Single Page) Menu User
+ * BidanUserContainer — Container Antarmuka Menu User
+ * Mendukung mode terpadu berbasis Tab maupun mode halaman submenu langsung.
  */
 export function BidanUserContainer({
   initialKaderList,
@@ -61,19 +68,25 @@ export function BidanUserContainer({
   initialAkunList = EMPTY_AKUN_LIST,
   initialBidanProfile = null,
   initialLogResult,
+  initialTab = "data-kader",
+  activeTab: controlledActiveTab,
+  hideTabBar = false,
 }: BidanUserContainerProps) {
   // Tab pertama ("data-kader") aktif secara default
-  const [activeTab, setActiveTab] = useState<UserTabId>("data-kader");
+  const [internalActiveTab, setInternalActiveTab] = useState<UserTabId>(initialTab);
+  const activeTab = controlledActiveTab ?? internalActiveTab;
 
   return (
     <div className="space-y-6">
-      {/* Navigasi Tingkat Kedua */}
-      <TabNavigation
-        activeTab={activeTab}
-        label="Navigasi Menu User"
-        onTabChange={(id) => setActiveTab(id as UserTabId)}
-        tabs={USER_TABS}
-      />
+      {/* Navigasi Tingkat Kedua — disembunyikan bila dirender sebagai submenu */}
+      {!hideTabBar && (
+        <TabNavigation
+          activeTab={activeTab}
+          label="Navigasi Menu User"
+          onTabChange={(id) => setInternalActiveTab(id as UserTabId)}
+          tabs={USER_TABS}
+        />
+      )}
 
       {/* Konten Halaman Terpadu Berbasis TabPanel */}
       <div className="min-h-[400px]">

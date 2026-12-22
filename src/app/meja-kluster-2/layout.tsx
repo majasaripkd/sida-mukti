@@ -3,10 +3,10 @@
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
-import { SidebarLayout } from "@/components/sidebar-layout";
+import { SidebarLayout, type SidebarNavigationItem } from "@/components/sidebar-layout";
 import { ClusterDeskProvider, useActiveQueueId } from "@/components/queue/cluster-desk-provider";
 
-import { LayoutDashboard, ClipboardList, FileSearch } from "lucide-react";
+import { LayoutDashboard, ClipboardList, FileSearch, Clock3, Archive } from "lucide-react";
 
 /**
  * Inner layout yang membaca `activeQueueId` dari ClusterDeskProvider untuk
@@ -18,7 +18,7 @@ function MejaKluster2LayoutInner({ children }: Readonly<{ children: ReactNode }>
   const pathname = usePathname();
   const isFormScreeningPage = Boolean(pathname?.startsWith("/meja-kluster-2/form-skrining"));
 
-  const kluster2Navigation = [
+  const kluster2Navigation: readonly SidebarNavigationItem[] = [
     { href: "/meja-kluster-2/dashboard", label: "Dashboard", icon: LayoutDashboard },
     {
       href: activeQueueId
@@ -29,8 +29,28 @@ function MejaKluster2LayoutInner({ children }: Readonly<{ children: ReactNode }>
       disabled: !activeQueueId && !isFormScreeningPage,
       disabledTooltip: "Panggil warga terlebih dahulu di Dashboard",
     },
-    { href: "/meja-kluster-2/riwayat-skrining", label: "Riwayat Skrining", icon: FileSearch },
-  ] as const;
+    {
+      href: "/meja-kluster-2/riwayat-skrining/riwayat-hari-ini",
+      matchPath: "/meja-kluster-2/riwayat-skrining",
+      label: "Riwayat Skrining",
+      icon: FileSearch,
+      children: [
+        {
+          href: "/meja-kluster-2/riwayat-skrining/riwayat-hari-ini",
+          label: "Riwayat Hari Ini",
+          description: "Hasil skrining Kluster 2 hari ini",
+          icon: Clock3,
+          isDefault: true,
+        },
+        {
+          href: "/meja-kluster-2/riwayat-skrining/arsip-k2",
+          label: "Arsip K2",
+          description: "Arsip hasil skrining Kluster 2 sebelumnya",
+          icon: Archive,
+        },
+      ],
+    },
+  ];
 
   return (
     <SidebarLayout items={kluster2Navigation} title="Meja Kluster 2">

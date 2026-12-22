@@ -166,9 +166,23 @@ function extractRw(rtRw?: string | null): string | undefined {
  * - Aksi "Lihat" dengan pagination kunjungan
  * - Aksi "Edit" dengan field locked dan tombol Simpan/Kembali di pojok kanan bawah (§8.3)
  */
-export function RiwayatSkriningKluster3Container() {
+export interface RiwayatSkriningKluster3ContainerProps {
+  /** Tab awal saat mode tidak terkontrol (default: "riwayat-hari-ini"). */
+  initialTab?: RiwayatSkriningTabId;
+  /** Tab aktif saat mode terkontrol oleh rute submenu. */
+  activeTab?: RiwayatSkriningTabId;
+  /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
+  hideTabBar?: boolean;
+}
+
+export function RiwayatSkriningKluster3Container({
+  initialTab = "riwayat-hari-ini",
+  activeTab: controlledActiveTab,
+  hideTabBar = false,
+}: Readonly<RiwayatSkriningKluster3ContainerProps> = {}) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<RiwayatSkriningTabId>("riwayat-hari-ini");
+  const [internalActiveTab, setInternalActiveTab] = useState<RiwayatSkriningTabId>(initialTab);
+  const activeTab = controlledActiveTab ?? internalActiveTab;
 
   // Filter & Search State
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -651,19 +665,21 @@ export function RiwayatSkriningKluster3Container() {
 
   return (
     <div className="space-y-6">
-      {/* 1. Navigation Tabs (§1.1, _Global/03.md §4.1, §5.4) */}
-      <TabNavigation
-        activeTab={activeTab}
-        label="Navigasi Riwayat Skrining Kluster 3"
-        onTabChange={(id) => {
-          if (id !== activeTab) {
-            setActiveTab(id as RiwayatSkriningTabId);
-            setSortOrder("A-Z");
-            setOpenDropdownId(null);
-          }
-        }}
-        tabs={RIWAYAT_SKRINING_K3_TABS}
-      />
+      {/* 1. Navigation Tabs (§1.1, _Global/03.md §4.1, §5.4) — disembunyikan bila dirender sebagai submenu */}
+      {!hideTabBar && (
+        <TabNavigation
+          activeTab={activeTab}
+          label="Navigasi Riwayat Skrining Kluster 3"
+          onTabChange={(id) => {
+            if (id !== activeTab) {
+              setInternalActiveTab(id as RiwayatSkriningTabId);
+              setSortOrder("A-Z");
+              setOpenDropdownId(null);
+            }
+          }}
+          tabs={RIWAYAT_SKRINING_K3_TABS}
+        />
+      )}
 
       {/* 2. Filter, Search & Sorting Bar (§5) */}
       <div

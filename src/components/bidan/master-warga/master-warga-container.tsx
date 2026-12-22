@@ -20,6 +20,7 @@ import type {
 interface MasterWargaContainerProps {
   initialSasaran: HasilJumlahSasaranIndividu;
   initialWargaResult: PaginatedWargaResult;
+  title?: string;
 }
 
 // ─── Konstanta Real-Time HTTP Polling Adaptif (_Global/01.md §1.2 & §23.3) ───
@@ -55,6 +56,7 @@ export function deduplicateWarga(
 export function MasterWargaContainer({
   initialSasaran,
   initialWargaResult,
+  title = "Master Warga",
 }: MasterWargaContainerProps) {
   // ─── Filter States ───
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
@@ -389,7 +391,7 @@ export function MasterWargaContainer({
 
   return (
     <MenuPage
-      title="Master Warga"
+      title={title}
       titleSuffix={
         <DashboardSyncControl
           buttonId="btn-manual-sync-master-warga"

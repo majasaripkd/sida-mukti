@@ -117,9 +117,23 @@ function formatWaktuSelesai(timestamp: string | null): string {
   }
 }
 
-export function RiwayatSkriningKluster2Container() {
+export interface RiwayatSkriningKluster2ContainerProps {
+  /** Tab awal saat mode tidak terkontrol (default: "riwayat-hari-ini"). */
+  initialTab?: RiwayatSkriningTabId;
+  /** Tab aktif saat mode terkontrol oleh rute submenu. */
+  activeTab?: RiwayatSkriningTabId;
+  /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
+  hideTabBar?: boolean;
+}
+
+export function RiwayatSkriningKluster2Container({
+  initialTab = "riwayat-hari-ini",
+  activeTab: controlledActiveTab,
+  hideTabBar = false,
+}: Readonly<RiwayatSkriningKluster2ContainerProps> = {}) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<RiwayatSkriningTabId>("riwayat-hari-ini");
+  const [internalActiveTab, setInternalActiveTab] = useState<RiwayatSkriningTabId>(initialTab);
+  const activeTab = controlledActiveTab ?? internalActiveTab;
 
   // Filter & Search State
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -608,19 +622,21 @@ export function RiwayatSkriningKluster2Container() {
 
   return (
     <div className="space-y-6">
-      {/* 1. Navigation Tabs (§7.2, _Global/01.md §16.4) */}
-      <TabNavigation
-        activeTab={activeTab}
-        label="Navigasi Riwayat Skrining Kluster 2"
-        onTabChange={(id) => {
-          if (id !== activeTab) {
-            setActiveTab(id as RiwayatSkriningTabId);
-            setSortOrder("A-Z");
-            setOpenDropdownId(null);
-          }
-        }}
-        tabs={RIWAYAT_SKRINING_K2_TABS}
-      />
+      {/* 1. Navigation Tabs (§7.2, _Global/01.md §16.4) — disembunyikan bila dirender sebagai submenu */}
+      {!hideTabBar && (
+        <TabNavigation
+          activeTab={activeTab}
+          label="Navigasi Riwayat Skrining Kluster 2"
+          onTabChange={(id) => {
+            if (id !== activeTab) {
+              setInternalActiveTab(id as RiwayatSkriningTabId);
+              setSortOrder("A-Z");
+              setOpenDropdownId(null);
+            }
+          }}
+          tabs={RIWAYAT_SKRINING_K2_TABS}
+        />
+      )}
 
       {/* 2. Filter, Search & Sorting Bar (§2.4, §2.6, §3.3, §3.5) */}
       <div

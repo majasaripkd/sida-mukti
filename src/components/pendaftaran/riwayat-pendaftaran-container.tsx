@@ -549,9 +549,23 @@ export function shouldTriggerPollingErrorToast(
   return consecutiveErrorCount >= silentThreshold;
 }
 
-export function RiwayatPendaftaranContainer() {
-  const [activeTab, setActiveTab] =
-    useState<RiwayatPendaftaranTabId>("antrean-hari-ini");
+export interface RiwayatPendaftaranContainerProps {
+  /** Tab awal saat mode tidak terkontrol (default: "antrean-hari-ini"). */
+  initialTab?: RiwayatPendaftaranTabId;
+  /** Tab aktif saat mode terkontrol oleh rute submenu. */
+  activeTab?: RiwayatPendaftaranTabId;
+  /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
+  hideTabBar?: boolean;
+}
+
+export function RiwayatPendaftaranContainer({
+  initialTab = "antrean-hari-ini",
+  activeTab: controlledActiveTab,
+  hideTabBar = false,
+}: Readonly<RiwayatPendaftaranContainerProps> = {}) {
+  const [internalActiveTab, setInternalActiveTab] =
+    useState<RiwayatPendaftaranTabId>(initialTab);
+  const activeTab = controlledActiveTab ?? internalActiveTab;
   const activeTabRef = useRef<RiwayatPendaftaranTabId>(activeTab);
   activeTabRef.current = activeTab;
 
@@ -1311,19 +1325,21 @@ export function RiwayatPendaftaranContainer() {
   return (
     <div className="space-y-6">
       {/* ─── Navigasi Tingkat Kedua: Tabbed Interface (_Global/03.md §5.4, §4.1) ─── */}
-      <TabNavigation
-        activeTab={activeTab}
-        label="Navigasi Menu Riwayat Pendaftaran"
-        onTabChange={(id) => {
-          setActiveTab(id as RiwayatPendaftaranTabId);
-          setStatusFilter("ALL");
-          setSortOrder("nomor");
-          lastPollErrorKeyRef.current = null;
-          forceNotifyOnOnlineRef.current = false;
-          dismissErrorToast();
-        }}
-        tabs={tabsWithBadges}
-      />
+      {!hideTabBar && (
+        <TabNavigation
+          activeTab={activeTab}
+          label="Navigasi Menu Riwayat Pendaftaran"
+          onTabChange={(id) => {
+            setInternalActiveTab(id as RiwayatPendaftaranTabId);
+            setStatusFilter("ALL");
+            setSortOrder("nomor");
+            lastPollErrorKeyRef.current = null;
+            forceNotifyOnOnlineRef.current = false;
+            dismissErrorToast();
+          }}
+          tabs={tabsWithBadges}
+        />
+      )}
 
       {/* ─── Kontrol Navigasi: Kolom Pencarian & Filter Status (§1.2, §8.1, §8.2, §8.3, §12.1) ─── */}
       <div
@@ -1723,7 +1739,7 @@ export function RiwayatPendaftaranContainer() {
               <strong className="font-semibold text-foreground">
                 {filteredDataset.length}
               </strong>{" "}
-              data pada tab{" "}
+              {hideTabBar ? "data pada halaman" : "data pada tab"}{" "}
               <strong className="font-semibold text-foreground">
                 {activeTab === "antrean-hari-ini"
                   ? "Antrean Hari Ini"
@@ -1735,6 +1751,39 @@ export function RiwayatPendaftaranContainer() {
                 <Loader2 size={12} className="inline animate-spin text-primary ml-1.5 align-middle" />
               )}
             </p>
+            {hideTabBar && (
+              <div
+                aria-label="Ringkasan jumlah data riwayat pendaftaran"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {tabsWithBadges.map((tab) => {
+                  const isCurrent = tab.id === activeTab;
+                  return (
+                    <span
+                      key={tab.id}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
+                        isCurrent
+                          ? "border-primary/30 bg-primary/10 text-primary"
+                          : "border-border/80 bg-background text-muted-foreground"
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                          isCurrent
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-foreground"
+                        )}
+                      >
+                        {tab.badge}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {activeTab === "arsip-pendaftaran" && isArchiveLoading && filteredDataset.length === 0 ? (

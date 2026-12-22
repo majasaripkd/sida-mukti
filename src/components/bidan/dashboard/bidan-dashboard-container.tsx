@@ -8,7 +8,6 @@ import { DashboardSyncControl } from '@/components/queue/dashboard-sync-control'
 import { CollapsibleStatSection } from '@/components/queue/collapsible-stat-section';
 import { BidanStatCards } from './bidan-stat-cards';
 import { BidanChartsSection } from './bidan-charts-section';
-import { BidanUnscreenedCitizens } from './bidan-unscreened-citizens';
 
 interface BidanDashboardContainerProps {
   initialSnapshot: BidanDashboardSnapshot;
@@ -238,13 +237,6 @@ export function BidanDashboardContainer({
         <BidanChartsSection
           trenKehadiran={snapshot.trenKehadiranTahunBerjalan}
           kehadiranPerRw={snapshot.kehadiranPerRwBulanBerjalan}
-        />
-
-        {/* ─── 4 & 5. DAFTAR WARGA BELUM SKRINING & ZERO-STATE (§17.4 & §17.5) ─── */}
-        <BidanUnscreenedCitizens
-          daftarWarga={snapshot.daftarWargaBelumSkrining}
-          daftarRw={snapshot.daftarRw}
-          namaBidan={snapshot.namaBidan}
         />
       </div>
     </MenuPage>

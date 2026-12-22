@@ -4,10 +4,27 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState, useEffect, useRef, useTransition } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { createPortal } from "react-dom";
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronDown,
+  X,
+  Check,
+} from "lucide-react";
 
 import { TopHeader } from "./top-header";
 import { useKeyboardDetector } from "@/hooks/use-keyboard-detector";
+
+export interface SidebarNavigationSubItem {
+  href: string;
+  label: string;
+  /** Deskripsi singkat 1 baris untuk tampilan Bottom Sheet mobile/tablet. */
+  description?: string;
+  icon?: React.ElementType;
+  /** Tandai submenu sebagai pilihan utama/default (mis. Warga Belum Skrining). */
+  isDefault?: boolean;
+}
 
 export interface SidebarNavigationItem {
   href: string;
@@ -17,12 +34,31 @@ export interface SidebarNavigationItem {
   disabled?: boolean;
   /** Teks tooltip yang ditampilkan saat item disabled di-hover. */
   disabledTooltip?: string;
+  /** Daftar submenu untuk menu bercabang. */
+  children?: readonly SidebarNavigationSubItem[];
+  /** Base path grup menu untuk mencocokkan status aktif (mis. "/bidan/master-warga"). */
+  matchPath?: string;
+  /**
+   * Jika true, mengklik menu induk di sidebar expanded selalu membuka submenu
+   * sekaligus langsung mengarahkan ke rute default (`href`).
+   */
+  alwaysNavigateToDefault?: boolean;
 }
 
 interface SidebarLayoutProps {
   children: ReactNode;
   items: readonly SidebarNavigationItem[];
   title: string;
+}
+
+function getGroupKey(item: SidebarNavigationItem): string {
+  return item.matchPath ?? item.href;
+}
+
+function matchRoutePath(pathname: string | null, href: string): boolean {
+  const hrefPath = href.split("?")[0] || href;
+  if (hrefPath === '/') return pathname === hrefPath;
+  return pathname === hrefPath || Boolean(pathname?.startsWith(hrefPath + "/"));
 }
 
 export function SidebarLayout({
@@ -35,6 +71,25 @@ export function SidebarLayout({
   const isKeyboardOpen = useKeyboardDetector();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [activeSheetKey, setActiveSheetKey] = useState<string | null>(null);
+  const [expandedTooltip, setExpandedTooltip] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const item of items) {
+      if (!item.children || item.children.length === 0) continue;
+      const isGroupMatch =
+        item.children.some((child) => matchRoutePath(pathname, child.href)) ||
+        matchRoutePath(pathname, item.matchPath ?? item.href);
+      if (isGroupMatch) {
+        initial[getGroupKey(item)] = true;
+      }
+    }
+    return initial;
+  });
   const mainRef = useRef<HTMLElement>(null);
 
   // React 19 transition hook untuk sinkronisasi navigasi Next.js secara instan dan bersamaan
@@ -59,6 +114,25 @@ export function SidebarLayout({
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
+  };
+
+  // Helper to determine if a route is active
+  const isActive = (href: string) => {
+    // Bersihkan query parameter (misal: ?antrean=...) untuk membandingkan base pathname
+    return matchRoutePath(pathname, href);
+  };
+
+  // Helper untuk menentukan apakah item menu induk aktif berdasarkan rute aktif saat ini
+  const isItemActive = (item: SidebarNavigationItem) => {
+    if (item.children && item.children.length > 0) {
+      if (item.children.some((child) => isActive(child.href))) {
+        return true;
+      }
+      if (item.matchPath) {
+        return isActive(item.matchPath);
+      }
+    }
+    return isActive(item.href);
   };
 
   // Reset scroll otomatis ke posisi paling atas saat rute berpindah atau refresh halaman
@@ -88,6 +162,55 @@ export function SidebarLayout({
     };
   }, [pathname]);
 
+  // Buka otomatis grup submenu yang memuat halaman aktif & tutup Bottom Sheet saat rute berubah
+  useEffect(() => {
+    setActiveSheetKey(null);
+    setExpandedTooltip(null);
+
+    setOpenGroups((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of items) {
+        if (!item.children || item.children.length === 0) continue;
+        const key = getGroupKey(item);
+        const groupActive =
+          item.children.some((child) => matchRoutePath(pathname, child.href)) ||
+          matchRoutePath(pathname, item.matchPath ?? item.href);
+        if (groupActive && !next[key]) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [pathname, items]);
+
+  // Tutup Bottom Sheet otomatis ketika keyboard virtual terbuka
+  useEffect(() => {
+    if (isKeyboardOpen && activeSheetKey !== null) {
+      setActiveSheetKey(null);
+    }
+  }, [isKeyboardOpen, activeSheetKey]);
+
+  // Kunci scroll latar & dukungan tombol Escape saat Bottom Sheet terbuka
+  useEffect(() => {
+    if (activeSheetKey === null) return;
+
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveSheetKey(null);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeSheetKey]);
 
   // Sinkronisasi status preferensi buka/tutup (collapse/expand) sidebar ke browser storage
   useEffect(() => {
@@ -114,6 +237,7 @@ export function SidebarLayout({
   }, []);
 
   const handleToggle = () => {
+    setExpandedTooltip(null);
     setIsCollapsed((prev) => {
       const next = !prev;
       try {
@@ -125,20 +249,7 @@ export function SidebarLayout({
     });
   };
 
-  // Helper to determine if a route is active
-  const isActive = (href: string) => {
-    // Bersihkan query parameter (misal: ?antrean=...) untuk membandingkan base pathname
-    const hrefPath = href.split("?")[0] || href;
-    if (hrefPath === '/') return pathname === hrefPath;
-    return pathname === hrefPath || pathname?.startsWith(hrefPath + "/");
-  };
-
-  // Helper untuk menentukan apakah item menu aktif berdasarkan rute aktif saat ini
-  const isItemActive = (href: string) => {
-    return isActive(href);
-  };
-
-  // Tangani klik pada menu sidebar / bottom nav untuk transisi instan dan tersinkronisasi
+  // Tangani klik pada menu sidebar / bottom nav / flyout / bottom sheet untuk transisi instan
   const handleNavClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
     href: string
@@ -161,6 +272,73 @@ export function SidebarLayout({
     });
   };
 
+  const handleParentExpandedClick = (
+    e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>,
+    item: SidebarNavigationItem
+  ) => {
+    const key = getGroupKey(item);
+    const active = isItemActive(item);
+
+    // Khusus menu seperti Master Warga: selalu buka daftar submenu sekaligus arahkan ke default
+    if (item.alwaysNavigateToDefault) {
+      setOpenGroups((prev) => ({ ...prev, [key]: true }));
+      if (pathname === item.href) {
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      resetScrollToTop();
+      startTransition(() => {
+        router.push(item.href, { scroll: false });
+      });
+      return;
+    }
+
+    // Menu bercabang lainnya:
+    // - Jika di luar grup, buka submenu sekaligus arahkan ke rute default
+    // - Jika sudah di dalam grup, buka/tutup daftar submenu (accordion toggle)
+    if (!active) {
+      setOpenGroups((prev) => ({ ...prev, [key]: true }));
+      e.preventDefault();
+      resetScrollToTop();
+      startTransition(() => {
+        router.push(item.href, { scroll: false });
+      });
+      return;
+    }
+
+    e.preventDefault();
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const prefetchGroup = (item: SidebarNavigationItem) => {
+    router.prefetch(item.href);
+    if (item.children) {
+      for (const child of item.children) {
+        router.prefetch(child.href);
+      }
+    }
+  };
+
+  const showDisabledTooltipAt = (el: HTMLElement, text: string) => {
+    const rect = el.getBoundingClientRect();
+    setExpandedTooltip({
+      text,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 12,
+    });
+  };
+
+  const activeSheetItem =
+    activeSheetKey !== null
+      ? items.find(
+          (item) =>
+            item.children &&
+            item.children.length > 0 &&
+            getGroupKey(item) === activeSheetKey
+        ) ?? null
+      : null;
+
   return (
     <div className="flex min-h-screen flex-col bg-muted/40 text-foreground md:flex-row">
       {/* DESKTOP SIDEBAR */}
@@ -178,7 +356,9 @@ export function SidebarLayout({
                 width: 4.5rem !important;
                 transition: none !important;
               }
-              #desktop-sidebar.sidebar-preload-collapsed .sidebar-text {
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-text,
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-chevron,
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-submenu {
                 max-width: 0 !important;
                 opacity: 0 !important;
                 margin-left: 0 !important;
@@ -223,6 +403,7 @@ export function SidebarLayout({
             </span>
           </div>
           <button
+            type="button"
             onClick={handleToggle}
             className={`sidebar-toggle-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted transition-all duration-300 ${isCollapsed ? "mx-auto" : "ml-auto"
               }`}
@@ -234,17 +415,228 @@ export function SidebarLayout({
           </button>
         </div>
 
-        <nav aria-label={`Navigasi ${title}`} className="flex flex-1 flex-col gap-2 p-3">
+        <nav
+          aria-label={`Navigasi ${title}`}
+          className={`flex flex-1 flex-col gap-1.5 p-3 ${isCollapsed ? "overflow-visible" : "overflow-y-auto overflow-x-hidden"}`}
+        >
           {items.map((item) => {
-            const active = isItemActive(item.href);
+            const hasChildren = Boolean(item.children && item.children.length > 0);
+            const groupKey = getGroupKey(item);
+            const active = isItemActive(item);
             const Icon = item.icon;
             const isDisabled = item.disabled === true && !active;
+            const isGroupOpen = Boolean(openGroups[groupKey]);
             const tooltipText = isDisabled
               ? (item.disabledTooltip ?? "Menu belum dapat diakses")
               : item.label;
+            const submenuId = `sidebar-submenu-${groupKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+
+            if (hasChildren && item.children) {
+              return (
+                <div
+                  key={groupKey}
+                  className="group relative"
+                  onKeyDown={(e) => {
+                    if (isCollapsed && e.key === 'Escape') {
+                      (document.activeElement as HTMLElement | null)?.blur?.();
+                    }
+                  }}
+                >
+                  <Link
+                    className={`sidebar-link flex items-center rounded-md text-sm transition-colors duration-200 ease-in-out ${active
+                      ? isCollapsed
+                        ? "bg-primary text-primary-foreground font-medium shadow-xs"
+                        : "bg-primary/10 text-primary font-medium"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                      } ${isCollapsed
+                        ? "h-10 w-10 justify-center mx-auto px-0"
+                        : "h-10 w-full px-3"
+                      }`}
+                    href={item.href}
+                    prefetch={true}
+                    scroll={false}
+                    onMouseEnter={() => prefetchGroup(item)}
+                    onTouchStart={() => prefetchGroup(item)}
+                    onClick={(e) => {
+                      if (isCollapsed) {
+                        // Eksekusi resetScrollToTop saat navigasi: onClick={resetScrollToTop}
+                        handleNavClick(e, item.href);
+                        return;
+                      }
+                      handleParentExpandedClick(e, item);
+                    }}
+                    aria-label={item.label}
+                    aria-expanded={!isCollapsed ? isGroupOpen : undefined}
+                    aria-controls={!isCollapsed ? submenuId : undefined}
+                    aria-haspopup={isCollapsed ? "menu" : undefined}
+                    aria-current={active && !item.children.some((c) => isActive(c.href)) ? "page" : undefined}
+                  >
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                      {Icon && (
+                        <Icon
+                          size={20}
+                          className={`transition-colors duration-200 ease-in-out ${active
+                            ? isCollapsed
+                              ? "fill-primary-foreground text-primary"
+                              : "text-primary"
+                            : ""
+                            }`}
+                        />
+                      )}
+                    </span>
+                    <span
+                      className={`sidebar-text flex-1 min-w-0 text-left whitespace-nowrap overflow-hidden truncate transition-all duration-300 ease-in-out ${isCollapsed
+                        ? "max-w-0 opacity-0 ml-0"
+                        : "max-w-[9.5rem] opacity-100 ml-3"
+                        }`}
+                    >
+                      {item.label}
+                    </span>
+                    {!isCollapsed && (
+                      <ChevronDown
+                        size={16}
+                        aria-hidden="true"
+                        className={`sidebar-chevron ml-2 shrink-0 transition-transform duration-200 ease-in-out ${isGroupOpen ? "rotate-180" : ""
+                          } ${active ? "text-primary" : "text-muted-foreground/80"}`}
+                      />
+                    )}
+                  </Link>
+
+                  {/* Expanded Accordion Submenu */}
+                  {!isCollapsed && (
+                    <div
+                      id={submenuId}
+                      aria-hidden={!isGroupOpen}
+                      className={`sidebar-submenu grid transition-[grid-template-rows,opacity] duration-200 ease-in-out ${isGroupOpen
+                        ? "grid-rows-[1fr] opacity-100 mt-1"
+                        : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                        }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="ml-[1.35rem] border-l border-border/80 pl-2.5 py-0.5 flex flex-col gap-1">
+                          {item.children.map((sub) => {
+                            const subActive = isActive(sub.href);
+                            const SubIcon = sub.icon;
+
+                            return (
+                              <Link
+                                key={sub.href}
+                                href={sub.href}
+                                prefetch={true}
+                                scroll={false}
+                                tabIndex={isGroupOpen ? undefined : -1}
+                                onMouseEnter={() => router.prefetch(sub.href)}
+                                onTouchStart={() => router.prefetch(sub.href)}
+                                onClick={(e) => {
+                                  // Eksekusi resetScrollToTop saat navigasi: onClick={resetScrollToTop}
+                                  handleNavClick(e, sub.href);
+                                }}
+                                aria-current={subActive ? "page" : undefined}
+                                className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] transition-colors duration-200 ease-in-out ${subActive
+                                  ? "bg-primary text-primary-foreground font-medium shadow-xs"
+                                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  }`}
+                              >
+                                {SubIcon && (
+                                  <SubIcon
+                                    size={15}
+                                    aria-hidden="true"
+                                    className="shrink-0"
+                                  />
+                                )}
+                                <span className="truncate whitespace-nowrap">
+                                  {sub.label}
+                                </span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Collapsed Floating Flyout Submenu */}
+                  {isCollapsed && (
+                    <div
+                      role="menu"
+                      aria-label={`Submenu ${item.label}`}
+                      className="pointer-events-none absolute left-full top-0 z-50 pl-2 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                    >
+                      <div className="min-w-[13.5rem] rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+                        <div className="border-b border-border/60 px-2.5 py-1.5 mb-1">
+                          <p className="text-xs font-semibold text-foreground whitespace-nowrap">
+                            {item.label}
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-0.5">
+                          {item.children.map((sub) => {
+                            const subActive = isActive(sub.href);
+                            const SubIcon = sub.icon;
+
+                            return (
+                              <Link
+                                key={sub.href}
+                                href={sub.href}
+                                role="menuitem"
+                                prefetch={true}
+                                scroll={false}
+                                onMouseEnter={() => router.prefetch(sub.href)}
+                                onTouchStart={() => router.prefetch(sub.href)}
+                                onClick={(e) => {
+                                  (e.currentTarget as HTMLElement).blur();
+                                  // Eksekusi resetScrollToTop saat navigasi: onClick={resetScrollToTop}
+                                  handleNavClick(e, sub.href);
+                                }}
+                                aria-current={subActive ? "page" : undefined}
+                                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors duration-150 whitespace-nowrap ${subActive
+                                  ? "bg-primary text-primary-foreground font-medium shadow-xs"
+                                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  }`}
+                              >
+                                {SubIcon && (
+                                  <SubIcon
+                                    size={15}
+                                    aria-hidden="true"
+                                    className="shrink-0"
+                                  />
+                                )}
+                                <span className="truncate">{sub.label}</span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }
 
             return (
-              <div key={item.href} className="group relative">
+              <div
+                key={item.href}
+                className="group relative"
+                onMouseEnter={(e) => {
+                  if (!isCollapsed && isDisabled) {
+                    showDisabledTooltipAt(e.currentTarget, tooltipText);
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (!isCollapsed && isDisabled) {
+                    setExpandedTooltip(null);
+                  }
+                }}
+                onFocus={(e) => {
+                  if (!isCollapsed && isDisabled) {
+                    showDisabledTooltipAt(e.currentTarget, tooltipText);
+                  }
+                }}
+                onBlur={() => {
+                  if (!isCollapsed && isDisabled) {
+                    setExpandedTooltip(null);
+                  }
+                }}
+              >
                 <Link
                   className={`sidebar-link flex items-center rounded-md text-sm transition-colors duration-300 ease-in-out ${active
                     ? "bg-primary text-primary-foreground font-medium shadow-xs"
@@ -291,8 +683,8 @@ export function SidebarLayout({
                   </span>
                 </Link>
 
-                {/* Tooltip: saat collapsed tampilkan label, saat disabled tampilkan pesan disabled */}
-                {(isCollapsed || isDisabled) && (
+                {/* Tooltip saat collapsed (tanpa clipping) */}
+                {isCollapsed && (
                   <div
                     role="tooltip"
                     className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md opacity-0 transition-opacity group-hover:opacity-100"
@@ -304,6 +696,17 @@ export function SidebarLayout({
             );
           })}
         </nav>
+
+        {/* Tooltip fixed untuk item disabled saat sidebar expanded agar tidak terpotong overflow-y-auto */}
+        {!isCollapsed && expandedTooltip && (
+          <div
+            role="tooltip"
+            style={{ top: expandedTooltip.top, left: expandedTooltip.left }}
+            className="pointer-events-none fixed z-50 -translate-y-1/2 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md"
+          >
+            {expandedTooltip.text}
+          </div>
+        )}
       </aside>
 
       {/* MAIN CONTENT AREA */}
@@ -328,9 +731,64 @@ export function SidebarLayout({
         <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t bg-background pb-safe pt-2 px-2 shadow-[0_-4px_24px_-4px_rgba(0,0,0,0.08)]">
           <nav className="flex items-center justify-around w-full" aria-label="Bottom Navigation">
             {items.map((item) => {
-              const active = isItemActive(item.href);
+              const hasChildren = Boolean(item.children && item.children.length > 0);
+              const groupKey = getGroupKey(item);
+              const active = isItemActive(item);
               const Icon = item.icon;
               const isDisabled = item.disabled === true && !active;
+              const isSheetOpen = hasChildren && activeSheetKey === groupKey;
+
+              const content = (
+                <>
+                  {/* Pill Highlight Indicator */}
+                  <div className={`flex items-center justify-center rounded-full px-4 py-1 transition-colors duration-300 ease-in-out ${active
+                    ? "bg-primary text-primary-foreground"
+                    : isSheetOpen
+                      ? "bg-primary/15 text-primary"
+                      : isDisabled
+                        ? "text-muted-foreground/40"
+                        : "text-muted-foreground"
+                    }`}>
+                    {Icon && (
+                      <Icon
+                        size={20}
+                        className={`transition-colors duration-300 ease-in-out ${active ? "fill-primary-foreground stroke-primary-foreground" : ""}`}
+                      />
+                    )}
+                  </div>
+                  <span className={`text-[10px] font-medium tracking-tight truncate max-w-full text-center leading-tight transition-colors duration-300 ease-in-out ${active
+                    ? "text-primary font-bold"
+                    : isSheetOpen
+                      ? "text-primary font-semibold"
+                      : isDisabled
+                        ? "text-muted-foreground/40"
+                        : "text-muted-foreground"
+                    }`}>
+                    {item.label}
+                  </span>
+                </>
+              );
+
+              if (hasChildren) {
+                return (
+                  <button
+                    key={groupKey}
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={isSheetOpen}
+                    aria-current={active ? "page" : undefined}
+                    onMouseEnter={() => prefetchGroup(item)}
+                    onTouchStart={() => prefetchGroup(item)}
+                    onClick={() => {
+                      prefetchGroup(item);
+                      setActiveSheetKey((prev) => (prev === groupKey ? null : groupKey));
+                    }}
+                    className="flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-1 text-center cursor-pointer"
+                  >
+                    {content}
+                  </button>
+                );
+              }
 
               return (
                 <Link
@@ -353,33 +811,132 @@ export function SidebarLayout({
                   tabIndex={isDisabled ? -1 : undefined}
                   className={`flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-1 text-center ${isDisabled ? "pointer-events-none" : ""}`}
                 >
-                  {/* Pill Highlight Indicator */}
-                  <div className={`flex items-center justify-center rounded-full px-4 py-1 transition-colors duration-300 ease-in-out ${active
-                    ? "bg-primary text-primary-foreground"
-                    : isDisabled
-                      ? "text-muted-foreground/40"
-                      : "text-muted-foreground"
-                    }`}>
-                    {Icon && (
-                      <Icon
-                        size={20}
-                        className={`transition-colors duration-300 ease-in-out ${active ? "fill-primary-foreground stroke-primary-foreground" : ""}`}
-                      />
-                    )}
-                  </div>
-                  <span className={`text-[10px] font-medium tracking-tight truncate max-w-full text-center leading-tight transition-colors duration-300 ease-in-out ${active
-                    ? "text-primary font-bold"
-                    : isDisabled
-                      ? "text-muted-foreground/40"
-                      : "text-muted-foreground"
-                    }`}>
-                    {item.label}
-                  </span>
+                  {content}
                 </Link>
               );
             })}
           </nav>
         </div>
+      )}
+
+      {/* MOBILE / TABLET BOTTOM SHEET SUBMENU (< md) */}
+      {isMounted && !isKeyboardOpen && activeSheetItem && activeSheetItem.children && createPortal(
+        <div
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bottom-sheet-submenu-title"
+        >
+          {/* Overlay gelap transparan */}
+          <div
+            className="absolute inset-0 bg-slate-900/45 backdrop-blur-[2px] animate-in fade-in duration-200"
+            onClick={() => setActiveSheetKey(null)}
+            aria-hidden="true"
+          />
+
+          {/* Panel Bottom Sheet */}
+          <div
+            className="relative z-10 flex max-h-[75vh] w-full flex-col rounded-t-2xl border-t border-border bg-background shadow-2xl pb-safe animate-in slide-in-from-bottom duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Indikator handle halus */}
+            <div className="flex justify-center pt-2.5 pb-1 shrink-0" aria-hidden="true">
+              <div className="h-1 w-10 rounded-full bg-muted-foreground/25" />
+            </div>
+
+            {/* Header Bottom Sheet */}
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 px-5 pt-2 pb-3.5 shrink-0">
+              <div className="min-w-0">
+                <h2
+                  id="bottom-sheet-submenu-title"
+                  className="text-base font-semibold text-foreground truncate"
+                >
+                  {activeSheetItem.label}
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Pilih submenu
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSheetKey(null)}
+                aria-label="Tutup submenu"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary active:scale-95"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Daftar Submenu */}
+            <div className="overflow-y-auto px-4 py-3 space-y-1.5">
+              {activeSheetItem.children.map((sub) => {
+                const subActive = isActive(sub.href);
+                const SubIcon = sub.icon;
+
+                return (
+                  <Link
+                    key={sub.href}
+                    href={sub.href}
+                    prefetch={true}
+                    scroll={false}
+                    onMouseEnter={() => router.prefetch(sub.href)}
+                    onTouchStart={() => router.prefetch(sub.href)}
+                    onClick={(e) => {
+                      setActiveSheetKey(null);
+                      // Eksekusi resetScrollToTop saat navigasi: onClick={resetScrollToTop}
+                      handleNavClick(e, sub.href);
+                    }}
+                    aria-current={subActive ? "page" : undefined}
+                    className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 transition-colors duration-200 ${subActive
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border/70 bg-card text-foreground hover:bg-muted/70 active:bg-muted"
+                      }`}
+                  >
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${subActive
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "bg-muted text-muted-foreground"
+                        }`}
+                    >
+                      {SubIcon && <SubIcon size={18} aria-hidden="true" />}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`text-sm font-semibold truncate ${subActive ? "text-primary" : "text-foreground"
+                            }`}
+                        >
+                          {sub.label}
+                        </span>
+                        {sub.isDefault && (
+                          <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary leading-none">
+                            Utama
+                          </span>
+                        )}
+                      </div>
+                      {sub.description && (
+                        <p className="text-xs text-muted-foreground truncate mt-0.5">
+                          {sub.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {subActive && (
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                        aria-label="Halaman aktif"
+                      >
+                        <Check size={14} aria-hidden="true" />
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

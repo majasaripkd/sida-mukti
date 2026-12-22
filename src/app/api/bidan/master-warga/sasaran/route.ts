@@ -19,10 +19,12 @@ export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
     const rw = searchParams.get("rw") || undefined;
+    const domisili = searchParams.get("domisili") || undefined;
     const status = searchParams.get("status") || undefined;
 
     const data = await getJumlahSasaranIndividu({
       rw,
+      domisili,
       status_keaktifan_warga: status,
     });
 

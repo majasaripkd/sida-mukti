@@ -150,10 +150,11 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     }
   });
 
-  await t.test("4. Seluruh 18 halaman submenu tersedia dan mengaktifkan mode tanpa bar tab", () => {
+  await t.test("4. Seluruh 19 halaman submenu tersedia dan mengaktifkan mode tanpa bar tab", () => {
     const pages: Array<[string, string[]]> = [
       ["src/app/bidan/master-warga/warga-belum-skrining/page.tsx", ["WargaBelumSkriningContainer"]],
       ["src/app/bidan/master-warga/data-warga/page.tsx", ["MasterWargaContainer", 'title="Data Warga"']],
+      ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Sasaran"', "getJumlahSasaranIndividu"]],
       ["src/app/bidan/layanan/layanan-kesehatan/page.tsx", ['title="Layanan Kesehatan"', 'activeTab="layanan-kesehatan"', "hideTabBar"]],
       ["src/app/bidan/layanan/jadwal-posyandu/page.tsx", ['title="Jadwal Posyandu"', 'activeTab="jadwal-posyandu"', "hideTabBar"]],
       ["src/app/bidan/layanan/dokumentasi/page.tsx", ['title="Dokumentasi"', 'activeTab="dokumentasi"', "hideTabBar"]],
@@ -189,6 +190,16 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       bidanLayout.indexOf('label: "Warga Belum Skrining"') <
         bidanLayout.indexOf('label: "Data Warga"'),
       "Warga Belum Skrining wajib berada di urutan pertama di bawah Master Warga"
+    );
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/sasaran"'));
+    assert.ok(
+      bidanLayout.indexOf('label: "Data Warga"') <
+        bidanLayout.indexOf('label: "Sasaran"'),
+      "Submenu Sasaran wajib berada tepat di bawah Data Warga"
+    );
+    assert.ok(
+      !bidanLayout.includes('description: "Kelola seluruh data warga dan sasaran individu"'),
+      "Deskripsi submenu Data Warga tidak boleh lagi menyebut sasaran individu"
     );
     assert.ok(bidanLayout.includes("isDefault: true"));
     assert.ok(
@@ -265,5 +276,46 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       riwayatSrc.includes("Ringkasan jumlah data riwayat pendaftaran"),
       "RiwayatPendaftaranContainer wajib tetap menampilkan indikator jumlah data saat bar tab disembunyikan"
     );
+  });
+
+  await t.test("8. Pemisahan fitur Data Warga vs submenu baru Sasaran", () => {
+    const dataWargaPage = readRepoFile("src/app/bidan/master-warga/data-warga/page.tsx");
+    assert.ok(
+      !dataWargaPage.includes("getJumlahSasaranIndividu"),
+      "Halaman Data Warga tidak boleh lagi memanggil getJumlahSasaranIndividu"
+    );
+
+    const masterContainer = readRepoFile("src/components/bidan/master-warga/master-warga-container.tsx");
+    assert.ok(!masterContainer.includes("SasaranSlider"), "Data Warga tidak boleh merender SasaranSlider");
+    assert.ok(!masterContainer.includes("DownloadSasaranModal"), "Data Warga tidak boleh merender DownloadSasaranModal");
+    assert.ok(!masterContainer.includes("/api/bidan/master-warga/sasaran"), "Data Warga tidak boleh melakukan polling sasaran");
+    assert.ok(masterContainer.includes("export function deduplicateWarga"), "deduplicateWarga wajib tetap diekspor");
+
+    const areaPengelolaan = readRepoFile("src/components/bidan/master-warga/area-pengelolaan.tsx");
+    assert.ok(!areaPengelolaan.includes('id="download-sasaran-btn"'), "Tombol Download Sasaran wajib keluar dari AreaPengelolaan");
+    assert.ok(!areaPengelolaan.includes('id="dropdown-sasaran"'), "Dropdown Sasaran wajib keluar dari AreaPengelolaan");
+    assert.ok(areaPengelolaan.includes("lg:grid-cols-4"), "Grid filter Data Warga wajib 4 kolom di desktop");
+    assert.ok(areaPengelolaan.includes("export const SASARAN_OPTIONS"), "SASARAN_OPTIONS wajib tetap diekspor");
+
+    const sasaranContainer = readRepoFile("src/components/bidan/master-warga/sasaran-container.tsx");
+    assert.ok(sasaranContainer.includes("SasaranSlider"), "SasaranContainer wajib memakai SasaranSlider");
+    assert.ok(sasaranContainer.includes("DownloadSasaranModal"), "SasaranContainer wajib memakai DownloadSasaranModal");
+    assert.ok(sasaranContainer.includes('id="download-sasaran-btn"'), "SasaranContainer wajib memuat tombol Download Sasaran");
+    assert.ok(sasaranContainer.includes('buttonId="btn-manual-sync-sasaran"'), "SasaranContainer wajib memiliki ID sync khusus");
+    assert.ok(sasaranContainer.includes("readOnly={true}"), "Pratinjau kartu di Sasaran wajib mode read-only");
+    assert.ok(sasaranContainer.includes('params.set("domisili", domisili)'), "Polling sasaran wajib mengirim parameter domisili");
+    assert.ok(!sasaranContainer.includes("TambahWargaModal"), "SasaranContainer tidak boleh memuat TambahWargaModal");
+    assert.ok(!sasaranContainer.includes("ImportWargaModal"), "SasaranContainer tidak boleh memuat ImportWargaModal");
+    assert.ok(!sasaranContainer.includes("ModalEksporLaporan"), "SasaranContainer tidak boleh memuat ModalEksporLaporan");
+
+    const wargaCards = readRepoFile("src/components/bidan/master-warga/warga-cards-section.tsx");
+    assert.ok(wargaCards.includes("readOnly = false"), "WargaCardsSection wajib mempertahankan default non-readOnly (4 aksi penuh)");
+
+    const sasaranRoute = readRepoFile("src/app/api/bidan/master-warga/sasaran/route.ts");
+    assert.ok(sasaranRoute.includes('searchParams.get("domisili")'), "API sasaran wajib membaca parameter query domisili");
+
+    const downloadModal = readRepoFile("src/components/bidan/master-warga/download-sasaran-modal.tsx");
+    assert.ok(downloadModal.includes("16 kolom"), "Deskripsi Excel di DownloadSasaranModal wajib tertulis 16 kolom");
+    assert.ok(downloadModal.includes("nama_pasangan, alamat"), "Daftar kolom Excel di DownloadSasaranModal wajib menyertakan alamat");
   });
 });

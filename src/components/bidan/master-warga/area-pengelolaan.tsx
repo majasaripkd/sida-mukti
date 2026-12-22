@@ -7,8 +7,6 @@ import {
   ArrowUpDown,
   Filter,
   MapPin,
-  Users,
-  FileDown,
   FileSpreadsheet,
   Home,
   ChevronDown,
@@ -23,8 +21,8 @@ export interface AreaPengelolaanProps {
   onDomisiliChange?: (domisili: string) => void;
   rw: string;
   onRwChange: (rw: string) => void;
-  sasaran: string;
-  onSasaranChange: (sasaran: string) => void;
+  sasaran?: string;
+  onSasaranChange?: (sasaran: string) => void;
   statusKeaktifan: string;
   onStatusKeaktifanChange: (status: string) => void;
   sort: string;
@@ -34,6 +32,7 @@ export interface AreaPengelolaanProps {
   /** @deprecated Tombol Download Template dipindahkan ke dalam modal Import Data Warga */
   onDownloadTemplateClick?: () => void;
   onImportWargaClick?: () => void;
+  /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Sasaran */
   onDownloadSasaranClick?: () => void;
   onLaporanClick?: () => void;
   className?: string;
@@ -86,29 +85,29 @@ export const STATUS_KEAKTIFAN_OPTIONS = [
  * AreaPengelolaan — §4.1, §5.1, §5.2
  *
  * Komponen pengelolaan data warga yang mencakup:
- * 1. Dropdown RW (01–05 canonical, Semua RW)
- * 2. Dropdown Sasaran Individu
- * 3. Sorting (A-Z, Z-A, baru-lama, lama-baru)
- * 4. Filter Status Keaktifan Warga (Aktif [default], Meninggal, Pindah, Semua)
+ * 1. Dropdown Domisili (Semua Domisili, Warga Asli, Warga Luar)
+ * 2. Dropdown RW (01–05 canonical, Semua RW)
+ * 3. Filter Status Keaktifan Warga (Aktif [default], Meninggal, Pindah, Semua)
+ * 4. Sorting (A-Z, Z-A, baru-lama, lama-baru)
  * 5. Pencarian partial search (nama, NIK, No. KK) dengan debounce 300–500ms
- * 6. Tombol Aksi: Tambah Warga, Import Warga, Download Sasaran, Laporan
+ * 6. Tombol Aksi: Tambah Warga, Import Warga, Laporan
+ *
+ * Catatan: Filter & tombol Download Sasaran telah dipindahkan ke submenu Sasaran,
+ * sementara konstanta SASARAN_OPTIONS tetap diekspor untuk kompatibilitas pengujian
+ * dan pemakaian ulang di halaman Sasaran.
  */
 export function AreaPengelolaan({
   domisili = "Semua Domisili",
   onDomisiliChange,
   rw,
   onRwChange,
-  sasaran,
-  onSasaranChange,
   statusKeaktifan,
   onStatusKeaktifanChange,
   sort,
   onSortChange,
   onSearchChange,
   onTambahWargaClick,
-  onDownloadTemplateClick: _onDownloadTemplateClick,
   onImportWargaClick,
-  onDownloadSasaranClick,
   onLaporanClick,
   className,
 }: AreaPengelolaanProps) {
@@ -118,9 +117,6 @@ export function AreaPengelolaan({
 
   const selectedRwLabel =
     RW_OPTIONS.find((opt) => opt.value === rw)?.label || (rw ? `RW ${rw}` : "Semua RW");
-
-  const selectedSasaranLabel =
-    SASARAN_OPTIONS.find((opt) => opt.value === sasaran)?.label || "Semua Sasaran";
 
   const selectedStatusKeaktifanLabel =
     STATUS_KEAKTIFAN_OPTIONS.find((opt) => opt.value === statusKeaktifan)?.label || statusKeaktifan;
@@ -149,8 +145,8 @@ export function AreaPengelolaan({
           />
         </div>
 
-        {/* Action Buttons: Tambah Warga, Import Warga, Download Sasaran, Laporan */}
-        <div className="grid grid-cols-2 xl:flex xl:items-center gap-2 shrink-0">
+        {/* Action Buttons: Tambah Warga, Import Warga, Laporan */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:flex xl:items-center gap-2 shrink-0">
           {/* Tambah Warga — Primary pill button (§4.1, _Global/03.md §18.6) */}
           <Button
             type="button"
@@ -177,19 +173,6 @@ export function AreaPengelolaan({
             <span>Import Warga</span>
           </Button>
 
-          {/* Download Sasaran — wizard 5 langkah (Sasaran → Status Keaktifan → Domisili → RW → Format) */}
-          <Button
-            type="button"
-            id="download-sasaran-btn"
-            variant="outline"
-            size="sm"
-            onClick={onDownloadSasaranClick}
-            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[152px]"
-          >
-            <FileDown className="h-4 w-4 stroke-[1.75]" />
-            <span>Download Sasaran</span>
-          </Button>
-
           {/* Laporan — wizard 3 langkah (Ekspor Excel Terpadu Kluster 2 & Kluster 3) */}
           <Button
             type="button"
@@ -197,7 +180,7 @@ export function AreaPengelolaan({
             variant="outline"
             size="sm"
             onClick={onLaporanClick}
-            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[152px]"
+            className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[152px]"
           >
             <FileSpreadsheet className="h-4 w-4 stroke-[1.75]" />
             <span>Laporan</span>
@@ -206,7 +189,7 @@ export function AreaPengelolaan({
       </div>
 
       {/* ── Bottom Bar: Filters & Sorting (§4.1, §5.1, §5.2) ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-gray-100">
         {/* 1. Filter Domisili (di sebelah kiri kotak filter wilayah RW) */}
         <div className="flex flex-col space-y-1 min-w-0">
           <label
@@ -295,48 +278,7 @@ export function AreaPengelolaan({
           </div>
         </div>
 
-        {/* 3. Dropdown Sasaran Individu (§4.1) */}
-        <div className="flex flex-col space-y-1 min-w-0">
-          <label
-            htmlFor="dropdown-sasaran"
-            className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-          >
-            <Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-            <span>Sasaran</span>
-          </label>
-          <div className="group relative w-full min-w-0">
-            <div
-              className={cn(
-                "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-              )}
-            >
-              <span className="truncate">{selectedSasaranLabel}</span>
-            </div>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 text-gray-400 z-10" />
-            <select
-              id="dropdown-sasaran"
-              value={sasaran}
-              aria-label="Filter berdasarkan sasaran"
-              onChange={(e) => onSasaranChange(e.target.value)}
-              style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px" }}
-              className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-            >
-              {SASARAN_OPTIONS.map((opt) => (
-                <option
-                  key={opt.value}
-                  value={opt.value}
-                  className="text-center font-roboto text-xs"
-                  style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px", textAlign: "center" }}
-                >
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* 4. Filter Status Keaktifan Warga (§4.1, §5.1, §5.2 default Aktif) */}
+        {/* 3. Filter Status Keaktifan Warga (§4.1, §5.1, §5.2 default Aktif) */}
         <div className="flex flex-col space-y-1 min-w-0">
           <label
             htmlFor="filter-status-keaktifan"
@@ -383,8 +325,8 @@ export function AreaPengelolaan({
           </div>
         </div>
 
-        {/* 5. Sorting (§4.1: A-Z, Z-A, baru-lama, lama-baru) */}
-        <div className="col-span-2 sm:col-span-1 flex flex-col space-y-1 min-w-0">
+        {/* 4. Sorting (§4.1: A-Z, Z-A, baru-lama, lama-baru) */}
+        <div className="flex flex-col space-y-1 min-w-0">
           <label
             htmlFor="dropdown-sorting"
             className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"

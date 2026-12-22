@@ -82,6 +82,7 @@ export interface JumlahSasaranIndividu {
 
 export interface FilterJumlahSasaran {
   rw?: string;
+  domisili?: string;
   status_keaktifan_warga?: string;
 }
 
@@ -1332,9 +1333,17 @@ export async function validasiKeunikanNikBatch(
 export async function getJumlahSasaranIndividu(
   filter: FilterJumlahSasaran = {},
 ): Promise<HasilJumlahSasaranIndividu> {
-  const { rw, status_keaktifan_warga: statusKeaktifan } = filter;
+  const { rw, domisili: domisiliRaw, status_keaktifan_warga: statusKeaktifan } = filter;
 
-  const cacheKey = `sasaran:${rw || "ALL"}:${statusKeaktifan || "Aktif"}`;
+  let domisiliFilter: domisili | undefined = undefined;
+  const domUpper = domisiliRaw ? domisiliRaw.trim().toUpperCase() : "";
+  if (domUpper === "WARGA ASLI" || domUpper === "WARGA_ASLI") {
+    domisiliFilter = "WARGA_ASLI" as domisili;
+  } else if (domUpper === "WARGA LUAR" || domUpper === "WARGA_LUAR") {
+    domisiliFilter = "WARGA_LUAR" as domisili;
+  }
+
+  const cacheKey = `sasaran:${rw || "ALL"}:${domisiliFilter || "ALL"}:${statusKeaktifan || "Aktif"}`;
   const now = Date.now();
   const cached = sasaranCountCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -1342,6 +1351,9 @@ export async function getJumlahSasaranIndividu(
   }
 
   const whereConditions: Record<string, unknown>[] = [];
+  if (domisiliFilter) {
+    whereConditions.push({ domisili: domisiliFilter });
+  }
   if (rw) {
     const rwUpper = rw.trim().toUpperCase();
     if (rwUpper !== "ALL" && rwUpper !== "SEMUA" && rwUpper !== "SEMUA RW") {

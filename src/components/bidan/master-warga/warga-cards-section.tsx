@@ -31,6 +31,8 @@ interface WargaCardsSectionProps {
   hasMore: boolean;
   onLoadMore: () => void;
   onWargaUpdated?: (updatedWarga: WargaWithDerived) => void;
+  /** Mode pratinjau (read-only): hanya menampilkan aksi kartu Lihat Detail. */
+  readOnly?: boolean;
   className?: string;
 }
 
@@ -41,6 +43,7 @@ export function WargaCardsSection({
   hasMore,
   onLoadMore,
   onWargaUpdated,
+  readOnly = false,
   className,
 }: WargaCardsSectionProps) {
   // Modal states
@@ -472,30 +475,40 @@ export function WargaCardsSection({
                 key={warga.id}
                 fields={fields}
                 entityType="warga"
-                actions={[
-                  {
-                    type: "lihat",
-                    label: "Lihat Detail",
-                    onClick: () => handleOpenView(warga),
-                  },
-                  {
-                    type: "edit",
-                    label: "Edit Data",
-                    onClick: () => handleOpenEdit(warga),
-                  },
-                  {
-                    type: "detail_skrining",
-                    label: "Lihat Rincian Skrining",
-                    icon: <ClipboardList className="h-4 w-4" />,
-                    onClick: () => setDetailSkriningWarga(warga),
-                  },
-                  {
-                    type: "edit_skrining",
-                    label: "Edit Hasil Skrining",
-                    icon: <Edit className="h-4 w-4" />,
-                    onClick: () => setEditSkriningWarga(warga),
-                  },
-                ]}
+                actions={
+                  readOnly
+                    ? [
+                      {
+                        type: "lihat",
+                        label: "Lihat Detail",
+                        onClick: () => handleOpenView(warga),
+                      },
+                    ]
+                    : [
+                      {
+                        type: "lihat",
+                        label: "Lihat Detail",
+                        onClick: () => handleOpenView(warga),
+                      },
+                      {
+                        type: "edit",
+                        label: "Edit Data",
+                        onClick: () => handleOpenEdit(warga),
+                      },
+                      {
+                        type: "detail_skrining",
+                        label: "Lihat Rincian Skrining",
+                        icon: <ClipboardList className="h-4 w-4" />,
+                        onClick: () => setDetailSkriningWarga(warga),
+                      },
+                      {
+                        type: "edit_skrining",
+                        label: "Edit Hasil Skrining",
+                        icon: <Edit className="h-4 w-4" />,
+                        onClick: () => setEditSkriningWarga(warga),
+                      },
+                    ]
+                }
               />
             );
           })}
@@ -513,7 +526,7 @@ export function WargaCardsSection({
       )}
 
       {/* ── Pop-Up Aksi Edit (§8, §8.2, _Global/03.md §17.2) ── */}
-      {editingWarga && (
+      {!readOnly && editingWarga && (
         <ActionEditModal
           isOpen={true}
           onClose={() => setEditingWarga(null)}
@@ -980,7 +993,7 @@ export function WargaCardsSection({
       )}
 
       {/* ── Pop-Up Detail Rincian Skrining Modul Bidan ── */}
-      {detailSkriningWarga && (
+      {!readOnly && detailSkriningWarga && (
         <ModalDetailSkriningBidan
           isOpen={true}
           onClose={() => setDetailSkriningWarga(null)}
@@ -989,7 +1002,7 @@ export function WargaCardsSection({
       )}
 
       {/* ── Pop-Up Edit Hasil Skrining Modul Bidan ── */}
-      {editSkriningWarga && (
+      {!readOnly && editSkriningWarga && (
         <ModalEditSkriningBidan
           isOpen={true}
           onClose={() => setEditSkriningWarga(null)}
@@ -998,6 +1011,7 @@ export function WargaCardsSection({
       )}
 
       {/* ── Pop-Up Konfirmasi Berhasil Diperbarui ── */}
+      {!readOnly && (
       <Modal
         isOpen={showSuccessModal}
         onClose={() => setShowSuccessModal(false)}
@@ -1034,6 +1048,7 @@ export function WargaCardsSection({
           </div>
         </div>
       </Modal>
+      )}
     </div>
   );
 }

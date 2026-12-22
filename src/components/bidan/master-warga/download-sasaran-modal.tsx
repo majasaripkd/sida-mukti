@@ -649,9 +649,9 @@ function Step5Format({
         label: "Excel",
         ext: ".xlsx",
         description:
-          "Seluruh 15 kolom data warga (identik dengan Template Import)",
+          "Seluruh 16 kolom data warga (identik dengan Template Import)",
         icon: <FileSpreadsheet className="h-4 w-4" />,
-        columns: "nama, nik, jenis_kelamin, rt_rw, domisili, no_kk, tanggal_lahir, status_keluarga, sasaran_individu, status_keaktifan_warga, status_pernikahan, no_hp, nama_ayah, nama_ibu, nama_pasangan",
+        columns: "nama, nik, jenis_kelamin, rt_rw, domisili, no_kk, tanggal_lahir, status_keluarga, sasaran_individu, status_keaktifan_warga, status_pernikahan, no_hp, nama_ayah, nama_ibu, nama_pasangan, alamat",
       },
       {
         value: "pdf",

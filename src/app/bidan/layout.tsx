@@ -10,6 +10,7 @@ import {
   Users,
   UserX,
   Database,
+  Target,
   Activity,
   Stethoscope,
   CalendarDays,
@@ -42,8 +43,14 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
       {
         href: "/bidan/master-warga/data-warga",
         label: "Data Warga",
-        description: "Kelola seluruh data warga dan sasaran individu",
+        description: "Kelola seluruh data warga, impor, dan laporan",
         icon: Database,
+      },
+      {
+        href: "/bidan/master-warga/sasaran",
+        label: "Sasaran",
+        description: "Rekap statistik, filter, dan unduh data sasaran individu",
+        icon: Target,
       },
     ],
   },

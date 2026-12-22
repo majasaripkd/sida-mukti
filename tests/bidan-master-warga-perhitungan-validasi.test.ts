@@ -342,4 +342,140 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
     assert.ok(typeof actionsModule.updateWargaAction === "function");
     assert.ok(typeof actionsModule.checkNikUniquenessAction === "function");
   });
+
+  // ─── 10. FILTER DOMISILI & CACHE KEY ISOLATION PADA getJumlahSasaranIndividu ───
+  await t.test("10. Filter domisili & isolasi cache key pada getJumlahSasaranIndividu", async () => {
+    const prismaModule = await import("../src/lib/prisma");
+    const prisma = prismaModule.default;
+    const { getJumlahSasaranIndividu, invalidateSasaranCache } = await import(
+      "../src/server/warga"
+    );
+
+    const mockRows = [
+      {
+        tanggal_lahir: new Date("2025-11-01T00:00:00.000Z"),
+        tanggal_meninggal: null,
+        status_medis: null,
+        jenis_kelamin: "LAKI_LAKI",
+        domisili: "WARGA_ASLI",
+        status_keaktifan_warga: "AKTIF",
+        rt_rw: "01/01",
+      },
+      {
+        tanggal_lahir: new Date("1990-01-01T00:00:00.000Z"),
+        tanggal_meninggal: null,
+        status_medis: null,
+        jenis_kelamin: "LAKI_LAKI",
+        domisili: "WARGA_ASLI",
+        status_keaktifan_warga: "AKTIF",
+        rt_rw: "01/01",
+      },
+      {
+        tanggal_lahir: new Date("1992-01-01T00:00:00.000Z"),
+        tanggal_meninggal: null,
+        status_medis: "IBU_HAMIL",
+        jenis_kelamin: "PEREMPUAN",
+        domisili: "WARGA_LUAR",
+        status_keaktifan_warga: "AKTIF",
+        rt_rw: "02/01",
+      },
+    ];
+
+    const originalFindMany = prisma.master_warga.findMany;
+    let queryCount = 0;
+
+    type MockWhereCond = {
+      domisili?: string;
+      status_keaktifan_warga?: string;
+      AND?: MockWhereCond[];
+    };
+
+    const patchedFindMany = async (args?: { where?: MockWhereCond }) => {
+      queryCount += 1;
+      const where = args?.where ?? {};
+      const conds: MockWhereCond[] = Array.isArray(where.AND)
+        ? where.AND
+        : Object.keys(where).length > 0
+          ? [where]
+          : [];
+
+      return mockRows.filter((row) =>
+        conds.every((cond) => {
+          if (cond.domisili && row.domisili !== cond.domisili) return false;
+          if (cond.status_keaktifan_warga && row.status_keaktifan_warga !== cond.status_keaktifan_warga) return false;
+          return true;
+        })
+      );
+    };
+
+    prisma.master_warga.findMany = patchedFindMany as unknown as typeof prisma.master_warga.findMany;
+
+    try {
+      invalidateSasaranCache();
+
+      // 1. Semua Domisili (tanpa filter domisili)
+      const semuaRes = await getJumlahSasaranIndividu({
+        domisili: "Semua Domisili",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(semuaRes.total, 3);
+      assert.equal(semuaRes.counts.Dewasa, 1);
+      assert.equal(semuaRes.counts["Ibu Hamil"], 1);
+      assert.equal(queryCount, 1);
+
+      // 2. Kosong / undefined harus berbagi cache dengan "Semua Domisili"
+      const semuaCachedRes = await getJumlahSasaranIndividu({
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(semuaCachedRes.total, 3);
+      assert.equal(queryCount, 1, "Semua Domisili dan undefined wajib memakai cache yang sama");
+
+      // 3. Warga Asli wajib query ulang & menghasilkan angka berbeda (tidak tertukar cache)
+      const asliRes = await getJumlahSasaranIndividu({
+        domisili: "Warga Asli",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(asliRes.total, 2);
+      assert.equal(asliRes.counts.Dewasa, 1);
+      assert.equal(asliRes.counts["Ibu Hamil"], 0);
+      assert.equal(queryCount, 2, "Warga Asli wajib memiliki cache key terpisah");
+
+      // 4. Normalisasi WARGA_ASLI berbagi cache dengan "Warga Asli"
+      const asliEnumRes = await getJumlahSasaranIndividu({
+        domisili: "WARGA_ASLI",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(asliEnumRes.total, 2);
+      assert.equal(queryCount, 2, "Warga Asli dan WARGA_ASLI wajib berbagi cache key");
+
+      // 5. Warga Luar wajib query ulang & menghasilkan angka berbeda
+      const luarRes = await getJumlahSasaranIndividu({
+        domisili: "Warga Luar",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(luarRes.total, 1);
+      assert.equal(luarRes.counts["Ibu Hamil"], 1);
+      assert.equal(luarRes.counts.Dewasa, 0);
+      assert.equal(queryCount, 3, "Warga Luar wajib memiliki cache key terpisah");
+
+      // 6. Normalisasi WARGA_LUAR berbagi cache dengan "Warga Luar"
+      const luarEnumRes = await getJumlahSasaranIndividu({
+        domisili: "WARGA_LUAR",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(luarEnumRes.total, 1);
+      assert.equal(queryCount, 3, "Warga Luar dan WARGA_LUAR wajib berbagi cache key");
+
+      // 7. Pastikan cache Semua Domisili tidak tertimpa oleh Warga Asli / Warga Luar
+      const semuaAgainRes = await getJumlahSasaranIndividu({
+        domisili: "Semua",
+        status_keaktifan_warga: "Aktif",
+      });
+      assert.equal(semuaAgainRes.total, 3);
+      assert.equal(queryCount, 3, "Semua wajib tetap memakai cache Semua yang tidak tertimpa");
+    } finally {
+      prisma.master_warga.findMany = originalFindMany;
+      invalidateSasaranCache();
+    }
+  });
 });

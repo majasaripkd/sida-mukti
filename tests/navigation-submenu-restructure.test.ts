@@ -150,11 +150,12 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     }
   });
 
-  await t.test("4. Seluruh 19 halaman submenu tersedia dan mengaktifkan mode tanpa bar tab", () => {
+  await t.test("4. Seluruh 20 halaman submenu tersedia dan mengaktifkan mode tanpa bar tab", () => {
     const pages: Array<[string, string[]]> = [
       ["src/app/bidan/master-warga/warga-belum-skrining/page.tsx", ["WargaBelumSkriningContainer"]],
       ["src/app/bidan/master-warga/data-warga/page.tsx", ["MasterWargaContainer", 'title="Data Warga"']],
       ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Sasaran"', "getJumlahSasaranIndividu"]],
+      ["src/app/bidan/master-warga/laporan/page.tsx", ["LaporanContainer", 'title="Laporan"', "force-dynamic", "revalidate = 0"]],
       ["src/app/bidan/layanan/layanan-kesehatan/page.tsx", ['title="Layanan Kesehatan"', 'activeTab="layanan-kesehatan"', "hideTabBar"]],
       ["src/app/bidan/layanan/jadwal-posyandu/page.tsx", ['title="Jadwal Posyandu"', 'activeTab="jadwal-posyandu"', "hideTabBar"]],
       ["src/app/bidan/layanan/dokumentasi/page.tsx", ['title="Dokumentasi"', 'activeTab="dokumentasi"', "hideTabBar"]],
@@ -196,6 +197,20 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       bidanLayout.indexOf('label: "Data Warga"') <
         bidanLayout.indexOf('label: "Sasaran"'),
       "Submenu Sasaran wajib berada tepat di bawah Data Warga"
+    );
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/laporan"'));
+    assert.ok(
+      bidanLayout.indexOf('label: "Sasaran"') <
+        bidanLayout.indexOf('label: "Laporan"'),
+      "Submenu Laporan wajib berada tepat di bawah Sasaran"
+    );
+    assert.ok(
+      bidanLayout.includes('description: "Kelola seluruh data warga dan impor data"'),
+      "Deskripsi submenu Data Warga wajib diperbarui tanpa menyebut laporan"
+    );
+    assert.ok(
+      !bidanLayout.includes('description: "Kelola seluruh data warga, impor, dan laporan"'),
+      "Deskripsi lama submenu Data Warga yang menyebut laporan tidak boleh ada lagi"
     );
     assert.ok(
       !bidanLayout.includes('description: "Kelola seluruh data warga dan sasaran individu"'),
@@ -317,5 +332,38 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     const downloadModal = readRepoFile("src/components/bidan/master-warga/download-sasaran-modal.tsx");
     assert.ok(downloadModal.includes("16 kolom"), "Deskripsi Excel di DownloadSasaranModal wajib tertulis 16 kolom");
     assert.ok(downloadModal.includes("nama_pasangan, alamat"), "Daftar kolom Excel di DownloadSasaranModal wajib menyertakan alamat");
+  });
+
+  await t.test("9. Pemisahan fitur Laporan dari Data Warga ke submenu baru Laporan", () => {
+    const masterContainer = readRepoFile("src/components/bidan/master-warga/master-warga-container.tsx");
+    assert.ok(!masterContainer.includes("isLaporanModalOpen"), "Data Warga tidak boleh lagi menyimpan state isLaporanModalOpen");
+    assert.ok(!masterContainer.includes("onLaporanClick"), "Data Warga tidak boleh lagi mengirim prop onLaporanClick");
+    assert.ok(!masterContainer.includes("ModalEksporLaporan"), "Data Warga tidak boleh lagi merender ModalEksporLaporan");
+
+    const areaPengelolaan = readRepoFile("src/components/bidan/master-warga/area-pengelolaan.tsx");
+    assert.ok(!areaPengelolaan.includes('id="laporan-btn"'), "Tombol Laporan wajib dihilangkan dari AreaPengelolaan");
+    assert.ok(areaPengelolaan.includes('id="tambah-warga-btn"'), "Tombol Tambah Warga wajib tetap ada di AreaPengelolaan");
+    assert.ok(areaPengelolaan.includes('id="import-warga-btn"'), "Tombol Import Warga wajib tetap ada di AreaPengelolaan");
+    assert.ok(areaPengelolaan.includes("grid-cols-2 xl:flex"), "Grid tombol aksi Data Warga wajib menyesuaikan untuk 2 tombol");
+    assert.ok(areaPengelolaan.includes("@deprecated Tombol Laporan"), "Prop onLaporanClick wajib ditandai @deprecated");
+    assert.ok(areaPengelolaan.includes("lg:grid-cols-4"), "Grid filter Data Warga wajib tetap 4 kolom di desktop");
+
+    // ModalEksporLaporan tetap dipertahankan untuk kompatibilitas konstanta & test lama
+    assert.ok(
+      fs.existsSync(path.resolve(process.cwd(), "src/components/bidan/master-warga/modal-ekspor-laporan.tsx")),
+      "File modal-ekspor-laporan.tsx wajib tetap dipertahankan"
+    );
+
+    const laporanContainer = readRepoFile("src/components/bidan/master-warga/laporan-container.tsx");
+    assert.ok(laporanContainer.includes("SASARAN_LAPORAN_OPTIONS"), "LaporanContainer wajib memakai ulang SASARAN_LAPORAN_OPTIONS");
+    assert.ok(laporanContainer.includes("RW_LAPORAN_OPTIONS"), "LaporanContainer wajib memakai ulang RW_LAPORAN_OPTIONS");
+    assert.ok(laporanContainer.includes("BULAN_LAPORAN_OPTIONS"), "LaporanContainer wajib memakai ulang BULAN_LAPORAN_OPTIONS");
+    assert.ok(laporanContainer.includes("ModalSnapshotBelumTersedia"), "LaporanContainer wajib memakai ulang ModalSnapshotBelumTersedia");
+    assert.ok(laporanContainer.includes("/api/v1/laporan/years"), "LaporanContainer wajib mengambil tahun dinamis");
+    assert.ok(laporanContainer.includes("/api/v1/laporan/snapshot"), "LaporanContainer wajib memeriksa & membentuk snapshot");
+    assert.ok(laporanContainer.includes("/api/v1/laporan/export"), "LaporanContainer wajib mengunduh Excel lewat endpoint resmi");
+    assert.ok(laporanContainer.includes("/api/v1/laporan/tahunan"), "LaporanContainer wajib memakai endpoint tahunan");
+    assert.ok(!laporanContainer.includes("dropdown-domisili"), "Halaman Laporan tidak boleh menambahkan filter Domisili");
+    assert.ok(!laporanContainer.includes("status-keaktifan"), "Halaman Laporan tidak boleh menambahkan filter Status Keaktifan");
   });
 });

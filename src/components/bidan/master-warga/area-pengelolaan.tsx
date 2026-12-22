@@ -7,7 +7,6 @@ import {
   ArrowUpDown,
   Filter,
   MapPin,
-  FileSpreadsheet,
   Home,
   ChevronDown,
 } from "lucide-react";
@@ -34,6 +33,7 @@ export interface AreaPengelolaanProps {
   onImportWargaClick?: () => void;
   /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Sasaran */
   onDownloadSasaranClick?: () => void;
+  /** @deprecated Tombol Laporan dipindahkan ke submenu Laporan */
   onLaporanClick?: () => void;
   className?: string;
 }
@@ -90,10 +90,11 @@ export const STATUS_KEAKTIFAN_OPTIONS = [
  * 3. Filter Status Keaktifan Warga (Aktif [default], Meninggal, Pindah, Semua)
  * 4. Sorting (A-Z, Z-A, baru-lama, lama-baru)
  * 5. Pencarian partial search (nama, NIK, No. KK) dengan debounce 300–500ms
- * 6. Tombol Aksi: Tambah Warga, Import Warga, Laporan
+ * 6. Tombol Aksi: Tambah Warga, Import Warga
  *
  * Catatan: Filter & tombol Download Sasaran telah dipindahkan ke submenu Sasaran,
- * sementara konstanta SASARAN_OPTIONS tetap diekspor untuk kompatibilitas pengujian
+ * dan tombol Laporan telah dipindahkan ke submenu Laporan.
+ * Konstanta SASARAN_OPTIONS tetap diekspor untuk kompatibilitas pengujian
  * dan pemakaian ulang di halaman Sasaran.
  */
 export function AreaPengelolaan({
@@ -108,7 +109,6 @@ export function AreaPengelolaan({
   onSearchChange,
   onTambahWargaClick,
   onImportWargaClick,
-  onLaporanClick,
   className,
 }: AreaPengelolaanProps) {
   // Label terpusat simetris untuk tombol pemicu filter (mengacu pada Dashboard Bidan)
@@ -145,8 +145,8 @@ export function AreaPengelolaan({
           />
         </div>
 
-        {/* Action Buttons: Tambah Warga, Import Warga, Laporan */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:flex xl:items-center gap-2 shrink-0">
+        {/* Action Buttons: Tambah Warga, Import Warga */}
+        <div className="grid grid-cols-2 xl:flex xl:items-center gap-2 shrink-0">
           {/* Tambah Warga — Primary pill button (§4.1, _Global/03.md §18.6) */}
           <Button
             type="button"
@@ -171,19 +171,6 @@ export function AreaPengelolaan({
           >
             <Upload className="h-4 w-4 stroke-[1.75]" />
             <span>Import Warga</span>
-          </Button>
-
-          {/* Laporan — wizard 3 langkah (Ekspor Excel Terpadu Kluster 2 & Kluster 3) */}
-          <Button
-            type="button"
-            id="laporan-btn"
-            variant="outline"
-            size="sm"
-            onClick={onLaporanClick}
-            className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[152px]"
-          >
-            <FileSpreadsheet className="h-4 w-4 stroke-[1.75]" />
-            <span>Laporan</span>
           </Button>
         </div>
       </div>

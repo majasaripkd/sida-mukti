@@ -7,7 +7,6 @@ import { AreaPengelolaan } from "./area-pengelolaan";
 import { WargaCardsSection } from "./warga-cards-section";
 import { TambahWargaModal } from "./tambah-warga-modal";
 import { ImportWargaModal } from "./import-warga-modal";
-import { ModalEksporLaporan } from "./modal-ekspor-laporan";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type {
   WargaWithDerived,
@@ -73,7 +72,6 @@ export function MasterWargaContainer({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isTambahModalOpen, setIsTambahModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
-  const [isLaporanModalOpen, setIsLaporanModalOpen] = useState<boolean>(false);
 
   // ─── Real-Time Sync & Online/Offline States (§1.2, §23.3) ───
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -393,9 +391,6 @@ export function MasterWargaContainer({
           onImportWargaClick={() => {
             setIsImportModalOpen(true);
           }}
-          onLaporanClick={() => {
-            setIsLaporanModalOpen(true);
-          }}
         />
 
         {/* ── 2. Data Warga — Card View & Infinite Scroll (§6.1, §6.2, §6.3, §6.4) ── */}
@@ -423,12 +418,6 @@ export function MasterWargaContainer({
             // Pembaruan data real-time tanpa refresh halaman (§3.2, §23.3)
             await fetchWargaData(true);
           }}
-        />
-
-        {/* ── 5. Pop-Up Laporan Excel Terpadu Kluster 2 & 3 Wizard (3 Langkah) ── */}
-        <ModalEksporLaporan
-          isOpen={isLaporanModalOpen}
-          onClose={() => setIsLaporanModalOpen(false)}
         />
       </div>
     </MenuPage>

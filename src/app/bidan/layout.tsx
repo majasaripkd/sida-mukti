@@ -11,6 +11,7 @@ import {
   UserX,
   Database,
   Target,
+  FileSpreadsheet,
   Activity,
   Stethoscope,
   CalendarDays,
@@ -43,7 +44,7 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
       {
         href: "/bidan/master-warga/data-warga",
         label: "Data Warga",
-        description: "Kelola seluruh data warga, impor, dan laporan",
+        description: "Kelola seluruh data warga dan impor data",
         icon: Database,
       },
       {
@@ -51,6 +52,12 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Sasaran",
         description: "Rekap statistik, filter, dan unduh data sasaran individu",
         icon: Target,
+      },
+      {
+        href: "/bidan/master-warga/laporan",
+        label: "Laporan",
+        description: "Pratinjau rekapitulasi, register, dan unduh laporan Excel",
+        icon: FileSpreadsheet,
       },
     ],
   },

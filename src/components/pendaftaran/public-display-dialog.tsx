@@ -34,6 +34,7 @@ import {
   type PublicDisplayPairingStatus,
   type PublicDisplayScope,
 } from '@/types/queue';
+import { usePublicDisplayCount } from '@/components/pendaftaran/pendaftaran-sync-provider';
 
 const scopeLabels: Record<PublicDisplayScope, string> = {
   KLUSTER_2: 'Kartu Antrean Kluster 2',
@@ -102,17 +103,24 @@ function renderStatusBadge(status: PublicDisplayPairingStatus['status']) {
   }
 }
 
+export interface PublicDisplayPanelProps {
+  variant?: 'page' | 'modal';
+  active?: boolean;
+  onActiveCountChange?: (count: number) => void;
+}
+
 interface PublicDisplayDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onActiveCountChange?: (count: number) => void;
 }
 
-export function PublicDisplayDialog({
-  isOpen,
-  onClose,
+export function PublicDisplayPanel({
+  variant = 'page',
+  active = true,
   onActiveCountChange,
-}: Readonly<PublicDisplayDialogProps>) {
+}: Readonly<PublicDisplayPanelProps>) {
+  const publicDisplayCtx = usePublicDisplayCount();
   const [pairings, setPairings] = useState<PublicDisplayPairingStatus[]>([]);
   const [hasLoadedPairings, setHasLoadedPairings] = useState(false);
   const [isLoadingPairings, setIsLoadingPairings] = useState(false);
@@ -129,6 +137,10 @@ export function PublicDisplayDialog({
   const hasLoadedPairingsRef = useRef(false);
   const onActiveCountChangeRef = useRef(onActiveCountChange);
   onActiveCountChangeRef.current = onActiveCountChange;
+  const setActiveDisplayCountRef = useRef(publicDisplayCtx?.setActiveDisplayCount);
+  setActiveDisplayCountRef.current = publicDisplayCtx?.setActiveDisplayCount;
+
+  const isActive = variant === 'page' ? true : active;
 
   useEffect(() => {
     try {
@@ -190,6 +202,7 @@ export function PublicDisplayDialog({
 
       const activeCount = items.filter((p) => p.status === 'CONNECTED' || p.status === 'PAIRING').length;
       onActiveCountChangeRef.current?.(activeCount);
+      setActiveDisplayCountRef.current?.(activeCount);
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted) return;
       if (!isBackground) {
@@ -212,7 +225,7 @@ export function PublicDisplayDialog({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isActive) {
       hasLoadedPairingsRef.current = false;
       setHasLoadedPairings(false);
       setIsLoadingPairings(false);
@@ -277,7 +290,7 @@ export function PublicDisplayDialog({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [isOpen, loadPairings]);
+  }, [isActive, loadPairings]);
 
   async function createPairing() {
     setIsWorking(true);
@@ -497,32 +510,8 @@ export function PublicDisplayDialog({
 
   const hasExpiredPairings = pairings.some((p) => p.status === 'EXPIRED');
 
-  if (!isOpen) return null;
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="public-display-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200"
-    >
-      <div
-        className="relative flex flex-col w-full max-w-2xl max-h-[90vh] rounded-2xl border border-border bg-background p-4 sm:p-6 shadow-2xl animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header Modal */}
-        <div className="flex items-center gap-3 border-b pb-3.5 sm:pb-4 shrink-0">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
-            <Ticket size={22} />
-          </div>
-          <h2 id="public-display-dialog-title" className="text-base font-bold text-foreground">
-            Layar Publik
-          </h2>
-        </div>
-
-        {/* Scrollable Content Body */}
-        <div className="overflow-y-auto overflow-x-hidden flex-1 min-h-0 space-y-4 sm:space-y-5 py-3 sm:py-4 pr-1.5 sm:pr-2.5 [scrollbar-gutter:stable]">
-
+  const panelBody = (
+    <>
           {/* Pembuatan Pairing Baru */}
           <div className="rounded-xl border p-3.5 sm:p-4 bg-muted/20 space-y-3">
             <span className="text-xs font-bold text-foreground block">
@@ -978,7 +967,7 @@ export function PublicDisplayDialog({
                           <li className="flex items-start gap-1.5">
                             <span className="text-amber-600 dark:text-amber-400 font-bold shrink-0 leading-tight">-</span>
                             <span>
-                              Buka menu <strong className="text-foreground">Konfigurasi Audio</strong> (ikon Speaker di Top Header Meja Pendaftaran), pastikan saklar <em>Suara Panggilan Antrean</em> aktif (hijau) dan tombol <em>Suara TV Ruang Tunggu</em> berstatus <strong className="text-foreground">&ldquo;Suara Aktif&rdquo;</strong>.
+                              Buka menu <strong className="text-foreground">Operasional → Audio</strong>, pastikan saklar <em>Suara Panggilan Antrean</em> aktif (hijau) dan tombol <em>Suara TV Ruang Tunggu</em> berstatus <strong className="text-foreground">&ldquo;Suara Aktif&rdquo;</strong>.
                             </span>
                           </li>
                           <li className="flex items-start gap-1.5">
@@ -1015,7 +1004,7 @@ export function PublicDisplayDialog({
                     <li className="flex items-start gap-1.5">
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold shrink-0 leading-tight">•</span>
                       <span>
-                        <strong className="text-foreground">Kendali Penuh Meja Pendaftaran:</strong> Petugas/kader di Meja Pendaftaran bebas mengaktifkan kembali (<em>Connect</em>), memutuskan sementara (<em>Disconnect</em>), atau menghapus (<em>Delete</em>) sesi pairing layar publik kapan saja melalui daftar perangkat pada pop-up card ini tanpa mengganggu pelayanan meja.
+                        <strong className="text-foreground">Kendali Penuh Meja Pendaftaran:</strong> Petugas/kader di Meja Pendaftaran bebas mengaktifkan kembali (<em>Connect</em>), memutuskan sementara (<em>Disconnect</em>), atau menghapus (<em>Delete</em>) sesi pairing layar publik kapan saja melalui daftar perangkat pada halaman <strong className="text-foreground">Operasional → Layar Publik</strong> ini tanpa mengganggu pelayanan meja.
                       </span>
                     </li>
                   </ul>
@@ -1035,6 +1024,70 @@ export function PublicDisplayDialog({
               </div>
             )}
           </div>
+    </>
+  );
+
+  if (variant === 'page') {
+    return (
+      <div className="w-full max-w-4xl rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-sm space-y-4 sm:space-y-5 overflow-x-hidden">
+        <div className="flex items-center gap-3 border-b pb-3.5 sm:pb-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
+            <Ticket size={22} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-foreground">
+              Pairing Layar Publik (TV / Proyektor)
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Sambungkan layar antrean ruang tunggu melalui Wi-Fi atau kabel HDMI
+            </p>
+          </div>
+        </div>
+        <div className="space-y-4 sm:space-y-5 min-w-0">
+          {panelBody}
+        </div>
+      </div>
+    );
+  }
+
+  return panelBody;
+}
+
+export function PublicDisplayDialog({
+  isOpen,
+  onClose,
+  onActiveCountChange,
+}: Readonly<PublicDisplayDialogProps>) {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="public-display-dialog-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200"
+    >
+      <div
+        className="relative flex flex-col w-full max-w-2xl max-h-[90vh] rounded-2xl border border-border bg-background p-4 sm:p-6 shadow-2xl animate-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header Modal */}
+        <div className="flex items-center gap-3 border-b pb-3.5 sm:pb-4 shrink-0">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
+            <Ticket size={22} />
+          </div>
+          <h2 id="public-display-dialog-title" className="text-base font-bold text-foreground">
+            Layar Publik
+          </h2>
+        </div>
+
+        {/* Scrollable Content Body */}
+        <div className="overflow-y-auto overflow-x-hidden flex-1 min-h-0 space-y-4 sm:space-y-5 py-3 sm:py-4 pr-1.5 sm:pr-2.5 [scrollbar-gutter:stable]">
+          <PublicDisplayPanel
+            variant="modal"
+            active={isOpen}
+            onActiveCountChange={onActiveCountChange}
+          />
         </div>
 
         {/* Footer Modal */}

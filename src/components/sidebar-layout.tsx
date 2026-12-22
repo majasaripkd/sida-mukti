@@ -16,6 +16,21 @@ import {
 import { TopHeader } from "./top-header";
 import { useKeyboardDetector } from "@/hooks/use-keyboard-detector";
 
+export interface SidebarNavigationIndicator {
+  /** Titik warna status koneksi (opsional). */
+  dot?: {
+    className: string;
+    /** Variasi warna opsional saat item berada di latar aktif solid (bg-primary). */
+    activeClassName?: string;
+    label: string;
+  };
+  /** Badge angka status koneksi, misalnya jumlah layar publik aktif (opsional). */
+  badge?: {
+    count: number;
+    label: string;
+  };
+}
+
 export interface SidebarNavigationSubItem {
   href: string;
   label: string;
@@ -24,6 +39,8 @@ export interface SidebarNavigationSubItem {
   icon?: React.ElementType;
   /** Tandai submenu sebagai pilihan utama/default (mis. Warga Belum Skrining). */
   isDefault?: boolean;
+  /** Indikator status koneksi opsional (titik warna atau badge angka). */
+  indicator?: SidebarNavigationIndicator;
 }
 
 export interface SidebarNavigationItem {
@@ -43,6 +60,101 @@ export interface SidebarNavigationItem {
    * sekaligus langsung mengarahkan ke rute default (`href`).
    */
   alwaysNavigateToDefault?: boolean;
+  /** Indikator status koneksi ringkas opsional (titik warna atau badge angka). */
+  indicator?: SidebarNavigationIndicator;
+}
+
+function renderNavIndicator(
+  indicator: SidebarNavigationIndicator | undefined,
+  mode: 'inline-parent' | 'inline-sub' | 'collapsed-corner' | 'bottom-corner' | 'sheet',
+  isSolidActive: boolean
+) {
+  if (!indicator) return null;
+
+  const isCorner = mode === 'collapsed-corner' || mode === 'bottom-corner';
+  const badge = indicator.badge && indicator.badge.count > 0 ? indicator.badge : null;
+  const dot = indicator.dot ?? null;
+
+  if (badge) {
+    const displayCount = badge.count > 99 ? '99+' : String(badge.count);
+    const colorClass = isSolidActive
+      ? 'bg-primary-foreground text-primary'
+      : 'bg-primary text-primary-foreground';
+
+    if (isCorner) {
+      const posClass = mode === 'bottom-corner' ? '-top-0.5 right-0.5' : '-top-1.5 -right-1.5';
+      return (
+        <>
+          <span
+            title={badge.label}
+            aria-hidden="true"
+            className={`pointer-events-none absolute ${posClass} flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[8px] font-extrabold leading-none shadow-xs ring-2 ring-background ${colorClass}`}
+          >
+            {displayCount}
+          </span>
+          <span className="sr-only">{badge.label}</span>
+        </>
+      );
+    }
+
+    const spacingClass =
+      mode === 'inline-parent'
+        ? 'sidebar-inline-indicator ml-1.5'
+        : mode === 'sheet'
+          ? 'ml-1'
+          : 'ml-auto';
+
+    return (
+      <>
+        <span
+          title={badge.label}
+          aria-hidden="true"
+          className={`${spacingClass} inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none shadow-xs ring-1 ring-background ${colorClass}`}
+        >
+          {displayCount}
+        </span>
+        <span className="sr-only">{badge.label}</span>
+      </>
+    );
+  }
+
+  if (dot) {
+    const dotClass = isSolidActive && dot.activeClassName ? dot.activeClassName : dot.className;
+
+    if (isCorner) {
+      const posClass = mode === 'bottom-corner' ? 'top-0 right-1.5' : '-top-1 -right-1';
+      return (
+        <>
+          <span
+            title={dot.label}
+            aria-hidden="true"
+            className={`pointer-events-none absolute ${posClass} flex h-2 w-2 rounded-full ring-2 ring-background ${dotClass}`}
+          />
+          <span className="sr-only">{dot.label}</span>
+        </>
+      );
+    }
+
+    const spacingClass =
+      mode === 'inline-parent'
+        ? 'sidebar-inline-indicator ml-1.5'
+        : mode === 'sheet'
+          ? 'ml-1'
+          : 'ml-auto';
+
+    return (
+      <>
+        <span
+          title={dot.label}
+          aria-hidden="true"
+          className={`${spacingClass} flex h-2 w-2 shrink-0 rounded-full ring-1 ring-background ${dotClass}`}
+        />
+        <span className="sr-only">{dot.label}</span>
+      </>
+    );
+  }
+
+  return null;
 }
 
 interface SidebarLayoutProps {
@@ -358,7 +470,8 @@ export function SidebarLayout({
               }
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-text,
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-chevron,
-              #desktop-sidebar.sidebar-preload-collapsed .sidebar-submenu {
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-submenu,
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-inline-indicator {
                 max-width: 0 !important;
                 opacity: 0 !important;
                 margin-left: 0 !important;
@@ -471,7 +584,7 @@ export function SidebarLayout({
                     aria-haspopup={isCollapsed ? "menu" : undefined}
                     aria-current={active && !item.children.some((c) => isActive(c.href)) ? "page" : undefined}
                   >
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                    <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
                       {Icon && (
                         <Icon
                           size={20}
@@ -483,6 +596,7 @@ export function SidebarLayout({
                             }`}
                         />
                       )}
+                      {isCollapsed && renderNavIndicator(item.indicator, 'collapsed-corner', active)}
                     </span>
                     <span
                       className={`sidebar-text flex-1 min-w-0 text-left whitespace-nowrap overflow-hidden truncate transition-all duration-300 ease-in-out ${isCollapsed
@@ -492,6 +606,7 @@ export function SidebarLayout({
                     >
                       {item.label}
                     </span>
+                    {!isCollapsed && renderNavIndicator(item.indicator, 'inline-parent', false)}
                     {!isCollapsed && (
                       <ChevronDown
                         size={16}
@@ -544,9 +659,10 @@ export function SidebarLayout({
                                     className="shrink-0"
                                   />
                                 )}
-                                <span className="truncate whitespace-nowrap">
+                                <span className={sub.indicator ? "flex-1 min-w-0 truncate whitespace-nowrap" : "truncate whitespace-nowrap"}>
                                   {sub.label}
                                 </span>
+                                {renderNavIndicator(sub.indicator, 'inline-sub', subActive)}
                               </Link>
                             );
                           })}
@@ -600,7 +716,8 @@ export function SidebarLayout({
                                     className="shrink-0"
                                   />
                                 )}
-                                <span className="truncate">{sub.label}</span>
+                                <span className={sub.indicator ? "flex-1 min-w-0 truncate" : "truncate"}>{sub.label}</span>
+                                {renderNavIndicator(sub.indicator, 'inline-sub', subActive)}
                               </Link>
                             );
                           })}
@@ -741,7 +858,7 @@ export function SidebarLayout({
               const content = (
                 <>
                   {/* Pill Highlight Indicator */}
-                  <div className={`flex items-center justify-center rounded-full px-4 py-1 transition-colors duration-300 ease-in-out ${active
+                  <div className={`relative flex items-center justify-center rounded-full px-4 py-1 transition-colors duration-300 ease-in-out ${active
                     ? "bg-primary text-primary-foreground"
                     : isSheetOpen
                       ? "bg-primary/15 text-primary"
@@ -755,6 +872,7 @@ export function SidebarLayout({
                         className={`transition-colors duration-300 ease-in-out ${active ? "fill-primary-foreground stroke-primary-foreground" : ""}`}
                       />
                     )}
+                    {renderNavIndicator(item.indicator, 'bottom-corner', active)}
                   </div>
                   <span className={`text-[10px] font-medium tracking-tight truncate max-w-full text-center leading-tight transition-colors duration-300 ease-in-out ${active
                     ? "text-primary font-bold"
@@ -921,6 +1039,8 @@ export function SidebarLayout({
                         </p>
                       )}
                     </div>
+
+                    {renderNavIndicator(sub.indicator, 'sheet', false)}
 
                     {subActive && (
                       <span

@@ -132,6 +132,10 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
         "/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini",
       ],
       [
+        "src/app/meja-pendaftaran/operasional/page.tsx",
+        "/meja-pendaftaran/operasional/printer",
+      ],
+      [
         "src/app/meja-kluster-2/riwayat-skrining/page.tsx",
         "/meja-kluster-2/riwayat-skrining/riwayat-hari-ini",
       ],
@@ -232,6 +236,15 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini"));
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati"));
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran"));
+    assert.ok(pendaftaranLayout.includes('label: "Operasional"'));
+    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/operasional/printer"));
+    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/operasional/layar-publik"));
+    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/operasional/audio"));
+    assert.ok(
+      pendaftaranLayout.indexOf('label: "Riwayat Pendaftaran"') <
+        pendaftaranLayout.indexOf('label: "Operasional"'),
+      "Menu Operasional wajib diletakkan tepat di bawah Riwayat Pendaftaran"
+    );
     assert.ok(pendaftaranLayout.includes("<PendaftaranSyncProvider>"));
 
     const k2Layout = readRepoFile("src/app/meja-kluster-2/layout.tsx");
@@ -248,6 +261,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
   await t.test("6. SidebarLayout mendukung accordion, floating flyout collapsed, dan Bottom Sheet mobile", () => {
     const sidebar = readRepoFile("src/components/sidebar-layout.tsx");
     assert.ok(sidebar.includes("children?: readonly SidebarNavigationSubItem[]"));
+    assert.ok(sidebar.includes("indicator?: SidebarNavigationIndicator"));
     assert.ok(sidebar.includes("alwaysNavigateToDefault"));
     assert.ok(sidebar.includes("role=\"menu\""), "Floating flyout saat collapsed wajib tersedia");
     assert.ok(sidebar.includes("role=\"dialog\""), "Bottom Sheet mobile wajib menggunakan role dialog");

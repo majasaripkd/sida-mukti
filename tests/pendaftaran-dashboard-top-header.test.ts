@@ -95,9 +95,17 @@ test("Meja Pendaftaran Dashboard — Top Header & Aksi Kanan Test Suite", async 
     );
   });
 
-  await t.test("4. STRUKTUR TOP HEADER DAN AKSI KANAN (§2.1, §2.4, §2.4.1, §2.4.2, §2.4.3)", () => {
+  await t.test("4. STRUKTUR TOP HEADER BERSIH & PEMINDAHAN KONTROL KE MENU OPERASIONAL", () => {
     const topHeaderFile = fs.readFileSync(
       path.resolve(__dirname, "../src/components/top-header.tsx"),
+      "utf-8"
+    );
+    const pendaftaranLayoutFile = fs.readFileSync(
+      path.resolve(__dirname, "../src/app/meja-pendaftaran/layout.tsx"),
+      "utf-8"
+    );
+    const syncProviderFile = fs.readFileSync(
+      path.resolve(__dirname, "../src/components/pendaftaran/pendaftaran-sync-provider.tsx"),
       "utf-8"
     );
 
@@ -107,24 +115,27 @@ test("Meja Pendaftaran Dashboard — Top Header & Aksi Kanan Test Suite", async 
       "Greeting harus berada di Top Header utama sebelah kiri"
     );
 
-    // 4.2 Ikon Printer Bluetooth (§2.4.2)
+    // 4.2 Tiga tombol lama (Printer, Tiket/Layar Publik, Speaker/Audio) sudah dipindahkan dari Top Header
     assert.ok(
-      topHeaderFile.includes('id="header-printer-btn"'),
-      "Top Header wajib menyediakan tombol/ikon Printer Portabel"
+      !topHeaderFile.includes('id="header-printer-btn"'),
+      "Tombol Printer Portabel tidak boleh lagi berada di Top Header"
     );
     assert.ok(
-      topHeaderFile.includes("Printer"),
-      "Top Header wajib menggunakan ikon Printer outline"
+      !topHeaderFile.includes('id="header-tiket-btn"'),
+      "Tombol Layar Publik tidak boleh lagi berada di Top Header"
+    );
+    assert.ok(
+      !topHeaderFile.includes('id="header-speaker-btn"'),
+      "Tombol Audio tidak boleh lagi berada di Top Header"
     );
 
-    // 4.3 Ikon Tiket Layar Publik Wi-Fi (§2.4.3)
+    // 4.3 Ketiga fitur kini tersedia di menu/submenu Operasional pada layout Meja Pendaftaran
     assert.ok(
-      topHeaderFile.includes('id="header-tiket-btn"'),
-      "Top Header wajib menyediakan tombol/ikon Tiket Layar Publik"
-    );
-    assert.ok(
-      topHeaderFile.includes("Ticket"),
-      "Top Header wajib menggunakan ikon Ticket outline"
+      pendaftaranLayoutFile.includes('label: "Operasional"') &&
+        pendaftaranLayoutFile.includes("/meja-pendaftaran/operasional/printer") &&
+        pendaftaranLayoutFile.includes("/meja-pendaftaran/operasional/layar-publik") &&
+        pendaftaranLayoutFile.includes("/meja-pendaftaran/operasional/audio"),
+      "Layout Meja Pendaftaran wajib menyediakan grup menu Operasional dengan 3 submenu"
     );
 
     // 4.4 Ikon Logout Sesi (§2.4.1)
@@ -137,10 +148,14 @@ test("Meja Pendaftaran Dashboard — Top Header & Aksi Kanan Test Suite", async 
       "Top Header wajib menggunakan ikon LogOut outline"
     );
 
-    // 4.5 Badge sinkronisasi aktif display publik
+    // 4.5 Polling badge display publik kini terpusat di PendaftaranSyncProvider
     assert.ok(
-      topHeaderFile.includes("fetchActiveDisplays"),
-      "Top Header wajib memiliki polling latar belakang untuk badge Tiket aktif"
+      !topHeaderFile.includes("fetchActiveDisplays"),
+      "Polling fetchActiveDisplays tidak boleh lagi berada di Top Header"
+    );
+    assert.ok(
+      syncProviderFile.includes("fetchActiveDisplays"),
+      "PendaftaranSyncProvider wajib mengelola polling jumlah layar publik aktif"
     );
   });
 
@@ -362,57 +377,41 @@ test("Meja Pendaftaran Dashboard — Top Header & Aksi Kanan Test Suite", async 
     );
   });
 
-  await t.test("10. HEADER RESPONSIVE MOBILE (< md): DROPDOWN TOOLS & CONTAINER TANGGAL/WAKTU", () => {
+  await t.test("10. HEADER RESPONSIVE MOBILE (< md): BERSIH TANPA DROPDOWN TOOLS & CONTAINER TANGGAL/WAKTU UTUH", () => {
     const topHeaderFile = fs.readFileSync(
       path.resolve(__dirname, "../src/components/top-header.tsx"),
       "utf-8"
     );
 
-    // 10.1 Tombol dropdown mobile dengan ChevronDown tepat di sebelah kanan teks tanggal/waktu
+    // 10.1 Tombol dan menu dropdown mobile sudah dihapus dari Top Header Meja Pendaftaran
     assert.ok(
-      topHeaderFile.includes('id="header-mobile-dropdown-btn"'),
-      "Wajib menyediakan tombol dropdown mobile dengan id='header-mobile-dropdown-btn'"
+      !topHeaderFile.includes('id="header-mobile-dropdown-btn"'),
+      "Tombol dropdown mobile tidak boleh lagi ada di Top Header"
     );
     assert.ok(
-      topHeaderFile.includes("ChevronDown"),
-      "Tombol dropdown mobile wajib menggunakan ikon ChevronDown"
+      !topHeaderFile.includes('id="header-mobile-menu-dropdown"'),
+      "Container dropdown menu mobile tidak boleh lagi ada di Top Header"
     );
     assert.ok(
-      topHeaderFile.includes("md:hidden"),
-      "Tombol dropdown mobile wajib disembunyikan pada layar desktop (md:hidden)"
-    );
-
-    // 10.2 Menu dropdown mobile memuat 3 alat (Printer, Layar Publik, Audio)
-    assert.ok(
-      topHeaderFile.includes('id="header-mobile-menu-dropdown"'),
-      "Wajib menyediakan container dropdown menu mobile"
+      !topHeaderFile.includes('id="header-mobile-printer-btn"'),
+      "Tombol mobile Printer Portabel tidak boleh lagi ada di Top Header"
     );
     assert.ok(
-      topHeaderFile.includes('id="header-mobile-printer-btn"'),
-      "Dropdown mobile wajib memuat tombol Printer Portabel"
+      !topHeaderFile.includes('id="header-mobile-tiket-btn"'),
+      "Tombol mobile Layar Publik tidak boleh lagi ada di Top Header"
     );
     assert.ok(
-      topHeaderFile.includes('id="header-mobile-tiket-btn"'),
-      "Dropdown mobile wajib memuat tombol Layar Publik Tiket"
-    );
-    assert.ok(
-      topHeaderFile.includes('id="header-mobile-speaker-btn"'),
-      "Dropdown mobile wajib memuat tombol Audio Panggilan"
+      !topHeaderFile.includes('id="header-mobile-speaker-btn"'),
+      "Tombol mobile Audio tidak boleh lagi ada di Top Header"
     );
 
-    // 10.3 Pada mobile, 3 outline icon pada baris utama header disembunyikan (hidden md:inline-flex)
-    assert.ok(
-      topHeaderFile.includes("hidden md:inline-flex"),
-      "Ketiga icon utama di kanan wajib disembunyikan pada mobile dan hanya tampil pada md ke atas"
-    );
-
-    // 10.4 Tombol Logout tetap di luar dropdown pada posisi pojok kanan atas
+    // 10.2 Tombol Logout tetap berada di pojok kanan atas
     assert.ok(
       topHeaderFile.includes('id="logout-btn"'),
-      "Tombol Logout harus tetap ada dan berada di luar dropdown"
+      "Tombol Logout harus tetap ada di Top Header"
     );
 
-    // 10.5 Container tanggal & waktu tidak terpotong (whitespace-nowrap & shrink-0)
+    // 10.3 Container tanggal & waktu tetap rapi dan tidak terpotong (whitespace-nowrap & shrink-0)
     assert.ok(
       topHeaderFile.includes('id="header-realtime-clock"'),
       "Wajib memuat container waktu real-time"

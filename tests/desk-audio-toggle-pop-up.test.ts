@@ -169,7 +169,7 @@ test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite"
     );
   });
 
-  await t.test("4. Panduan Operasional di AudioConfigDialog telah dimutakhirkan ke Pop-up", () => {
+  await t.test("4. Panduan Operasional di AudioConfigDialog telah dimutakhirkan ke menu Operasional → Audio", () => {
     const dialogCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
       "utf-8"
@@ -180,8 +180,12 @@ test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite"
       "Teks panduan operasional tidak boleh lagi menyebut 'di samping judul Dashboard'",
     );
     assert.ok(
-      dialogCode.includes("menu Audio") || dialogCode.includes("dialog Audio"),
-      "Teks panduan operasional wajib merujuk ke menu 'Audio'",
+      !dialogCode.includes("dari bilah atas laptop"),
+      "Teks panduan operasional tidak boleh lagi menyebut 'dari bilah atas laptop'",
+    );
+    assert.ok(
+      dialogCode.includes("Operasional → Audio"),
+      "Teks panduan operasional wajib merujuk ke menu 'Operasional → Audio'",
     );
   });
 });

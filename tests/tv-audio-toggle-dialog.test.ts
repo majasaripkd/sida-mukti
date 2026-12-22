@@ -150,10 +150,14 @@ test("Pemindahan Tombol Audio TV ('Aktifkan Suara' / 'Suara Aktif') ke Pop-up Ko
       "Redaksi Poin 4 tidak boleh lagi merujuk ke 'di bilah atas Layar Publik'",
     );
 
-    // Verifikasi redaksi baru merujuk ke dialog Meja Pendaftaran
+    // Verifikasi redaksi baru merujuk ke halaman menu Operasional → Audio
     assert.ok(
-      dialogCode.includes("dialog Audio ini"),
-      "Panduan wajib menjelaskan aktivasi melalui dialog Audio ini",
+      !dialogCode.includes("dialog Audio ini"),
+      "Panduan tidak boleh lagi merujuk ke 'dialog Audio ini'",
+    );
+    assert.ok(
+      dialogCode.includes("Operasional → Audio"),
+      "Panduan wajib menjelaskan aktivasi melalui halaman Operasional → Audio",
     );
     assert.ok(
       dialogCode.includes("Audio 1 (Layar Publik)"),

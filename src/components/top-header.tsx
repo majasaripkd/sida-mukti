@@ -1,16 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
-import { LogOut, Bell, Check, Clock, Printer, Ticket, Volume2, VolumeX, Trash2, ChevronDown } from 'lucide-react';
+import { LogOut, Bell, Check, Clock, Trash2 } from 'lucide-react';
 import { logoutAction } from '@/server/actions';
 import { Button } from '@/components/ui/button';
-import { BluetoothPrinterDialog, type BluetoothPrinterStatus } from './pendaftaran/bluetooth-printer-dialog';
-import { PublicDisplayDialog } from './pendaftaran/public-display-dialog';
-import { AudioConfigDialog } from './queue/audio-config-dialog';
-import { useAudioEnabled } from '@/hooks/use-audio-enabled';
 import { PushNotificationControl } from './bidan/push-notification-control';
 import { fetchClient, isAbortError, normalizeClientError, safeAbortController } from '@/lib/fetch-client';
 
@@ -226,17 +222,6 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  // State untuk kontrol Meja Pendaftaran (Printer Bluetooth & Layar Publik Tiket)
-  const [isPrinterOpen, setIsPrinterOpen] = useState<boolean>(false);
-  const [printerStatus, setPrinterStatus] = useState<BluetoothPrinterStatus>('disconnected');
-  const [printerDeviceName, setPrinterDeviceName] = useState<string | null>(null);
-  const [isTicketOpen, setIsTicketOpen] = useState<boolean>(false);
-  const [activeDisplayCount, setActiveDisplayCount] = useState<number>(0);
-
-  // State dropdown tools khusus mobile (< md) untuk Meja Pendaftaran
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
-  const mobileMenuRef = useRef<HTMLDivElement>(null);
-
   // Penentuan konteks modul
   const isPendaftaran =
     moduleType === 'pendaftaran' ||
@@ -259,44 +244,9 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     title === 'Meja Kluster 2' ||
     Boolean(pathname?.startsWith('/meja-kluster-2'));
 
-  // Gate on `mounted` so these flags are always false on the server,
-  // eliminating the SSR ↔ client HTML mismatch (hydration error).
-  // Fitur Layar Publik dan Konfigurasi Audio hanya disediakan terpusat pada modul Meja Pendaftaran
-  const showAudioConfig = mounted && isPendaftaran;
-  const showPublicDisplay = mounted && isPendaftaran;
-
-  // State audio config pop-up (§2.4)
-  const [isAudioConfigOpen, setIsAudioConfigOpen] = useState<boolean>(false);
-  // Shared audio enabled state untuk menentukan ikon speaker (§2.5.2)
-  const [audioEnabled] = useAudioEnabled();
-
   // 0. Mark component as mounted on the client to ungate pathname-dependent UI.
   useEffect(() => {
     setMounted(true);
-  }, []);
-
-  const handleClosePrinter = useCallback(() => {
-    setIsPrinterOpen(false);
-  }, []);
-
-  const handlePrinterStatusChange = useCallback(
-    (newStatus: BluetoothPrinterStatus, newDeviceName: string | null) => {
-      setPrinterStatus(newStatus);
-      setPrinterDeviceName(newDeviceName);
-    },
-    [],
-  );
-
-  const handleCloseTicket = useCallback(() => {
-    setIsTicketOpen(false);
-  }, []);
-
-  const handleActiveDisplayCountChange = useCallback((count: number) => {
-    setActiveDisplayCount(count);
-  }, []);
-
-  const handleCloseAudioConfig = useCallback(() => {
-    setIsAudioConfigOpen(false);
   }, []);
 
   // 2. Fetch Notifikasi khusus Modul Bidan
@@ -399,115 +349,6 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     };
   }, [isBidan]);
 
-  // 3. Status printer portabel Bluetooth dari sessionStorage
-  useEffect(() => {
-    if (!isPendaftaran || typeof window === 'undefined') return;
-    const savedStatus = sessionStorage.getItem('bt_printer_status') as BluetoothPrinterStatus;
-    const savedName = sessionStorage.getItem('bt_printer_name');
-    if (savedStatus) setPrinterStatus(savedStatus);
-    if (savedName) setPrinterDeviceName(savedName);
-  }, [isPendaftaran]);
-
-  // 4. Hitung jumlah display publik aktif secara periodik untuk badge Tiket (§2.4.3 & §2.4.4)
-  useEffect(() => {
-    if (!showPublicDisplay) return;
-
-    let isMounted = true;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    let controller: AbortController | null = null;
-    let consecutiveErrors = 0;
-
-    const clearTimer = () => {
-      if (timerId !== null) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-    };
-
-    const getPollDelay = () => {
-      const base = consecutiveErrors > 0 ? Math.min(10_000 * 2 ** (consecutiveErrors - 1), 30_000) : 10_000;
-      return typeof document !== 'undefined' && document.hidden ? Math.max(base, 30_000) : base;
-    };
-
-    const fetchActiveDisplays = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-
-      safeAbortController(controller);
-      controller = new AbortController();
-
-      try {
-        const res = await fetchClient('/api/v1/public-display/pairings', {
-          cache: 'no-store',
-          retries: 0,
-          timeoutMs: 8_000,
-          signal: controller.signal,
-          errorContext: 'TopHeader.fetchActiveDisplays',
-        });
-        if (!res.ok) {
-          consecutiveErrors += 1;
-          return;
-        }
-        const items = (await res.json()) as Array<{ status: string }>;
-        if (isMounted && !controller.signal.aborted && Array.isArray(items)) {
-          consecutiveErrors = 0;
-          const count = items.filter((p) => p.status === 'CONNECTED' || p.status === 'PAIRING').length;
-          setActiveDisplayCount(count);
-        }
-      } catch {
-        // Silent catch for background display polling
-        consecutiveErrors += 1;
-      }
-    };
-
-    const scheduleNext = () => {
-      clearTimer();
-      if (!isMounted) return;
-      timerId = setTimeout(async () => {
-        if (!isMounted) return;
-        await fetchActiveDisplays();
-        if (isMounted) scheduleNext();
-      }, getPollDelay());
-    };
-
-    void fetchActiveDisplays().then(() => {
-      if (isMounted) scheduleNext();
-    });
-
-    const handleVisibilityChange = () => {
-      if (!isMounted) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        consecutiveErrors = 0;
-        clearTimer();
-        void fetchActiveDisplays().then(() => {
-          if (isMounted) scheduleNext();
-        });
-      } else {
-        scheduleNext();
-      }
-    };
-
-    const handleOnline = () => {
-      if (!isMounted) return;
-      consecutiveErrors = 0;
-      clearTimer();
-      void fetchActiveDisplays().then(() => {
-        if (isMounted) scheduleNext();
-      });
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      isMounted = false;
-      clearTimer();
-      safeAbortController(controller);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [showPublicDisplay]);
-
   // Tutup dropdown notifikasi saat klik di luar
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -519,33 +360,6 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  // Tutup dropdown menu mobile Meja Pendaftaran saat klik di luar atau tekan Escape
-  useEffect(() => {
-    if (!isMobileMenuOpen) return;
-
-    function handleClickOutside(e: MouseEvent | TouchEvent) {
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
-        setIsMobileMenuOpen(false);
-      }
-    }
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setIsMobileMenuOpen(false);
-      }
-    }
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('touchstart', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isMobileMenuOpen]);
 
   // Menutup modal konfirmasi hapus notifikasi saat menekan tombol Escape
   useEffect(() => {
@@ -627,258 +441,13 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
   return (
     <>
       <header className="sticky top-0 z-30 grid grid-cols-[1fr_auto] items-center border-b bg-background/95 backdrop-blur-md px-2.5 sm:px-4 md:px-6 py-1.5 sm:py-2 md:py-3 md:h-20 min-h-14 sm:min-h-16 shadow-xs transition-all gap-x-1.5 sm:gap-x-3">
-        {/* Area Kiri: Greeting Dinamis, Waktu Real-Time, dan Dropdown Mobile Meja Pendaftaran (§2.1, §2.2) */}
+        {/* Area Kiri: Greeting Dinamis dan Waktu Real-Time (§2.1, §2.2) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <HeaderClockAndGreeting />
-
-          {/* Dropdown Khusus Mobile Meja Pendaftaran (< md) */}
-          {isPendaftaran && (
-            <div className="relative md:hidden shrink-0" ref={mobileMenuRef}>
-              <button
-                type="button"
-                id="header-mobile-dropdown-btn"
-                aria-label="Menu perangkat dan konfigurasi meja pendaftaran"
-                aria-expanded={isMobileMenuOpen}
-                onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-                className="relative inline-flex items-center justify-center h-6 w-6 rounded-full border border-border/60 bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              >
-                <ChevronDown
-                  size={13}
-                  className={`transition-transform duration-200 ${isMobileMenuOpen ? 'rotate-180 text-foreground' : ''}`}
-                />
-                {/* Indikator status jika ada perangkat terhubung atau menghubungkan */}
-                {printerStatus === 'connected' && (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-background animate-pulse" />
-                )}
-                {printerStatus === 'connecting' && (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 rounded-full bg-amber-500 ring-1 ring-background animate-ping" />
-                )}
-                {printerStatus === 'disconnected' && activeDisplayCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 rounded-full bg-primary ring-1 ring-background" />
-                )}
-              </button>
-
-              {/* Menu Dropdown Mobile */}
-              {isMobileMenuOpen && (
-                <div
-                  id="header-mobile-menu-dropdown"
-                  className="absolute right-[-10px] top-full mt-2 w-48 rounded-xl border border-border bg-background/95 backdrop-blur-md p-1.5 shadow-xl z-50 animate-in fade-in-50 zoom-in-95 duration-150 flex flex-col gap-1 max-w-[calc(100vw-24px)] origin-top-right"
-                >
-                  {/* 1. Printer Portabel Bluetooth */}
-                  <button
-                    type="button"
-                    id="header-mobile-printer-btn"
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setIsPrinterOpen(true);
-                    }}
-                    className="flex items-center gap-3 w-full rounded-lg px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted/80 transition-colors text-left group active:scale-[0.98]"
-                  >
-                    <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/50 group-hover:bg-background">
-                      <Printer size={15} className="text-muted-foreground group-hover:text-foreground" />
-                      <span
-                        className={`absolute -top-0.5 -right-0.5 flex h-2 w-2 rounded-full ring-1 ring-background ${printerStatus === 'connected'
-                          ? 'bg-emerald-500 animate-pulse'
-                          : printerStatus === 'connecting'
-                            ? 'bg-amber-500 animate-ping'
-                            : 'bg-slate-400'
-                          }`}
-                      />
-                    </div>
-                    <div className="flex flex-col justify-center min-w-0 flex-1 text-left">
-                      <span className="font-medium text-foreground text-xs leading-tight">Printer Portabel</span>
-                      <span className="text-[10px] text-muted-foreground leading-tight">
-                        {printerStatus === 'connected'
-                          ? `Terhubung (${printerDeviceName || 'Aktif'})`
-                          : printerStatus === 'connecting'
-                            ? 'Menghubungkan…'
-                            : 'Tidak Terhubung'}
-                      </span>
-                    </div>
-                  </button>
-
-                  {/* 2. Layar Publik Tiket (TV / Proyektor Wi-Fi) */}
-                  {showPublicDisplay && (
-                    <button
-                      type="button"
-                      id="header-mobile-tiket-btn"
-                      onClick={() => {
-                        setIsMobileMenuOpen(false);
-                        setIsTicketOpen(true);
-                      }}
-                      className="flex items-center gap-3 w-full rounded-lg px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted/80 transition-colors text-left group active:scale-[0.98]"
-                    >
-                      <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/50 group-hover:bg-background">
-                        <Ticket size={15} className="text-muted-foreground group-hover:text-foreground" />
-                        {activeDisplayCount > 0 && (
-                          <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[8px] font-extrabold text-primary-foreground shadow-xs">
-                            {activeDisplayCount}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-col justify-center min-w-0 flex-1 text-left">
-                        <span className="font-medium text-foreground text-xs leading-tight">Layar Publik</span>
-                        <span className="text-[10px] text-muted-foreground leading-tight">
-                          {activeDisplayCount > 0 ? `${activeDisplayCount} TV Terhubung` : 'Hubungkan Wi-Fi'}
-                        </span>
-                      </div>
-                    </button>
-                  )}
-
-                  {/* 3. Konfigurasi Audio Panggilan Antrean */}
-                  {showAudioConfig && (
-                    <button
-                      type="button"
-                      id="header-mobile-speaker-btn"
-                      onClick={() => {
-                        setIsMobileMenuOpen(false);
-                        setIsAudioConfigOpen(true);
-                      }}
-                      className="flex items-center gap-3 w-full rounded-lg px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted/80 transition-colors text-left group active:scale-[0.98]"
-                    >
-                      <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/50 group-hover:bg-background">
-                        {audioEnabled ? (
-                          <Volume2 size={15} className="text-primary" />
-                        ) : (
-                          <VolumeX size={15} className="text-muted-foreground" />
-                        )}
-                      </div>
-                      <div className="flex flex-col justify-center min-w-0 flex-1 text-left">
-                        <span className="font-medium text-foreground text-xs leading-tight">Audio</span>
-                        <span className="text-[10px] text-muted-foreground leading-tight">
-                          {audioEnabled ? 'Audio Aktif' : 'Audio Nonaktif'}
-                        </span>
-                      </div>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Area Kanan Top Header (§2.4) — Row 1 di mobile, Row 1-2 di desktop */}
         <div className="row-span-1 md:row-span-2 flex items-center gap-1 sm:gap-2 md:gap-3 justify-end shrink-0">
-          {/* KONTROL KHUSUS MEJA PENDAFTARAN: Printer Portabel Bluetooth (§2.4.2) */}
-          {isPendaftaran && (
-            <div className="relative hidden md:inline-flex">
-              <button
-                type="button"
-                id="header-printer-btn"
-                aria-label="Printer Portabel Bluetooth"
-                onClick={() => setIsPrinterOpen(true)}
-                onMouseEnter={() => setActiveTooltip('printer')}
-                onMouseLeave={() => setActiveTooltip(null)}
-                onFocus={() => setActiveTooltip('printer')}
-                onBlur={() => setActiveTooltip(null)}
-                onTouchStart={() => setActiveTooltip(activeTooltip === 'printer' ? null : 'printer')}
-                className="relative inline-flex items-center justify-center rounded-lg p-1 sm:p-2 text-muted-foreground transition-all duration-300 ease-in-out hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary active:scale-95"
-              >
-                <Printer size={16} className="sm:w-5 sm:h-5" />
-                {/* Indikator status Bluetooth */}
-                <span
-                  className={`absolute -top-0.5 -right-0.5 flex h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full ring-2 ring-background ${printerStatus === 'connected'
-                    ? 'bg-emerald-500 animate-pulse'
-                    : printerStatus === 'connecting'
-                      ? 'bg-amber-500 animate-ping'
-                      : 'bg-slate-400'
-                    }`}
-                />
-              </button>
-
-              {/* Tooltip Hover/Touch (§4.3) */}
-              {activeTooltip === 'printer' && (
-                <div
-                  role="tooltip"
-                  className="pointer-events-none absolute top-full right-0 mt-2 z-50 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md animate-in fade-in zoom-in-95 duration-150"
-                >
-                  Printer Portabel (Bluetooth):{' '}
-                  {printerStatus === 'connected'
-                    ? `Terhubung (${printerDeviceName || 'Aktif'})`
-                    : printerStatus === 'connecting'
-                      ? 'Menghubungkan…'
-                      : 'Tidak Terhubung'}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* KONTROL LAYAR PUBLIK TIKET (TV / Proyektor Wi-Fi) (§2.4.3 & §2.4.4) */}
-          {showPublicDisplay && (
-            <div className="relative hidden md:inline-flex">
-              <button
-                type="button"
-                id="header-tiket-btn"
-                aria-label="Koneksi Layar Publik Tiket TV atau Proyektor"
-                onClick={() => setIsTicketOpen(true)}
-                onMouseEnter={() => setActiveTooltip('tiket')}
-                onMouseLeave={() => setActiveTooltip(null)}
-                onFocus={() => setActiveTooltip('tiket')}
-                onBlur={() => setActiveTooltip(null)}
-                onTouchStart={() => setActiveTooltip(activeTooltip === 'tiket' ? null : 'tiket')}
-                className="relative inline-flex items-center justify-center rounded-lg p-1 sm:p-2 text-muted-foreground transition-all duration-300 ease-in-out hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary active:scale-95"
-              >
-                <Ticket size={16} className="sm:w-5 sm:h-5" />
-                {/* Badge indikator display terpasang */}
-                {activeDisplayCount > 0 && (
-                  <span
-                    id="header-tiket-badge"
-                    className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 sm:h-4 sm:min-w-4 items-center justify-center rounded-full bg-primary px-0.5 sm:px-1 text-[8px] sm:text-[9px] font-extrabold text-primary-foreground shadow-xs"
-                  >
-                    {activeDisplayCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Tooltip Hover/Touch (§4.3) */}
-              {activeTooltip === 'tiket' && (
-                <div
-                  role="tooltip"
-                  className="pointer-events-none absolute top-full right-0 mt-2 z-50 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md animate-in fade-in zoom-in-95 duration-150"
-                >
-                  Layar Publik (TV/Proyektor):{' '}
-                  {activeDisplayCount > 0
-                    ? `${activeDisplayCount} Terhubung`
-                    : 'Hubungkan via Wi-Fi'}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* KONTROL AUDIO PANGGILAN ANTREAN (§2.4 & §2.5) */}
-          {showAudioConfig && (
-            <div className="relative hidden md:inline-flex">
-              <button
-                type="button"
-                id="header-speaker-btn"
-                aria-label="Konfigurasi audio panggilan antrean"
-                onClick={() => setIsAudioConfigOpen(true)}
-                onMouseEnter={() => setActiveTooltip('speaker')}
-                onMouseLeave={() => setActiveTooltip(null)}
-                onFocus={() => setActiveTooltip('speaker')}
-                onBlur={() => setActiveTooltip(null)}
-                onTouchStart={() => setActiveTooltip(activeTooltip === 'speaker' ? null : 'speaker')}
-                className="inline-flex items-center justify-center rounded-lg p-1 sm:p-2 text-muted-foreground transition-all duration-300 ease-in-out hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary active:scale-95"
-              >
-                {audioEnabled ? (
-                  <Volume2 size={16} className="text-primary sm:w-5 sm:h-5" aria-hidden="true" />
-                ) : (
-                  <VolumeX size={16} className="text-muted-foreground sm:w-5 sm:h-5" aria-hidden="true" />
-                )}
-              </button>
-
-              {/* Tooltip Hover/Touch (§4.3 _Global/03.md) */}
-              {activeTooltip === 'speaker' && (
-                <div
-                  role="tooltip"
-                  className="pointer-events-none absolute top-full right-0 mt-2 z-50 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md animate-in fade-in zoom-in-95 duration-150"
-                >
-                  {audioEnabled ? 'Audio Aktif — Konfigurasi' : 'Audio Nonaktif — Konfigurasi'}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* KONTROL KHUSUS MODUL BIDAN: Lonceng Notifikasi */}
           {isBidan && (
             <div className="relative" ref={notifRef}>
@@ -990,32 +559,6 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
           {ucapanCanonical}
         </p>
       </header>
-
-      {/* Dialog Printer Portabel Bluetooth (§2.4.2) */}
-      {isPendaftaran && (
-        <BluetoothPrinterDialog
-          isOpen={isPrinterOpen}
-          onClose={handleClosePrinter}
-          onStatusChange={handlePrinterStatusChange}
-        />
-      )}
-
-      {/* Dialog Layar Publik Tiket Wi-Fi (§2.4.3 & §2.4.4) */}
-      {showPublicDisplay && (
-        <PublicDisplayDialog
-          isOpen={isTicketOpen}
-          onClose={handleCloseTicket}
-          onActiveCountChange={handleActiveDisplayCountChange}
-        />
-      )}
-
-      {/* Dialog Konfigurasi Audio Panggilan Antrean Kluster 2 / Kluster 3 / Pendaftaran (§2.4) */}
-      {showAudioConfig && (
-        <AudioConfigDialog
-          isOpen={isAudioConfigOpen}
-          onClose={handleCloseAudioConfig}
-        />
-      )}
 
       {/* Pop-up Card Konfirmasi Hapus Semua Notifikasi */}
       {mounted && isDeleteModalOpen && createPortal(

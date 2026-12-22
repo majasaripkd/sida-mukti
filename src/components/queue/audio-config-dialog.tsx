@@ -26,6 +26,15 @@ import { useTvAudio } from '@/hooks/use-tv-audio';
 import { type QueueCallSignal } from '@/types/queue';
 import { cn } from '@/lib/utils';
 
+export interface AudioConfigPanelProps {
+  variant?: 'page' | 'modal';
+  active?: boolean;
+  /** Sinyal panggilan terbaru, untuk keperluan uji putar ulang (opsional). */
+  latestCall?: QueueCallSignal | null;
+  /** Menampilkan kontrol Audio Meja (default: true). */
+  showDeskAudio?: boolean;
+}
+
 export interface AudioConfigDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -36,29 +45,14 @@ export interface AudioConfigDialogProps {
 }
 
 /**
- * Pop-up Konfigurasi Audio untuk Top Header Meja Kluster 2 dan Kluster 3.
- *
- * Requirement:
- * - Dokumen Spesifik: §2.4, §2.5, §2.5.1–§2.5.7 — Kluster3_Dashboard.md & Kluster2_Dashboard.md
- * - Dokumen Global:
- *   - _Global/01.md §1.3 Arsitektur Audio Client dan Output Device
- *   - _Global/03.md §18.1 Modal, §18.5 Loading Spinner, §22.1 & §22.2 Mapping Warna Status
- *
- * Menyediakan:
- * 1. Kontrol aktif/nonaktif suara panggilan antrean (§2.5.2).
- * 2. Kontrol Bluetooth — hanya aktif apabila toggle Bluetooth dalam kondisi aktif (§2.5.3).
- * 3. Tombol "Uji Suara" — memutar audio nyata & menginisiasi audio session (§2.5.4).
- * 4. Status output audio aktual & Bluetooth (§2.5.1, §22.1, §22.2).
- * 5. Feedback error/fallback (§2.5.5).
- * 6. Panduan operasional & pengaturan speaker lapangan berbasis collapsible accordion hemat ruang.
- *
- * Kegagalan audio tidak mengubah status antrean, state machine, atau persistence (§2.5.5, §2.5.7).
+ * Panel Konfigurasi Audio yang dapat digunakan ulang baik sebagai halaman penuh
+ * (menu Operasional → Audio) maupun di dalam modal AudioConfigDialog.
  */
-export function AudioConfigDialog({
-  isOpen,
-  onClose,
+export function AudioConfigPanel({
+  variant = 'page',
+  active = true,
   showDeskAudio = true,
-}: AudioConfigDialogProps) {
+}: AudioConfigPanelProps) {
   const {
     bluetoothToggle,
     setBluetoothToggle,
@@ -85,11 +79,13 @@ export function AudioConfigDialog({
   const [isTesting, setIsTesting] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
 
+  const isActive = variant === 'page' ? true : active;
+
   useEffect(() => {
-    if (isOpen) {
+    if (isActive) {
       void refreshMasterAudio();
     }
-  }, [isOpen, refreshMasterAudio]);
+  }, [isActive, refreshMasterAudio]);
 
   const handleToggleMasterAudio = async () => {
     await toggleMasterAudio();
@@ -147,37 +143,7 @@ export function AudioConfigDialog({
 
   const btDetails = getBluetoothStatusDetails();
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      hideCloseButton
-      closeOnBackdropClick={false}
-      closeOnEsc={false}
-      size="md"
-      className="pr-2.5 [scrollbar-gutter:stable]"
-      title={
-        <span className="flex items-center gap-2">
-          {isMasterAudioEnabled ? (
-            <Volume2 size={20} className="text-primary" aria-hidden="true" />
-          ) : (
-            <VolumeX size={20} className="text-muted-foreground" aria-hidden="true" />
-          )}
-          Audio
-        </span>
-      }
-      footer={
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
-          >
-            Tutup
-          </button>
-        </div>
-      }
-    >
+  const content = (
       <div className="space-y-3">
         {/* ── 1. Kontrol Aktif/Nonaktif Suara (§2.5.2 & Saklar Induk Global) ── */}
         <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/30 px-4 py-3 shadow-2xs">
@@ -489,7 +455,7 @@ export function AudioConfigDialog({
                 </div>
                 <ul className="list-disc list-outside pl-5 space-y-1.5 text-muted-foreground text-[11px] leading-relaxed">
                   <li>
-                    Buka menu <strong className="font-semibold text-foreground">&quot;Audio&quot;</strong> ini dari bilah atas laptop.
+                    Buka menu <strong className="font-semibold text-foreground">&quot;Operasional → Audio&quot;</strong> di bilah samping atau navigasi bawah.
                   </li>
                   <li>
                     <strong className="font-semibold text-foreground">Saklar &quot;Aktifkan Suara&quot; (Saklar Utama):</strong> Pastikan dalam posisi <strong className="font-semibold text-foreground">AKTIF (berwarna HIJAU)</strong>. Jika mati, seluruh panggilan antrean tidak akan bersuara.
@@ -514,7 +480,7 @@ export function AudioConfigDialog({
                 </div>
                 <ul className="list-disc list-outside pl-5 space-y-1 text-muted-foreground text-[11px] leading-relaxed">
                   <li>
-                    Tekan tombol <strong className="font-semibold text-foreground">&quot;Uji Suara&quot;</strong> di dalam dialog Audio ini satu kali sebelum pelayanan dimulai.
+                    Tekan tombol <strong className="font-semibold text-foreground">&quot;Uji Suara&quot;</strong> di halaman <strong className="font-semibold text-foreground">Operasional → Audio</strong> ini satu kali sebelum pelayanan dimulai.
                   </li>
                   <li>
                     Dengarkan apakah bunyi nada bel terdengar nyaring di speaker aula, lalu atur volume fisik speaker atau TV sesuai luas ruangan.
@@ -594,6 +560,78 @@ export function AudioConfigDialog({
           )}
         </div>
       </div>
+  );
+
+  if (variant === 'page') {
+    return (
+      <div className="w-full max-w-3xl rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-sm space-y-4 overflow-x-hidden">
+        <div className="flex items-center gap-3 border-b pb-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
+            {isMasterAudioEnabled ? (
+              <Volume2 size={22} aria-hidden="true" />
+            ) : (
+              <VolumeX size={22} className="text-muted-foreground" aria-hidden="true" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-foreground">
+              Pengaturan Audio Panggilan
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Saklar suara antrean, layar publik, speaker meja, dan perangkat Bluetooth
+            </p>
+          </div>
+        </div>
+        {content}
+      </div>
+    );
+  }
+
+  return content;
+}
+
+/**
+ * Pop-up Konfigurasi Audio pembungkus modal untuk menjaga kompatibilitas komponen.
+ */
+export function AudioConfigDialog({
+  isOpen,
+  onClose,
+  showDeskAudio = true,
+}: AudioConfigDialogProps) {
+  const { isMasterAudioEnabled } = useMasterAudio();
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      hideCloseButton
+      closeOnBackdropClick={false}
+      closeOnEsc={false}
+      size="md"
+      className="pr-2.5 [scrollbar-gutter:stable]"
+      title={
+        <span className="flex items-center gap-2">
+          {isMasterAudioEnabled ? (
+            <Volume2 size={20} className="text-primary" aria-hidden="true" />
+          ) : (
+            <VolumeX size={20} className="text-muted-foreground" aria-hidden="true" />
+          )}
+          Audio
+        </span>
+      }
+      footer={
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+          >
+            Tutup
+          </button>
+        </div>
+      }
+    >
+      <AudioConfigPanel variant="modal" active={isOpen} showDeskAudio={showDeskAudio} />
     </Modal>
   );
 }

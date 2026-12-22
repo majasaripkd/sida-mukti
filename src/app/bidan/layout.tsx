@@ -11,6 +11,7 @@ import {
   UserX,
   Database,
   Target,
+  ClipboardList,
   FileSpreadsheet,
   Activity,
   Stethoscope,
@@ -52,6 +53,12 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Sasaran",
         description: "Rekap statistik, filter, dan unduh data sasaran individu",
         icon: Target,
+      },
+      {
+        href: "/bidan/master-warga/hasil-skrining",
+        label: "Hasil Skrining",
+        description: "Pratinjau tabel hasil skrining per form, edit, dan ekspor Excel",
+        icon: ClipboardList,
       },
       {
         href: "/bidan/master-warga/laporan",

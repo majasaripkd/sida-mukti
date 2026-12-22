@@ -30,6 +30,10 @@ export interface ModalDetailSkriningBidanProps {
   isOpen: boolean;
   onClose: () => void;
   warga: WargaWithDerived | null;
+  /** Opsional: langsung membuka jenis form tertentu (mis. dari submenu Hasil Skrining). */
+  initialForm?: string;
+  /** Opsional: langsung memilih kunjungan berdasarkan ID hasil_skrining. */
+  initialHasilSkriningId?: number;
 }
 
 /**
@@ -85,6 +89,8 @@ export function ModalDetailSkriningBidan({
   isOpen,
   onClose,
   warga,
+  initialForm,
+  initialHasilSkriningId,
 }: ModalDetailSkriningBidanProps) {
   const [mounted, setMounted] = useState(false);
   const [selectedForm, setSelectedForm] = useState<string>("Form Bayi/Balita/Apras");
@@ -99,7 +105,7 @@ export function ModalDetailSkriningBidan({
   const historyAbortRef = useRef<AbortController | null>(null);
 
   const fetchFormHistory = useCallback(
-    async (wargaId: number, canonicalForm: string) => {
+    async (wargaId: number, canonicalForm: string, targetHasilSkriningId?: number) => {
       safeAbortController(historyAbortRef.current);
       const controller = new AbortController();
       historyAbortRef.current = controller;
@@ -118,8 +124,16 @@ export function ModalDetailSkriningBidan({
         );
         if (res.ok) {
           const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
-          setHistoryList(Array.isArray(parsed) ? parsed : []);
-          setCurrentIndex(0);
+          const list = Array.isArray(parsed) ? parsed : [];
+          setHistoryList(list);
+          if (targetHasilSkriningId !== undefined) {
+            const matchedIdx = list.findIndex(
+              (item) => item.hasilSkriningId === targetHasilSkriningId
+            );
+            setCurrentIndex(matchedIdx >= 0 ? matchedIdx : 0);
+          } else {
+            setCurrentIndex(0);
+          }
         } else {
           setHistoryList([]);
           setCurrentIndex(0);
@@ -149,11 +163,11 @@ export function ModalDetailSkriningBidan({
 
   useEffect(() => {
     if (isOpen && warga) {
-      const formAwal = getInitialFormForWarga(warga);
+      const formAwal = initialForm || getInitialFormForWarga(warga);
       setSelectedForm(formAwal);
-      fetchFormHistory(warga.id, formAwal);
+      fetchFormHistory(warga.id, formAwal, initialHasilSkriningId);
     }
-  }, [isOpen, warga, fetchFormHistory]);
+  }, [isOpen, warga, initialForm, initialHasilSkriningId, fetchFormHistory]);
 
   const handleDropdownChange = (newForm: string) => {
     if (!warga) return;

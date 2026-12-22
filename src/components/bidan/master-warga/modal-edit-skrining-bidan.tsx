@@ -36,6 +36,10 @@ export interface ModalEditSkriningBidanProps {
   onClose: () => void;
   warga: WargaWithDerived | null;
   onSaved?: () => void;
+  /** Opsional: langsung membuka jenis form tertentu (mis. dari submenu Hasil Skrining). */
+  initialForm?: string;
+  /** Opsional: langsung memilih kunjungan berdasarkan ID hasil_skrining. */
+  initialHasilSkriningId?: number;
 }
 
 export const DROPDOWN_JENIS_FORM_BIDAN = [
@@ -139,6 +143,8 @@ export function ModalEditSkriningBidan({
   onClose,
   warga,
   onSaved,
+  initialForm,
+  initialHasilSkriningId,
 }: ModalEditSkriningBidanProps) {
   const [mounted, setMounted] = useState(false);
   const [selectedForm, setSelectedForm] = useState<string>("Form Bayi/Balita/Apras");
@@ -171,7 +177,7 @@ export function ModalEditSkriningBidan({
   const historyAbortRef = useRef<AbortController | null>(null);
 
   const fetchFormHistory = useCallback(
-    async (wargaId: number, canonicalForm: string) => {
+    async (wargaId: number, canonicalForm: string, targetHasilSkriningId?: number) => {
       safeAbortController(historyAbortRef.current);
       const controller = new AbortController();
       historyAbortRef.current = controller;
@@ -192,9 +198,14 @@ export function ModalEditSkriningBidan({
           const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
           const data = Array.isArray(parsed) ? parsed : [];
           setHistoryList(data);
-          setCurrentIndex(0);
+          const matchedIdx =
+            targetHasilSkriningId !== undefined
+              ? data.findIndex((item) => item.hasilSkriningId === targetHasilSkriningId)
+              : -1;
+          const resolvedIdx = matchedIdx >= 0 ? matchedIdx : 0;
+          setCurrentIndex(resolvedIdx);
 
-          const activeRecord = data[0];
+          const activeRecord = data[resolvedIdx];
           const payload = (activeRecord?.payloadJawaban ?? {}) as Record<string, unknown>;
           setOriginalFields(payload);
           setFormFields(payload);
@@ -231,15 +242,15 @@ export function ModalEditSkriningBidan({
 
   useEffect(() => {
     if (isOpen && warga) {
-      const formAwal = getInitialFormForWarga(warga);
+      const formAwal = initialForm || getInitialFormForWarga(warga);
       setSelectedForm(formAwal);
-      fetchFormHistory(warga.id, formAwal);
+      fetchFormHistory(warga.id, formAwal, initialHasilSkriningId);
       setShowSuccessModal(false);
       setConfirmSaveOpen(false);
       setConfirmNavOpen(false);
       setPendingNavAction(null);
     }
-  }, [isOpen, warga, fetchFormHistory]);
+  }, [isOpen, warga, initialForm, initialHasilSkriningId, fetchFormHistory]);
 
   const handleGuardedAction = useCallback(
     (action: () => void) => {

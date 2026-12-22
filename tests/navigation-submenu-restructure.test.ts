@@ -198,11 +198,17 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
         bidanLayout.indexOf('label: "Sasaran"'),
       "Submenu Sasaran wajib berada tepat di bawah Data Warga"
     );
-    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/laporan"'));
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/hasil-skrining"'));
     assert.ok(
       bidanLayout.indexOf('label: "Sasaran"') <
+        bidanLayout.indexOf('label: "Hasil Skrining"'),
+      "Submenu Hasil Skrining wajib berada tepat di bawah Sasaran"
+    );
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/laporan"'));
+    assert.ok(
+      bidanLayout.indexOf('label: "Hasil Skrining"') <
         bidanLayout.indexOf('label: "Laporan"'),
-      "Submenu Laporan wajib berada tepat di bawah Sasaran"
+      "Submenu Laporan wajib berada tepat di bawah Hasil Skrining"
     );
     assert.ok(
       bidanLayout.includes('description: "Kelola seluruh data warga dan impor data"'),

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { UserX, AlertCircle, CheckCircle2, Loader2, ClipboardList, Edit } from "lucide-react";
+import { UserX, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { cn, formatJenisKelamin } from "@/lib/utils";
 import { CardGrid } from "@/components/ui/card-grid";
 import { DataCard, CardFieldConfig } from "@/components/ui/card";
@@ -13,8 +13,6 @@ import { Button } from "@/components/ui/button";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { PESAN_NIK_SUDAH_TERDAFTAR } from "@/lib/validations/schema";
-import { ModalDetailSkriningBidan } from "./modal-detail-skrining-bidan";
-import { ModalEditSkriningBidan } from "./modal-edit-skrining-bidan";
 import type { WargaWithDerived } from "@/server/data";
 import {
   extractResponseErrorMessage,
@@ -49,8 +47,6 @@ export function WargaCardsSection({
   // Modal states
   const [viewingWarga, setViewingWarga] = useState<WargaWithDerived | null>(null);
   const [editingWarga, setEditingWarga] = useState<WargaWithDerived | null>(null);
-  const [detailSkriningWarga, setDetailSkriningWarga] = useState<WargaWithDerived | null>(null);
-  const [editSkriningWarga, setEditSkriningWarga] = useState<WargaWithDerived | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
 
   // Edit form state
@@ -494,18 +490,6 @@ export function WargaCardsSection({
                         type: "edit",
                         label: "Edit Data",
                         onClick: () => handleOpenEdit(warga),
-                      },
-                      {
-                        type: "detail_skrining",
-                        label: "Lihat Rincian Skrining",
-                        icon: <ClipboardList className="h-4 w-4" />,
-                        onClick: () => setDetailSkriningWarga(warga),
-                      },
-                      {
-                        type: "edit_skrining",
-                        label: "Edit Hasil Skrining",
-                        icon: <Edit className="h-4 w-4" />,
-                        onClick: () => setEditSkriningWarga(warga),
                       },
                     ]
                 }
@@ -990,24 +974,6 @@ export function WargaCardsSection({
             </div>
           </div>
         </ActionEditModal>
-      )}
-
-      {/* ── Pop-Up Detail Rincian Skrining Modul Bidan ── */}
-      {!readOnly && detailSkriningWarga && (
-        <ModalDetailSkriningBidan
-          isOpen={true}
-          onClose={() => setDetailSkriningWarga(null)}
-          warga={detailSkriningWarga}
-        />
-      )}
-
-      {/* ── Pop-Up Edit Hasil Skrining Modul Bidan ── */}
-      {!readOnly && editSkriningWarga && (
-        <ModalEditSkriningBidan
-          isOpen={true}
-          onClose={() => setEditSkriningWarga(null)}
-          warga={editSkriningWarga}
-        />
       )}
 
       {/* ── Pop-Up Konfirmasi Berhasil Diperbarui ── */}

@@ -1029,7 +1029,7 @@ export function PublicDisplayPanel({
 
   if (variant === 'page') {
     return (
-      <div className="w-full max-w-4xl rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-sm space-y-4 sm:space-y-5 overflow-x-hidden">
+      <div className="w-full rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-sm space-y-4 sm:space-y-5 overflow-x-hidden">
         <div className="flex items-center gap-3 border-b pb-3.5 sm:pb-4">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
             <Ticket size={22} />

@@ -408,6 +408,238 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     }
   });
 
+  await t.test("2c. Verifikasi regresi tampilan teks penuh header & sel teks panjang pada seluruh 8 form skrining", async () => {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { HasilSkriningTable } = await import(
+      "../src/components/bidan/master-warga/hasil-skrining-table"
+    );
+
+    const tableSrc = readRepoFile("src/components/bidan/master-warga/hasil-skrining-table.tsx");
+    assert.ok(!tableSrc.includes("{col.shortLabel}"), "Header tabel wajib memakai col.label penuh, bukan col.shortLabel");
+    assert.ok(tableSrc.includes("{col.label}"), "Header tabel wajib merender teks pertanyaan penuh col.label");
+    assert.ok(!tableSrc.includes("underline decoration-dotted"), "Indikator garis bawah titik-titik pemotongan header wajib dihapus");
+    assert.ok(!tableSrc.includes("cursor-help"), "Kursor help akibat pemotongan header wajib dihapus");
+    assert.ok(!tableSrc.includes("line-clamp-2"), "Pembatasan 2 baris (line-clamp-2) pada sel teks panjang wajib dihapus");
+    assert.ok(tableSrc.includes("whitespace-pre-line"), "Isi sel textarea wajib menjaga baris baru (whitespace-pre-line)");
+    assert.ok(tableSrc.includes("sticky left-0"), "Kolom tetap kiri No wajib terjaga");
+    assert.ok(tableSrc.includes("sticky left-12"), "Kolom tetap kiri Nama Warga / NIK wajib terjaga");
+    assert.ok(tableSrc.includes("sticky right-0"), "Kolom tetap kanan Aksi wajib terjaga");
+
+    // Pastikan buildShortColumnLabel & aturan dependsOn Form Kesehatan Jiwa tidak berubah
+    const kjAllCols = getScreeningFormColumns("Form Kesehatan Jiwa");
+    const kjQ1 = kjAllCols.find((c) => c.key === "q1")!;
+    const kjQ15 = kjAllCols.find((c) => c.key === "q15")!;
+    assert.equal(kjQ1.shortLabel, "Q1", "Fungsi pemendek label tidak boleh diubah");
+    assert.equal(kjQ15.shortLabel, "Q15", "Fungsi pemendek label tidak boleh diubah");
+
+    const kjEdukasiYa = kjAllCols.find((c) => c.key === "edukasi_diberikan")!;
+    const kjEdukasiTidak = kjAllCols.find((c) => c.key === "alasan_edukasi_tidak_diberikan")!;
+    const kjRujukYa = kjAllCols.find((c) => c.key === "rujukan_diberikan")!;
+    const kjRujukTidak = kjAllCols.find((c) => c.key === "alasan_rujukan_tidak_diberikan")!;
+    const kjPayloadTidakYa = {
+      edukasi: "Tidak",
+      alasan_edukasi_tidak_diberikan: "Warga sedang terburu-buru.\nAkan dijadwalkan ulang bulan depan.",
+      rujuk: "Ya",
+      rujukan_diberikan: "Rujuk ke Puskesmas Bukateja\nBawa buku KIA dan kartu identitas.",
+    };
+    assert.equal(extractScreeningFieldValue(kjPayloadTidakYa, kjEdukasiYa), undefined);
+    assert.equal(
+      extractScreeningFieldValue(kjPayloadTidakYa, kjEdukasiTidak),
+      "Warga sedang terburu-buru.\nAkan dijadwalkan ulang bulan depan.",
+    );
+    assert.equal(
+      extractScreeningFieldValue(kjPayloadTidakYa, kjRujukYa),
+      "Rujuk ke Puskesmas Bukateja\nBawa buku KIA dan kartu identitas.",
+    );
+    assert.equal(extractScreeningFieldValue(kjPayloadTidakYa, kjRujukTidak), undefined);
+
+    const longEdukasiText =
+      "Edukasi baris pertama mengenai pola makan seimbang dan hidrasi harian yang cukup.\nEdukasi baris kedua mengenai jadwal kontrol ulang dan tanda bahaya yang harus diwaspadai.";
+    const longRujukText =
+      "Rujukan baris pertama ke Puskesmas Bukateja untuk pemeriksaan lanjutan oleh dokter.\nRujukan baris kedua untuk membawa KTP, KK, serta catatan pemantauan Posyandu.";
+    const longPmtText = "Bubur kacang hijau 1 mangkuk penuh\nTelur rebus 1 butir setiap pagi selama 14 hari.";
+    const longGejalaText = "Demam ringan sejak 3 hari lalu disertai batuk kering.\nNafsu makan sedikit menurun saat malam hari.";
+
+    const decodeHtml = (raw: string) =>
+      raw
+        .replaceAll("&amp;", "&")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&#x27;", "'");
+
+    for (const formMeta of HASIL_SKRINING_FORMS) {
+      const cols = getScreeningFormColumns(formMeta.canonical);
+      const compactCols = cols.filter((c) => c.isCompact);
+
+      // Mode Ringkas wajib memuat edukasi, keterangan/alasan edukasi, rujuk, dan keterangan/alasan rujukan
+      assert.ok(compactCols.some((c) => c.key === "edukasi"), `${formMeta.canonical}: mode Ringkas wajib memuat kolom edukasi`);
+      assert.ok(compactCols.some((c) => c.key === "rujuk"), `${formMeta.canonical}: mode Ringkas wajib memuat kolom rujuk`);
+
+      if (formMeta.canonical === "Form Kesehatan Jiwa") {
+        for (const key of [
+          "edukasi_diberikan",
+          "alasan_edukasi_tidak_diberikan",
+          "rujukan_diberikan",
+          "alasan_rujukan_tidak_diberikan",
+        ]) {
+          assert.ok(
+            compactCols.some((c) => c.key === key),
+            `Form Kesehatan Jiwa mode Ringkas wajib memuat ${key}`,
+          );
+        }
+      } else if (formMeta.canonical === "Form Bayi/Balita/Apras") {
+        assert.ok(compactCols.some((c) => c.key === "deskripsi_edukasi"));
+        assert.ok(compactCols.some((c) => c.key === "deskripsi_rujuk"));
+      } else {
+        assert.ok(compactCols.some((c) => c.key === "keterangan_edukasi"));
+        assert.ok(compactCols.some((c) => c.key === "keterangan_rujuk"));
+      }
+
+      const payload: Record<string, unknown> =
+        formMeta.canonical === "Form Kesehatan Jiwa"
+          ? {
+              q1: 1,
+              q15: 0,
+              skor: 1,
+              label_skor: "<=5",
+              edukasi: "Ya",
+              edukasi_diberikan: longEdukasiText,
+              rujuk: "Tidak",
+              alasan_rujukan_tidak_diberikan: longRujukText,
+            }
+          : formMeta.canonical === "Form Bayi/Balita/Apras"
+            ? {
+                mt_pangan_lokal: "Ya",
+                gejala_sakit: "Ya",
+                deskripsi_gejala_sakit: longGejalaText,
+                edukasi: "Ya",
+                deskripsi_edukasi: longEdukasiText,
+                rujuk: "Ya",
+                deskripsi_rujuk: longRujukText,
+              }
+            : formMeta.canonical === "Form Ibu Hamil"
+              ? {
+                  ibu_hamil_mendapatkan_pmt: "Ya",
+                  komposisi_jumlah_porsi_pmt: longPmtText,
+                  edukasi: "Ya",
+                  keterangan_edukasi: longEdukasiText,
+                  rujuk: "Ya",
+                  keterangan_rujuk: longRujukText,
+                }
+              : formMeta.canonical === "Form AKS"
+                ? {
+                    total_skor: 16,
+                    tingkat_ketergantungan: "Ringan (R=12-19)",
+                    penggunaan_wc:
+                      "Skor 1: Perlu pertolongan pada beberapa kegiatan tetapi dapat mengerjakan sendiri beberapa kegiatan yang lain",
+                    edukasi: "Ya",
+                    keterangan_edukasi: longEdukasiText,
+                    rujuk: "Ya",
+                    keterangan_rujuk: longRujukText,
+                  }
+                : {
+                    edukasi: "Ya",
+                    keterangan_edukasi: longEdukasiText,
+                    rujuk: "Ya",
+                    keterangan_rujuk: longRujukText,
+                  };
+
+      const dummyRow = {
+        hasilSkriningId: 999999,
+        riwayatPendaftaranId: 888888,
+        tanggalKunjungan: "2026-12-23",
+        waktuSelesai: null,
+        kategoriFormSkrining: formMeta.canonical,
+        kesimpulanRujukan: formMeta.canonical !== "Form Kesehatan Jiwa",
+        indikatorTbcPositif: false,
+        payloadJawaban: payload,
+        sasaranSaatDaftar: formMeta.sasaranOptions[0] ?? "Dewasa",
+        warga: {
+          id: 777777,
+          nama: "Warga Uji Tampilan",
+          nik: "3303010101900001",
+          no_kk: "3303010101900002",
+          jenis_kelamin: "Perempuan",
+          tanggal_lahir: "1990-01-01",
+          usia: 36,
+          rt_rw: "01/01",
+          domisili: "Warga Asli",
+          status_keaktifan_warga: "AKTIF",
+          sasaran_individu: "Dewasa",
+          is_nik_sementara: false,
+        },
+      };
+
+      for (const mode of ["compact", "full"] as const) {
+        const html = renderToStaticMarkup(
+          React.createElement(HasilSkriningTable, {
+            kategoriForm: formMeta.canonical,
+            items: [dummyRow as any],
+            total: 1,
+            isLoading: false,
+            isLoadingMore: false,
+            hasMore: false,
+            columnMode: mode,
+            onColumnModeChange: () => {},
+            onLoadMore: () => {},
+            onViewRow: () => {},
+            onEditRow: () => {},
+            onExportRow: () => {},
+          }),
+        );
+        const textHtml = decodeHtml(html);
+        const expectedCols = mode === "compact" ? compactCols : cols;
+
+        for (const col of expectedCols) {
+          assert.ok(
+            textHtml.includes(col.label),
+            `${formMeta.canonical} (${mode}): header wajib menampilkan label penuh "${col.label}"`,
+          );
+          if (col.shortLabel !== col.label && col.shortLabel.endsWith("…")) {
+            assert.ok(
+              !textHtml.includes(`>${col.shortLabel}<`),
+              `${formMeta.canonical} (${mode}): header tidak boleh menampilkan label terpotong "${col.shortLabel}"`,
+            );
+          }
+          if (/^q\d{1,2}$/i.test(col.key)) {
+            assert.ok(
+              !textHtml.includes(`>${col.shortLabel}<`),
+              `${formMeta.canonical} (${mode}): header SRQ-20 tidak boleh tampil sebagai kode "${col.shortLabel}"`,
+            );
+          }
+        }
+
+        // Pastikan teks keterangan edukasi & rujukan tampil penuh beserta baris barunya
+        assert.ok(
+          textHtml.includes(longEdukasiText),
+          `${formMeta.canonical} (${mode}): teks edukasi multi-baris wajib tampil penuh`,
+        );
+        assert.ok(
+          textHtml.includes(longRujukText),
+          `${formMeta.canonical} (${mode}): teks rujukan multi-baris wajib tampil penuh`,
+        );
+        assert.ok(!html.includes("line-clamp-2"), `${formMeta.canonical} (${mode}): tidak boleh ada line-clamp-2`);
+
+        if (mode === "full" && formMeta.canonical === "Form Ibu Hamil") {
+          assert.ok(textHtml.includes(longPmtText), "Form Ibu Hamil (full): komposisi porsi PMT wajib tampil penuh");
+        }
+        if (mode === "full" && formMeta.canonical === "Form Bayi/Balita/Apras") {
+          assert.ok(textHtml.includes(longGejalaText), "Form Bayi/Balita/Apras (full): deskripsi gejala sakit wajib tampil penuh");
+        }
+        if (mode === "full" && formMeta.canonical === "Form AKS") {
+          assert.ok(
+            textHtml.includes(
+              "Skor 1: Perlu pertolongan pada beberapa kegiatan tetapi dapat mengerjakan sendiri beberapa kegiatan yang lain",
+            ),
+            "Form AKS (full): opsi panjang Barthel Index wajib tampil penuh",
+          );
+        }
+      }
+    }
+  });
+
   await t.test("3. Pengujian penuh sorting, Excel massal, Excel individu (bulanan & tahunan), serta blokir/tooltip di sida_mukti_test", async () => {
     const suffix = String(Date.now()).slice(-6);
     const nikLansia = `3303990101${suffix}`;

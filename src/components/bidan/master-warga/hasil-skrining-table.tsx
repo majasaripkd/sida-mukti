@@ -75,6 +75,20 @@ interface SectionGroupHeader {
   span: number;
 }
 
+function getColumnWidthClass(col: ScreeningTableColumnDef): string {
+  if (col.type === "textarea") {
+    return "min-w-[260px] max-w-[380px]";
+  }
+  const len = col.label.length;
+  if (len > 45) {
+    return "min-w-[180px] max-w-[280px]";
+  }
+  if (len > 20) {
+    return "min-w-[140px] max-w-[260px]";
+  }
+  return "min-w-[100px] max-w-[240px]";
+}
+
 export function HasilSkriningTable({
   kategoriForm,
   items,
@@ -378,7 +392,7 @@ export function HasilSkriningTable({
                 </th>
               </tr>
 
-              {/* Tier 2: Nama Parameter (Tooltip berisi teks pertanyaan penuh) */}
+              {/* Tier 2: Nama Parameter (Teks pertanyaan penuh) */}
               <tr className="text-[11px] font-semibold text-gray-700 bg-gray-50">
                 <th className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2 whitespace-nowrap text-center">
                   Tgl Kunjungan
@@ -400,13 +414,12 @@ export function HasilSkriningTable({
                 {visibleColumns.map((col) => (
                   <th
                     key={col.key}
-                    title={col.label}
                     className={cn(
-                      "bg-emerald-50/90 border-b border-r border-gray-200 px-3 py-2 whitespace-nowrap text-center text-gray-800",
-                      col.shortLabel !== col.label && "underline decoration-dotted decoration-gray-400 cursor-help",
+                      "bg-emerald-50/90 border-b border-r border-gray-200 px-3 py-2.5 whitespace-normal break-words align-middle text-center leading-snug text-gray-800",
+                      getColumnWidthClass(col),
                     )}
                   >
-                    {col.shortLabel}
+                    {col.label}
                   </th>
                 ))}
               </tr>
@@ -515,6 +528,8 @@ export function HasilSkriningTable({
                     {visibleColumns.map((col) => {
                       const raw = extractScreeningFieldValue(row.payloadJawaban, col);
                       const formatted = formatScreeningFieldValue(raw, col);
+                      const isTextarea = col.type === "textarea";
+                      const isLongValue = !isTextarea && formatted.length > 28;
                       const isCriticalRujuk =
                         (col.key === "rujuk" && formatted === "Ya") ||
                         (col.key === "q15" && (raw === 1 || String(raw) === "1" || formatted.startsWith("Ya")));
@@ -528,16 +543,25 @@ export function HasilSkriningTable({
                       return (
                         <td
                           key={col.key}
-                          title={formatted !== "-" && formatted.length > 30 ? formatted : undefined}
                           className={cn(
-                            "border-r border-gray-200 px-3 py-2.5 max-w-[260px]",
-                            col.type === "textarea" ? "text-left" : "text-center whitespace-nowrap",
+                            "border-r border-gray-200 px-3 py-2.5 align-middle",
+                            getColumnWidthClass(col),
+                            isTextarea
+                              ? "text-left whitespace-normal break-words"
+                              : isLongValue
+                                ? "text-center whitespace-normal break-words"
+                                : "text-center whitespace-nowrap",
                             isCriticalRujuk && "bg-red-100 font-semibold text-red-900",
                             !isCriticalRujuk && isWarnTbc && "bg-amber-100 font-semibold text-amber-900",
                             !isCriticalRujuk && !isWarnTbc && "text-gray-800",
                           )}
                         >
-                          <span className={cn(col.type === "textarea" && "line-clamp-2 break-words")}>
+                          <span
+                            className={cn(
+                              isTextarea && "whitespace-pre-line break-words leading-normal",
+                              isLongValue && "break-words leading-snug",
+                            )}
+                          >
                             {formatted}
                           </span>
                         </td>

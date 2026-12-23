@@ -195,7 +195,7 @@ test("CollapsibleStatSection - Komponen Reusable Toggle Stat Cards", async (t) =
     );
   });
 
-  await t.test("Header alignment: MenuPage memuat portal target sejajar di sebelah kanan atas judul", async () => {
+  await t.test("Header alignment: MenuPage menyediakan slot portal toggle rata kanan yang tersembunyi saat kosong", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
 
@@ -206,11 +206,15 @@ test("CollapsibleStatSection - Komponen Reusable Toggle Stat Cards", async (t) =
 
     assert.ok(
       menuPageCode.includes('id="dashboard-header-toggle-portal"'),
-      "MenuPage wajib memuat target portal id='dashboard-header-toggle-portal' di baris judul"
+      "MenuPage wajib memuat target portal id='dashboard-header-toggle-portal'"
     );
     assert.ok(
-      menuPageCode.includes("justify-between"),
-      "MenuPage wajib menggunakan justify-between agar judul di kiri dan toggle di kanan sejajar"
+      menuPageCode.includes("justify-end"),
+      "MenuPage wajib meratakan tombol toggle stat cards di sebelah kanan (justify-end)"
+    );
+    assert.ok(
+      menuPageCode.includes("empty:hidden"),
+      "Slot portal wajib menggunakan empty:hidden agar tidak menyisakan baris kosong di halaman selain Dashboard"
     );
   });
 

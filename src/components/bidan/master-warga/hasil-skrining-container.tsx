@@ -16,7 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
-import { DashboardSyncControl } from "@/components/queue/dashboard-sync-control";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -607,27 +607,17 @@ export function HasilSkriningContainer({
     ? "Tersinkron dengan data hasil skrining terbaru secara real-time."
     : "Terputus — Menyambungkan ulang...";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-hasil-skrining",
+    connectionText,
+    isLoading: isSyncing || isLoading,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title={title}
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-hasil-skrining"
-          connectionText={connectionText}
-          isLoading={isSyncing || isLoading}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title={title}>
       <div className="flex flex-col space-y-5 pb-8">
         {/* ── 1. Pemilih Utama: 8 Jenis Form Skrining ── */}
         <div

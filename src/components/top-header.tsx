@@ -8,6 +8,8 @@ import { LogOut, Bell, Check, Clock, Trash2 } from 'lucide-react';
 import { logoutAction } from '@/server/actions';
 import { Button } from '@/components/ui/button';
 import { PushNotificationControl } from './bidan/push-notification-control';
+import { DashboardSyncControl } from './queue/dashboard-sync-control';
+import { useHeaderSync } from './header-sync-provider';
 import { fetchClient, isAbortError, normalizeClientError, safeAbortController } from '@/lib/fetch-client';
 
 
@@ -208,6 +210,7 @@ interface TopHeaderProps {
 
 export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) {
   const pathname = usePathname();
+  const headerSync = useHeaderSync();
   // Prevent SSR/client hydration mismatch: module-context buttons depend on
   // pathname which is null on the server but set on the client.
   const [mounted, setMounted] = useState<boolean>(false);
@@ -551,13 +554,36 @@ export function TopHeader({ title, moduleType }: Readonly<TopHeaderProps> = {}) 
           </form>
         </div>
 
-        {/* Area Subjudul / Ucapan Canonical (Row 2, Spans full width on mobile, Col 1 on desktop) (§2.3) */}
-        <p
-          id="header-canonical-subtitle"
-          className="col-span-2 md:col-span-1 text-[10px] sm:text-xs text-muted-foreground mt-0.5 md:mt-1 leading-tight sm:leading-normal truncate sm:whitespace-normal"
-        >
-          {ucapanCanonical}
-        </p>
+        {/* Area Subjudul / Ucapan Canonical + Kontrol Sinkronisasi Tunggal (Row 2) (§2.3) */}
+        <div className="col-span-2 md:col-span-1 flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 mt-0.5 md:mt-1 min-w-0">
+          <p
+            id="header-canonical-subtitle"
+            className="text-[10px] sm:text-xs text-muted-foreground leading-tight sm:leading-normal truncate min-w-0"
+          >
+            {ucapanCanonical}
+          </p>
+
+          {headerSync && (
+            <DashboardSyncControl
+              variant="navbar"
+              buttonId={headerSync.buttonId}
+              connectionText={headerSync.connectionText}
+              isLoading={headerSync.isLoading}
+              isOnline={headerSync.isOnline}
+              isReconnecting={headerSync.isReconnecting}
+              onRefresh={headerSync.onRefresh}
+              refreshLabel={headerSync.refreshLabel}
+              suffixText={
+                headerSync.lastSyncTime ? (
+                  <span>
+                    • <span className="hidden sm:inline">Diperbarui: </span>
+                    {headerSync.lastSyncTime} WIB
+                  </span>
+                ) : undefined
+              }
+            />
+          )}
+        </div>
       </header>
 
       {/* Pop-up Card Konfirmasi Hapus Semua Notifikasi */}

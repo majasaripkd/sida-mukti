@@ -228,6 +228,49 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
   const { RiwayatSkriningKluster3Container } = await import(
     "../src/components/kluster-3/riwayat-skrining-container"
   );
+  const { HeaderSyncProvider, useHeaderSync, useRegisterHeaderSync } = await import(
+    "../src/components/header-sync-provider"
+  );
+  const { DashboardSyncControl } = await import(
+    "../src/components/queue/dashboard-sync-control"
+  );
+
+  function NavbarSyncSlot() {
+    const headerSync = useHeaderSync();
+    if (!headerSync) return null;
+    return React.createElement(DashboardSyncControl, {
+      variant: "navbar",
+      buttonId: headerSync.buttonId,
+      connectionText: headerSync.connectionText,
+      isLoading: headerSync.isLoading,
+      isOnline: headerSync.isOnline,
+      isReconnecting: headerSync.isReconnecting,
+      onRefresh: headerSync.onRefresh,
+      refreshLabel: headerSync.refreshLabel,
+      suffixText: headerSync.lastSyncTime
+        ? React.createElement(
+            "span",
+            null,
+            "• ",
+            React.createElement("span", { className: "hidden sm:inline" }, "Diperbarui: "),
+            `${headerSync.lastSyncTime} WIB`,
+          )
+        : undefined,
+    });
+  }
+
+  function wrapWithNavbarSync(child: React.ReactElement) {
+    return React.createElement(
+      AppRouterContext.Provider,
+      { value: createMockRouter() },
+      React.createElement(
+        HeaderSyncProvider,
+        null,
+        React.createElement("header", { id: "test-navbar" }, React.createElement(NavbarSyncSlot)),
+        child,
+      ),
+    );
+  }
 
   await t.test("1. Pengaman Database Testing & Struktur Kode Konsisten K2 & K3", () => {
     verifyDatabaseSafety();
@@ -255,11 +298,94 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
       assert.ok(src.includes("const handleManualRefresh = useCallback("), `${label}: handler handleManualRefresh wajib ada`);
       assert.ok(src.includes("pageRef.current = 1;"), `${label}: handleManualRefresh wajib mereset pageRef.current ke 1`);
       assert.ok(src.includes("clearRefreshTimer"), `${label}: pembersihan timer refresh wajib ada`);
-      assert.ok(src.includes('aria-label="Segarkan"'), `${label}: label Segarkan wajib dipertahankan`);
+      assert.ok(src.includes("useRegisterHeaderSync"), `${label}: wajib mendaftarkan tombol Segarkan ke navbar`);
+      assert.ok(src.includes('refreshLabel: "Segarkan"'), `${label}: label Segarkan di navbar wajib dipertahankan`);
+      assert.ok(src.includes("formatHeaderSyncTimeWib"), `${label}: wajib memformat waktu WIB seragam saat fetch berhasil`);
       assert.ok(src.includes('aria-label="Menyinkronkan data"'), `${label}: indikator spinner ringkasan data wajib ada`);
       assert.ok(src.includes("isLatestActiveRequest()"), `${label}: penjaga race condition pada request aktif wajib ada`);
+      assert.ok(!src.includes("showRefreshTooltip"), `${label}: tombol Segarkan lama di bar filter wajib sudah dihapus`);
     }
     assert.ok(k2Src.includes("setPage(1);"), "Kluster 2: handleManualRefresh wajib mereset state page ke 1");
+  });
+
+  await t.test("1b. HeaderSyncProvider: token unik per mount & tidak menghapus kontrol halaman baru saat halaman lama unmount", async () => {
+    await withMountedDom("https://posyandu.local/", async ({ dom, container }) => {
+      function PageA() {
+        useRegisterHeaderSync({
+          buttonId: "btn-sync-page-a",
+          connectionText: "A online",
+          isLoading: false,
+          isOnline: true,
+          lastSyncTime: "10.00.00",
+          onRefresh: () => {},
+        });
+        return React.createElement("div", null, "Page A");
+      }
+
+      function PageB() {
+        useRegisterHeaderSync({
+          buttonId: "btn-sync-page-b",
+          connectionText: "B online",
+          isLoading: false,
+          isOnline: true,
+          lastSyncTime: "10.00.05",
+          onRefresh: () => {},
+        });
+        return React.createElement("div", null, "Page B");
+      }
+
+      function NonSyncPage() {
+        return React.createElement("div", null, "Non Sync Page");
+      }
+
+      const root = createRoot(container);
+      try {
+        // Mount PageA saja -> tepat 1 kontrol (btn-sync-page-a)
+        await act(async () => {
+          root.render(wrapWithNavbarSync(React.createElement(PageA)));
+        });
+        assert.ok(dom.window.document.getElementById("btn-sync-page-a"));
+        assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 1);
+
+        // Simulasikan transisi cepat: PageA dan PageB sempat mount bersamaan, lalu PageA unmount
+        await act(async () => {
+          root.render(
+            wrapWithNavbarSync(
+              React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(PageA),
+                React.createElement(PageB),
+              ),
+            ),
+          );
+        });
+        assert.ok(dom.window.document.getElementById("btn-sync-page-b"), "PageB mengambil alih slot navbar");
+        assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 1, "Maksimal 1 kontrol sinkron di navbar");
+
+        await act(async () => {
+          root.render(wrapWithNavbarSync(React.createElement(PageB)));
+        });
+        assert.ok(
+          dom.window.document.getElementById("btn-sync-page-b"),
+          "Unmount PageA tidak boleh menghapus kontrol sinkron milik PageB",
+        );
+
+        // Pindah ke halaman non-sinkron -> kontrol sinkron harus hilang
+        await act(async () => {
+          root.render(wrapWithNavbarSync(React.createElement(NonSyncPage)));
+        });
+        assert.equal(
+          dom.window.document.querySelectorAll("#test-navbar button").length,
+          0,
+          "Halaman non-sinkron tidak boleh menampilkan kontrol sinkron di navbar",
+        );
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+      }
+    });
   });
 
   for (const desk of [
@@ -309,17 +435,25 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(
-              React.createElement(
-                AppRouterContext.Provider,
-                { value: createMockRouter() },
-                React.createElement(desk.Component),
-              ),
-            );
+            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
           });
           await flushMicrotasks();
 
-          // Pindah ke Tab Arsip K2/K3 tempat tombol Segarkan berada
+          // Tab Riwayat Hari Ini juga wajib memiliki kontrol sinkron di navbar
+          const btnTodayNavbar = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement | null;
+          assert.ok(btnTodayNavbar, `${desk.name}: Tombol #${desk.buttonId} wajib tampil di navbar pada tab Riwayat Hari Ini`);
+          assert.equal(btnTodayNavbar.disabled, false, `${desk.name}: Tombol di Riwayat Hari Ini tidak boleh terkunci saat load normal`);
+          assert.ok(
+            dom.window.document.getElementById("test-navbar")?.textContent?.includes("WIB"),
+            `${desk.name}: Navbar wajib menampilkan waktu pembaruan WIB setelah fetch berhasil`,
+          );
+          assert.equal(
+            dom.window.document.querySelectorAll("#test-navbar button").length,
+            1,
+            `${desk.name}: Wajib hanya ada 1 kontrol sinkron di navbar`,
+          );
+
+          // Pindah ke Tab Arsip K2/K3 — tombol tetap 1 di navbar
           const arsipTab = Array.from(dom.window.document.querySelectorAll('[role="tab"]')).find(
             (el) => el.textContent?.trim() === desk.arsipTabLabel,
           ) as HTMLButtonElement | undefined;
@@ -333,7 +467,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           assert.ok(container.textContent?.includes("Awal"), `${desk.name}: Data awal harus tampil`);
 
           const btnSegarkan = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement | null;
-          assert.ok(btnSegarkan, `${desk.name}: Tombol #${desk.buttonId} harus tersedia`);
+          assert.ok(btnSegarkan, `${desk.name}: Tombol #${desk.buttonId} harus tersedia di navbar`);
           assert.equal(btnSegarkan.disabled, false);
 
           // Klik Segarkan saat server merespons instan (< 10 ms)
@@ -423,13 +557,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(
-              React.createElement(
-                AppRouterContext.Provider,
-                { value: createMockRouter() },
-                React.createElement(desk.Component),
-              ),
-            );
+            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
           });
           await flushMicrotasks();
 
@@ -523,13 +651,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(
-              React.createElement(
-                AppRouterContext.Provider,
-                { value: createMockRouter() },
-                React.createElement(desk.Component),
-              ),
-            );
+            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
           });
           await flushMicrotasks();
 
@@ -539,6 +661,20 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
             null,
             `${desk.name}: Tab Riwayat Hari Ini tidak menampilkan spinner manual refresh saat load normal`,
           );
+
+          // Pastikan klik Segarkan di navbar pada tab Riwayat Hari Ini juga berjalan (spin 500 ms + tidak terkunci)
+          const btnTodayRefresh = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
+          assert.ok(btnTodayRefresh, `${desk.name}: Tombol navbar harus tersedia pada tab Riwayat Hari Ini`);
+          await act(async () => {
+            btnTodayRefresh.click();
+          });
+          await flushMicrotasks();
+          assert.equal(btnTodayRefresh.disabled, true, `${desk.name}: Klik manual di Riwayat Hari Ini memicu spin 500 ms`);
+          await act(async () => {
+            await sleep(560);
+          });
+          await flushMicrotasks();
+          assert.equal(btnTodayRefresh.disabled, false, `${desk.name}: Tombol navbar kembali aktif di Riwayat Hari Ini`);
 
           // Pindah ke tab Arsip
           phase = "arsip";
@@ -652,13 +788,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(
-              React.createElement(
-                AppRouterContext.Provider,
-                { value: createMockRouter() },
-                React.createElement(desk.Component),
-              ),
-            );
+            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
           });
           await flushMicrotasks();
 

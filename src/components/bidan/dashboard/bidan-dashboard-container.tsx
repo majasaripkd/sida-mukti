@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
-import { DashboardSyncControl } from '@/components/queue/dashboard-sync-control';
+import { useRegisterHeaderSync } from '@/components/header-sync-provider';
 import { CollapsibleStatSection } from '@/components/queue/collapsible-stat-section';
 import { BidanStatCards } from './bidan-stat-cards';
 import { BidanChartsSection } from './bidan-charts-section';
@@ -207,26 +207,17 @@ export function BidanDashboardContainer({
     ? "Tersinkron dengan state backend terbaru secara real-time."
     : "Terputus — Menyambungkan ulang...";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-bidan",
+    connectionText,
+    isLoading: isSyncing,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title="Dashboard"
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-bidan"
-          connectionText={connectionText}
-          isLoading={isSyncing}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>{lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title="Dashboard">
       <div className="space-y-6 pb-8">
         {/* ─── 2. EMPAT STAT CARD UTAMA (§17.2) ─── */}
         <CollapsibleStatSection>

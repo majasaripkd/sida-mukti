@@ -11,7 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
-import { DashboardSyncControl } from "@/components/queue/dashboard-sync-control";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
@@ -399,27 +399,17 @@ export function SasaranContainer({
     ? "Tersinkron dengan data sasaran terbaru secara real-time."
     : "Terputus — Menyambungkan ulang...";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-sasaran",
+    connectionText,
+    isLoading: isSyncing || isRefreshing,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title={title}
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-sasaran"
-          connectionText={connectionText}
-          isLoading={isSyncing || isRefreshing}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title={title}>
       <div className="flex flex-col space-y-6">
         {/* ── 1. 10 Card View Sasaran Individu (Slider Interaktif) ── */}
         <SasaranSlider

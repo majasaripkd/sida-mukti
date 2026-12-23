@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   Search,
   FileSpreadsheet,
-  RefreshCw,
   Eye,
   Edit,
   ClipboardList,
@@ -27,6 +26,10 @@ import { ModalDetailSkrining } from "./modal-detail-skrining";
 import { ModalEditSkrining } from "./modal-edit-skrining";
 import { CardActions } from "@/components/ui/card-actions";
 import { TabNavigation } from "@/components/tab-navigation";
+import {
+  formatHeaderSyncTimeWib,
+  useRegisterHeaderSync,
+} from "@/components/header-sync-provider";
 import {
   OperationalCardSkeleton,
   OP_REVEAL_DELAY,
@@ -201,7 +204,8 @@ export function RiwayatSkriningKluster3Container({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [showRefreshTooltip, setShowRefreshTooltip] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [showExportTooltip, setShowExportTooltip] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -277,11 +281,19 @@ export function RiwayatSkriningKluster3Container({
 
   useEffect(() => {
     isMountedRef.current = true;
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const handleOnlineStatus = () => setIsOnline(true);
+    const handleOfflineStatus = () => setIsOnline(false);
+    window.addEventListener("online", handleOnlineStatus);
+    window.addEventListener("offline", handleOfflineStatus);
+
     return () => {
       isMountedRef.current = false;
       clearRefreshTimer();
       safeAbortController(abortControllerRef.current);
       abortControllerRef.current = null;
+      window.removeEventListener("online", handleOnlineStatus);
+      window.removeEventListener("offline", handleOfflineStatus);
     };
   }, [clearRefreshTimer]);
 
@@ -408,11 +420,14 @@ export function RiwayatSkriningKluster3Container({
         setTotal(data.total);
         setHasMore(data.hasMore);
         setErrorMessage(null);
+        setIsOnline(true);
+        setLastSyncTime(formatHeaderSyncTimeWib());
         consecutiveSilentErrorsRef.current = 0;
       } catch (err: unknown) {
         if (!isLatestActiveRequest() || isAbortError(err)) {
           return;
         }
+        setIsOnline(false);
         if (isSilent) {
           consecutiveSilentErrorsRef.current += 1;
           return;
@@ -474,6 +489,20 @@ export function RiwayatSkriningKluster3Container({
     pageRef.current = 1;
     void fetchData(1, false, true);
   }, [fetchData]);
+
+  useRegisterHeaderSync({
+    buttonId: "btn-segarkan-k3",
+    connectionText: !isOnline
+      ? "Terputus — Menyambungkan ulang..."
+      : activeTab === "riwayat-hari-ini"
+        ? "Tersinkron dengan data riwayat skrining Kluster 3 terbaru secara real-time."
+        : "Tersinkron dengan data arsip skrining Kluster 3 terbaru.",
+    isLoading: isRefreshing,
+    isOnline,
+    lastSyncTime,
+    refreshLabel: "Segarkan",
+    onRefresh: handleManualRefresh,
+  });
 
   // Trigger fetch saat tab/filter berubah
   useEffect(() => {
@@ -688,7 +717,7 @@ export function RiwayatSkriningKluster3Container({
       >
         {activeTab === "arsip-k3" ? (
           <>
-            {/* Baris 1: Kolom Pencarian & Tombol Aksi (Segarkan & Ekspor Excel) */}
+            {/* Baris 1: Kolom Pencarian & Tombol Ekspor Excel */}
             <div className="flex items-center gap-2 sm:gap-2.5">
               {/* Kolom Pencarian (Tetap Rata Kiri) */}
               <div className="relative flex-1 min-w-0">
@@ -724,39 +753,6 @@ export function RiwayatSkriningKluster3Container({
                   >
                     <X size={13} aria-hidden="true" />
                   </button>
-                )}
-              </div>
-
-              {/* Tombol Segarkan (Outline Icon Button + Tooltip) */}
-              <div className="relative inline-flex shrink-0">
-                <Button
-                  type="button"
-                  id="btn-segarkan-k3"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setShowRefreshTooltip(false);
-                    handleManualRefresh();
-                  }}
-                  disabled={isRefreshing}
-                  onMouseEnter={() => setShowRefreshTooltip(true)}
-                  onMouseLeave={() => setShowRefreshTooltip(false)}
-                  onFocus={() => setShowRefreshTooltip(true)}
-                  onBlur={() => setShowRefreshTooltip(false)}
-                  onTouchStart={() => setShowRefreshTooltip((prev) => !prev)}
-                  aria-label="Segarkan"
-                  className="h-9 w-9 p-0 flex items-center justify-center rounded-lg border-input text-foreground hover:bg-muted focus-visible:ring-emerald-500"
-                >
-                  <RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
-                </Button>
-                {showRefreshTooltip && (
-                  <div
-                    role="tooltip"
-                    className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 z-50 mb-1.5 whitespace-nowrap rounded-md bg-gray-800 px-2 py-1 text-xs font-medium text-white shadow-lg animate-in fade-in zoom-in-95 duration-150"
-                  >
-                    Segarkan
-                    <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-800" />
-                  </div>
                 )}
               </div>
 

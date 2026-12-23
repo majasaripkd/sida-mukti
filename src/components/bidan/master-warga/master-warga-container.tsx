@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { MenuPage } from "@/components/menu-page";
-import { DashboardSyncControl } from "@/components/queue/dashboard-sync-control";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { AreaPengelolaan } from "./area-pengelolaan";
 import { WargaCardsSection } from "./warga-cards-section";
 import { TambahWargaModal } from "./tambah-warga-modal";
@@ -354,27 +354,17 @@ export function MasterWargaContainer({
     ? "Tersinkron dengan data master warga terbaru secara real-time."
     : "Terputus — Menyambungkan ulang...";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-master-warga",
+    connectionText,
+    isLoading: isSyncing || isRefreshing,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title={title}
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-master-warga"
-          connectionText={connectionText}
-          isLoading={isSyncing || isRefreshing}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title={title}>
       <div className="flex flex-col space-y-6">
         {/* ── 1. Area Pengelolaan Data Warga (§4.1, §5.1, §5.2) ── */}
         <AreaPengelolaan

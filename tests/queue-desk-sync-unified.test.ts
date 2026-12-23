@@ -112,10 +112,18 @@ test("Queue Desk Panel & Dashboard Unified Sync Test Suite", async (t) => {
         `${klusterName} wajib menginkrementasi manualSyncTrigger di handleManualRefresh`
       );
 
-      // Koneksi ke DashboardSyncControl
+      // Koneksi ke navbar melalui useRegisterHeaderSync
       assert.ok(
-        code.includes("onRefresh={handleManualRefresh}"),
-        `${klusterName} wajib meneruskan handleManualRefresh ke onRefresh DashboardSyncControl`
+        code.includes("useRegisterHeaderSync"),
+        `${klusterName} wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync`
+      );
+      assert.ok(
+        code.includes("onRefresh: handleManualRefresh"),
+        `${klusterName} wajib meneruskan handleManualRefresh ke onRefresh useRegisterHeaderSync`
+      );
+      assert.ok(
+        !code.includes("titleSuffix="),
+        `${klusterName} tidak boleh lagi memakai titleSuffix di MenuPage`
       );
 
       // Penerusan prop ke QueueDeskPanel

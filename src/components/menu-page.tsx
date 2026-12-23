@@ -1,43 +1,30 @@
 import type { ReactNode } from "react";
-import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 
 interface MenuPageProps {
   children?: ReactNode;
   title: ReactNode;
+  /** @deprecated Kontrol sinkronisasi telah dipindahkan ke navbar (TopHeader). */
   titleSuffix?: ReactNode;
 }
 
 /**
- * MenuPage — Stage 1 kemunculan bertahap modul operasional
+ * MenuPage — Pembungkus halaman operasional seluruh modul.
  *
- * Pembungkus terluar membiarkan bagian di dalamnya (judul/tabs -> statistik -> kontrol -> konten)
- * muncul bertahap dari atas ke bawah tanpa animasi blok ganda.
+ * Judul halaman disembunyikan secara visual (`sr-only`) tanpa memakan ruang sedikit pun
+ * sementara aksesibilitas screen reader tetap terjaga lewat `aria-labelledby="page-title"`.
+ * Slot `#dashboard-header-toggle-portal` otomatis tersembunyi saat kosong (`empty:hidden`)
+ * sehingga halaman non-Dashboard tidak menyisakan baris atau celah kosong di atas konten.
  */
-export function MenuPage({ children, title, titleSuffix }: Readonly<MenuPageProps>) {
+export function MenuPage({ children, title }: Readonly<MenuPageProps>) {
   return (
-    <section aria-labelledby="page-title" className="space-y-6">
-      {titleSuffix ? (
-        <div
-          className="op-reveal flex items-center justify-between gap-2 sm:gap-4"
-          style={revealStyle(OP_REVEAL_DELAY.header)}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 id="page-title" className="text-2xl font-semibold tracking-tight shrink-0 whitespace-nowrap">
-              {title}
-            </h1>
-            {titleSuffix}
-          </div>
-          <div id="dashboard-header-toggle-portal" className="flex items-center shrink-0" />
-        </div>
-      ) : (
-        <h1
-          id="page-title"
-          className="op-reveal text-2xl font-semibold tracking-tight shrink-0 whitespace-nowrap"
-          style={revealStyle(OP_REVEAL_DELAY.header)}
-        >
-          {title}
-        </h1>
-      )}
+    <section aria-labelledby="page-title">
+      <h1 id="page-title" className="sr-only">
+        {title}
+      </h1>
+      <div
+        id="dashboard-header-toggle-portal"
+        className="mb-3 flex items-center justify-end gap-2 empty:hidden"
+      />
       {children}
     </section>
   );

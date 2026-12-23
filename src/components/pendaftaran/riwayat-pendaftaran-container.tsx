@@ -4,7 +4,6 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { createPortal } from "react-dom";
 import {
   Printer,
-  RefreshCw,
   Search,
   Eye,
   PhoneCall,
@@ -51,6 +50,10 @@ export function NikSementaraBadge({ className }: { className?: string } = {}) {
 }
 
 import { TabNavigation, type TabNavigationItem } from "@/components/tab-navigation";
+import {
+  formatHeaderSyncTimeWib,
+  useRegisterHeaderSync,
+} from "@/components/header-sync-provider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
@@ -577,6 +580,8 @@ export function RiwayatPendaftaranContainer({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isArchiveLoading, setIsArchiveLoading] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [errorToast, setErrorToast] = useState<{
     id: number;
     message: string;
@@ -841,12 +846,18 @@ export function RiwayatPendaftaranContainer({
         backoffRef.current = POLLING_INTERVAL_MS;
         forceNotifyOnOnlineRef.current = false;
         if (activeTabRef.current !== "arsip-pendaftaran") {
+          setIsOnline(true);
+          setLastSyncTime(formatHeaderSyncTimeWib());
           lastPollErrorKeyRef.current = null;
           dismissErrorToast();
         }
       } catch (err) {
         if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
+        }
+
+        if (activeTabRef.current !== "arsip-pendaftaran") {
+          setIsOnline(false);
         }
 
         consecutiveErrorCountRef.current += 1;
@@ -944,6 +955,8 @@ export function RiwayatPendaftaranContainer({
         // Hanya request sequence terbaru yang diizinkan memperbarui state
         if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
           setArchiveQueues(dataArchive);
+          setIsOnline(true);
+          setLastSyncTime(formatHeaderSyncTimeWib());
           forceNotifyOnOnlineRef.current = false;
           lastPollErrorKeyRef.current = null;
           dismissErrorToast();
@@ -954,6 +967,7 @@ export function RiwayatPendaftaranContainer({
           return;
         }
         if (currentRequestId === archiveRequestIdRef.current) {
+          setIsOnline(false);
           const resolvedError = resolveHistoryClientError(
             err,
             RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_ARCHIVE,
@@ -1044,6 +1058,7 @@ export function RiwayatPendaftaranContainer({
 
     const handleOnline = () => {
       if (!isMountedRef.current) return;
+      setIsOnline(true);
       consecutiveErrorCountRef.current = 0;
       backoffRef.current = POLLING_INTERVAL_MS;
       lastPollErrorKeyRef.current = null;
@@ -1056,8 +1071,15 @@ export function RiwayatPendaftaranContainer({
       });
     };
 
+    const handleOffline = () => {
+      if (!isMountedRef.current) return;
+      setIsOnline(false);
+    };
+
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
 
     return () => {
       isMountedRef.current = false;
@@ -1067,6 +1089,7 @@ export function RiwayatPendaftaranContainer({
       inFlightDataRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
     };
   }, [fetchData]);
 
@@ -1293,14 +1316,37 @@ export function RiwayatPendaftaranContainer({
     setViewDetailModalOpen(true);
   }
 
-  // Handler manual muat ulang
-  const handleManualRefresh = () => {
+  // Handler manual muat ulang (terdaftar tunggal di navbar TopHeader)
+  const handleManualRefresh = useCallback(() => {
     if (activeTab === "arsip-pendaftaran") {
       void fetchArchiveData(true);
     } else {
       void fetchData(true);
     }
-  };
+  }, [activeTab, fetchArchiveData, fetchData]);
+
+  const headerSyncButtonId =
+    activeTab === "arsip-pendaftaran"
+      ? "btn-refresh-riwayat-pendaftaran-arsip"
+      : activeTab === "antrean-dilewati"
+        ? "btn-refresh-riwayat-pendaftaran-dilewati"
+        : "btn-refresh-riwayat-pendaftaran";
+
+  const headerSyncConnectionText = !isOnline
+    ? "Terputus — Menyambungkan ulang..."
+    : activeTab === "arsip-pendaftaran"
+      ? "Tersinkron dengan data arsip pendaftaran terbaru."
+      : "Tersinkron dengan data riwayat pendaftaran terbaru secara real-time.";
+
+  useRegisterHeaderSync({
+    buttonId: headerSyncButtonId,
+    connectionText: headerSyncConnectionText,
+    isLoading: isRefreshing,
+    isOnline,
+    lastSyncTime,
+    refreshLabel: isRefreshing ? "Menyinkronkan data" : "Muat ulang data",
+    onRefresh: handleManualRefresh,
+  });
 
   // Cek apakah filter arsip sedang aktif
   const hasActiveArsipFilters = Boolean(
@@ -1346,7 +1392,7 @@ export function RiwayatPendaftaranContainer({
         style={revealStyle(OP_REVEAL_DELAY.banner)}
         className="op-reveal flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-4 shadow-xs"
       >
-        {/* Baris 1: Pencarian, Filter Status Antrean Hari Ini/Dilewati, dan Tombol Muat Ulang */}
+        {/* Baris 1: Pencarian dan Filter Status / Periode */}
         <div
           className={`flex ${activeTab === "arsip-pendaftaran"
             ? "flex-wrap items-center gap-2"
@@ -1355,55 +1401,30 @@ export function RiwayatPendaftaranContainer({
         >
           {activeTab === "arsip-pendaftaran" ? (
             <>
-              {/* Kolom Pencarian dan Tombol Sinkron Bersanding Berdampingan dalam Satu Baris Penuh */}
-              <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
-                <div className="relative flex-1 min-w-0">
-                  <Search
-                    size={14}
-                    className="pointer-events-none absolute left-2 sm:left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari No.antrean, nama warga, NIK, atau No.KK"
-                    className={`flex h-8 w-full rounded-md border border-input bg-background pl-7 sm:pl-8 py-1 text-xs placeholder:text-[11px] sm:placeholder:text-xs text-foreground placeholder:text-muted-foreground text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden ${searchQuery.length > 0 ? "pr-7 sm:pr-8" : "pr-3 sm:pr-8"
-                      }`}
-                  />
-                  {searchQuery.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      aria-label="Hapus pencarian"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Tombol Muat Ulang Sejajar di Kanan Kolom Input Pencarian (Tab Arsip Pendaftaran) */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleManualRefresh}
-                  disabled={isRefreshing || isArchiveLoading}
-                  className="h-8 w-8 p-0 shrink-0 flex items-center justify-center"
-                  title={isRefreshing || isArchiveLoading ? "Menyinkronkan…" : "Muat Ulang"}
-                  aria-label={
-                    isRefreshing || isArchiveLoading
-                      ? "Menyinkronkan data"
-                      : "Muat ulang data"
-                  }
-                >
-                  <RefreshCw
-                    size={13}
-                    className={
-                      isRefreshing || isArchiveLoading ? "animate-spin" : ""
-                    }
-                  />
-                </Button>
+              {/* Kolom Pencarian Arsip Pendaftaran */}
+              <div className="relative w-full sm:w-auto sm:flex-1 min-w-0">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-2 sm:left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari No.antrean, nama warga, NIK, atau No.KK"
+                  className={`flex h-8 w-full rounded-md border border-input bg-background pl-7 sm:pl-8 py-1 text-xs placeholder:text-[11px] sm:placeholder:text-xs text-foreground placeholder:text-muted-foreground text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden ${searchQuery.length > 0 ? "pr-7 sm:pr-8" : "pr-3 sm:pr-8"
+                    }`}
+                />
+                {searchQuery.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label="Hapus pencarian"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
               </div>
 
               {/* 1. Dropdown Filter Periode baru (MTD / YTD / Semua) */}
@@ -1493,7 +1514,7 @@ export function RiwayatPendaftaranContainer({
                 )}
               </div>
 
-              {/* Filter Status & Tombol Muat Ulang Sejajar di Kanan Kolom Filter Status (Tab Antrean Hari Ini & Dilewati) */}
+              {/* Filter Status & Kontrol Pengurutan (Tab Antrean Hari Ini & Dilewati) */}
               <div className="flex items-center gap-2 shrink-0">
                 <div className="group relative w-36 sm:w-44 min-w-0">
                   <Filter
@@ -1524,29 +1545,7 @@ export function RiwayatPendaftaranContainer({
                   </select>
                 </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleManualRefresh}
-                  disabled={isRefreshing || isArchiveLoading}
-                  className="h-8 w-8 p-0 shrink-0 flex items-center justify-center"
-                  title={isRefreshing || isArchiveLoading ? "Menyinkronkan…" : "Muat Ulang"}
-                  aria-label={
-                    isRefreshing || isArchiveLoading
-                      ? "Menyinkronkan data"
-                      : "Muat ulang data"
-                  }
-                >
-                  <RefreshCw
-                    size={13}
-                    className={
-                      isRefreshing || isArchiveLoading ? "animate-spin" : ""
-                    }
-                  />
-                </Button>
-
-                {/* Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7) - Di sebelah kanan tombol Muat Ulang */}
+                {/* Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7) */}
                 {(activeTab === "antrean-hari-ini" || activeTab === "antrean-dilewati") && (
                   <div className="group relative w-36 sm:w-44 min-w-0 shrink-0">
                     <ArrowUpDown

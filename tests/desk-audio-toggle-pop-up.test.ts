@@ -117,55 +117,61 @@ test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite"
     );
   });
 
-  await t.test("3. QueueDashboardSync — Area judul Dashboard rapi dan proporsional tanpa tombol lama", () => {
+  await t.test("3. QueueDashboardSync — Kontrol sinkronisasi pindah ke navbar tanpa tombol Audio Meja lama", () => {
     const queueDashboardCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/queue-dashboard-sync.tsx"),
       "utf-8"
     );
 
-    // Pastikan tombol Audio Meja lama tidak lagi berada di titleSuffix Dashboard
+    // Pastikan tombol Audio Meja lama tidak lagi berada di Dashboard
     assert.ok(
       !queueDashboardCode.includes("btn-desk-audio-toggle"),
-      "Tombol Audio Meja tidak boleh berada di header title Dashboard queue-dashboard-sync.tsx",
+      "Tombol Audio Meja tidak boleh berada di header Dashboard queue-dashboard-sync.tsx",
     );
     assert.ok(
       !queueDashboardCode.includes("Audio Meja: Aktif"),
       "Teks inline 'Audio Meja: Aktif' tidak boleh ada di header Dashboard",
     );
 
-    // Pastikan DashboardSyncControl dipasang langsung ke titleSuffix tanpa div pembungkus yang aneh
+    // Pastikan sinkronisasi didaftarkan ke navbar via useRegisterHeaderSync tanpa titleSuffix
     assert.ok(
-      queueDashboardCode.includes("titleSuffix={\n        <DashboardSyncControl"),
-      "titleSuffix wajib langsung merender DashboardSyncControl secara bersih dan proporsional",
+      queueDashboardCode.includes("useRegisterHeaderSync"),
+      "QueueDashboardSync wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync",
+    );
+    assert.ok(
+      !queueDashboardCode.includes("titleSuffix="),
+      "QueueDashboardSync tidak boleh lagi memakai titleSuffix",
     );
 
-    // Verifikasi rendering MenuPage dengan DashboardSyncControl
+    // Verifikasi rendering MenuPage (judul sr-only) dan DashboardSyncControl varian navbar
     const menuPageMarkup = renderToStaticMarkup(
       React.createElement(
         MenuPage,
-        {
-          title: "Dashboard",
-          titleSuffix: React.createElement(DashboardSyncControl, {
-            buttonId: "btn-manual-sync",
-            connectionText: "Tersinkron dengan state backend terbaru secara real-time.",
-            isLoading: false,
-            isOnline: true,
-            isReconnecting: false,
-            onRefresh: () => {},
-            suffixText: "• Diperbarui: 19.30.00 WIB",
-          }),
-        },
+        { title: "Dashboard" },
         React.createElement("div", null, "Dashboard Content")
       )
     );
+    const syncMarkup = renderToStaticMarkup(
+      React.createElement(DashboardSyncControl, {
+        variant: "navbar",
+        buttonId: "btn-manual-sync",
+        connectionText: "Tersinkron dengan state backend terbaru secara real-time.",
+        isLoading: false,
+        isOnline: true,
+        isReconnecting: false,
+        onRefresh: () => {},
+        suffixText: "• Diperbarui: 19.30.00 WIB",
+      })
+    );
 
-    assert.ok(menuPageMarkup.includes("Dashboard"), "Judul Dashboard harus dirender");
-    assert.ok(menuPageMarkup.includes("bg-emerald-500"), "Titik status indikator hijau harus muncul");
-    assert.ok(menuPageMarkup.includes('id="btn-manual-sync"'), "Tombol sinkronisasi manual harus muncul");
-    assert.ok(menuPageMarkup.includes("• Diperbarui: 19.30.00 WIB"), "Waktu pembaruan harus sejajar");
+    assert.ok(menuPageMarkup.includes("sr-only"), "Judul Dashboard harus disembunyikan secara visual (sr-only)");
+    assert.ok(menuPageMarkup.includes("Dashboard"), "Judul Dashboard tetap tersedia untuk screen reader");
+    assert.ok(syncMarkup.includes("bg-emerald-500"), "Titik status indikator hijau harus muncul");
+    assert.ok(syncMarkup.includes('id="btn-manual-sync"'), "Tombol sinkronisasi manual harus muncul");
+    assert.ok(syncMarkup.includes("• Diperbarui: 19.30.00 WIB"), "Waktu pembaruan harus sejajar");
     assert.ok(
-      menuPageMarkup.includes("flex items-center gap-2.5 min-w-0"),
-      "Semua elemen header Dashboard harus berada dalam satu baris fleksibel proporsional (gap-2.5)",
+      syncMarkup.includes("flex items-center gap-1.5 sm:gap-2 shrink-0"),
+      "Semua elemen kontrol sinkronisasi navbar harus berada dalam satu baris fleksibel ringkas",
     );
   });
 

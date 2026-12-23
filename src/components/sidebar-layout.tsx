@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { TopHeader } from "./top-header";
+import { HeaderSyncProvider } from "./header-sync-provider";
 import { useKeyboardDetector } from "@/hooks/use-keyboard-detector";
 
 export interface SidebarNavigationIndicator {
@@ -827,20 +828,22 @@ export function SidebarLayout({
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <div className="flex flex-1 flex-col min-w-0">
-        <TopHeader title={title} />
+      <HeaderSyncProvider>
+        <div className="flex flex-1 flex-col min-w-0">
+          <TopHeader title={title} />
 
-        <div className="relative flex-1 flex flex-col min-w-0">
-          {/* key={pathname} ensures re-mount and clean top-to-bottom reveal on route change */}
-          <main
-            ref={mainRef}
-            key={pathname}
-            className="flex-1 p-4 md:p-8 pb-24 md:pb-8 overflow-x-clip"
-          >
-            {children}
-          </main>
+          <div className="relative flex-1 flex flex-col min-w-0">
+            {/* key={pathname} ensures re-mount and clean top-to-bottom reveal on route change */}
+            <main
+              ref={mainRef}
+              key={pathname}
+              className="flex-1 p-4 md:p-8 pb-24 md:pb-8 overflow-x-clip"
+            >
+              {children}
+            </main>
+          </div>
         </div>
-      </div>
+      </HeaderSyncProvider>
 
       {/* MOBILE / TABLET BOTTOM NAVIGATION */}
       {/* Hide on desktop (md:hidden). Hide if keyboard is open to prevent covering forms. */}

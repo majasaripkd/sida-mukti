@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
-import { DashboardSyncControl } from "@/components/queue/dashboard-sync-control";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { ModalSnapshotBelumTersedia } from "@/components/laporan/modal-snapshot-belum-tersedia";
 import { Button } from "@/components/ui/button";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
@@ -1200,27 +1200,17 @@ export function LaporanContainer({
     return { text: formatNumberId(val), isBlank: false };
   };
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-laporan",
+    connectionText,
+    isLoading: isLoadingPreview || isLoadingYears || isCheckingSnapshot,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title={title}
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-laporan"
-          connectionText={connectionText}
-          isLoading={isLoadingPreview || isLoadingYears || isCheckingSnapshot}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title={title}>
       <div className="flex flex-col space-y-5">
         {/* ── 1. Pemilih Jenis Laporan ── */}
         <div

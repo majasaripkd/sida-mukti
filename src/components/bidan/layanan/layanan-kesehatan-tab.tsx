@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { HeartPulse, RefreshCw } from "lucide-react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { HeartPulse } from "lucide-react";
+import {
+  formatHeaderSyncTimeWib,
+  useRegisterHeaderSync,
+} from "@/components/header-sync-provider";
 import { LayananKesehatanCard } from "./layanan-kesehatan-card";
 import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 import { LayananKesehatanEditModal } from "./layanan-kesehatan-edit-modal";
@@ -56,6 +60,10 @@ const DEFAULT_SERVICES: layanan_kesehatan[] = [
 export function LayananKesehatanTab() {
   const [items, setItems] = useState<layanan_kesehatan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [lastSyncTime, setLastSyncTime] = useState("");
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [editingItem, setEditingItem] = useState<layanan_kesehatan | null>(null);
   const [activeDraftValues, setActiveDraftValues] = useState<{
     judul_layanan: string;
@@ -71,10 +79,35 @@ export function LayananKesehatanTab() {
   const { draftsMap, getDraft, saveDraft, clearDraft, refreshDrafts } =
     useLayananDrafts("bidan");
 
-  // Fetch data dari API
-  const fetchLayanan = useCallback(async (signal?: AbortSignal) => {
+  // Sinkronisasi status online/offline browser
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  // Fetch data dari API (quiet=true untuk refresh manual agar kartu tidak berubah menjadi skeleton)
+  const fetchLayanan = useCallback(async (quiet = false, externalSignal?: AbortSignal) => {
+    let localController: AbortController | null = null;
+    if (!externalSignal) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      localController = new AbortController();
+      abortControllerRef.current = localController;
+    }
+    const signal = externalSignal ?? localController?.signal;
+
     try {
-      setIsLoading(true);
+      if (quiet) setIsRefreshing(true);
+      else setIsLoading(true);
+
       const res = await fetchClient("/api/bidan/layanan/kesehatan", {
         cache: "no-store",
         retries: 1,
@@ -83,27 +116,59 @@ export function LayananKesehatanTab() {
         errorContext: "bidan/layanan/kesehatan-list",
       });
       const data = await readJsonSafely<{ success?: boolean; data?: layanan_kesehatan[] }>(res);
-      if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
+      if (signal?.aborted) return;
+
+      if (res.ok && data?.success && Array.isArray(data.data) && data.data.length > 0) {
         setItems(data.data);
+        setIsOnline(true);
+        setLastSyncTime(formatHeaderSyncTimeWib());
       } else {
-        setItems(DEFAULT_SERVICES);
+        setIsOnline(false);
+        setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
       }
     } catch (e) {
-      if (isAbortError(e)) return;
+      if (isAbortError(e) || signal?.aborted) return;
       console.warn("Failed to fetch layanan kesehatan:", e);
+      setIsOnline(false);
       setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
     } finally {
+      if (localController && abortControllerRef.current === localController) {
+        abortControllerRef.current = null;
+      }
       if (!signal?.aborted) {
         setIsLoading(false);
+        setIsRefreshing(false);
       }
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchLayanan(controller.signal);
-    return () => controller.abort();
+    void fetchLayanan(false, controller.signal);
+    return () => {
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [fetchLayanan]);
+
+  const handleManualRefresh = useCallback(() => {
+    void fetchLayanan(true);
+  }, [fetchLayanan]);
+
+  useRegisterHeaderSync({
+    buttonId: "btn-refresh-layanan-kesehatan",
+    connectionText: isOnline
+      ? "Tersinkron dengan data layanan kesehatan terbaru."
+      : "Terputus — Periksa koneksi internet Anda.",
+    isLoading: isRefreshing,
+    isOnline,
+    lastSyncTime,
+    refreshLabel: "Segarkan",
+    onRefresh: handleManualRefresh,
+  });
 
   // Handle Klik Edit pada Card (§2.2, §2.8)
   const handleEditClick = (item: layanan_kesehatan) => {
@@ -254,32 +319,15 @@ export function LayananKesehatanTab() {
       {/* Top Banner Info Layanan Kesehatan */}
       <div
         style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
+        className="op-reveal flex flex-row items-center gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
       >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <HeartPulse className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
-              Layanan Kesehatan Posyandu
-            </h2>
-          </div>
+        <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <HeartPulse className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void fetchLayanan()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground transition-all duration-200 cursor-pointer shrink-0"
-            disabled={isLoading}
-            aria-label="Segarkan data layanan"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`}
-            />
-            <span className="whitespace-nowrap">Segarkan</span>
-          </button>
+        <div className="min-w-0">
+          <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
+            Layanan Kesehatan Posyandu
+          </h2>
         </div>
       </div>
 

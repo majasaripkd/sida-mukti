@@ -1,8 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Image as ImageIcon, RefreshCw, AlertCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Image as ImageIcon, AlertCircle } from "lucide-react";
+import {
+  formatHeaderSyncTimeWib,
+  useRegisterHeaderSync,
+} from "@/components/header-sync-provider";
 import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { DokumentasiCard } from "./dokumentasi-card";
 import { DokumentasiWarningModal } from "./dokumentasi-warning-modal";
@@ -65,6 +68,9 @@ export function DokumentasiTab() {
   const [items, setItems] = useState<dokumentasi_beranda[]>(DEFAULT_SLOTS);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [lastSyncTime, setLastSyncTime] = useState("");
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Modal states
@@ -72,8 +78,31 @@ export function DokumentasiTab() {
   const [warningModalMessage, setWarningModalMessage] = useState<string>(ERROR_DOKUMENTASI_SIZE);
   const [successModalOpen, setSuccessModalOpen] = useState(false);
 
+  // Sinkronisasi status online/offline browser
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
   // Mengambil data 3 slot dokumentasi dari backend API
-  const fetchDokumentasi = useCallback(async (quiet = false, signal?: AbortSignal) => {
+  const fetchDokumentasi = useCallback(async (quiet = false, externalSignal?: AbortSignal) => {
+    let localController: AbortController | null = null;
+    if (!externalSignal) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      localController = new AbortController();
+      abortControllerRef.current = localController;
+    }
+    const signal = externalSignal ?? localController?.signal;
+
     try {
       if (!quiet) setIsLoading(true);
       else setIsRefreshing(true);
@@ -92,19 +121,24 @@ export function DokumentasiTab() {
         error?: string;
         message?: string;
       }>(res);
+      if (signal?.aborted) return;
 
-      if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
+      if (res.ok && json?.success && Array.isArray(json.data) && json.data.length > 0) {
         // Pastikan terurut berdasarkan slot_urutan 1, 2, 3 (§23.3)
         const sorted = [...json.data].sort((a, b) => a.slot_urutan - b.slot_urutan);
         setItems(sorted);
+        setIsOnline(true);
+        setLastSyncTime(formatHeaderSyncTimeWib());
       } else {
+        setIsOnline(false);
         setErrorMessage(
           extractResponseErrorMessage(json, "Gagal memuat dokumentasi beranda."),
         );
       }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || signal?.aborted) return;
       console.error("Error fetching dokumentasi:", err);
+      setIsOnline(false);
       setErrorMessage(
         getFriendlyErrorMessage(
           err,
@@ -113,6 +147,9 @@ export function DokumentasiTab() {
         ),
       );
     } finally {
+      if (localController && abortControllerRef.current === localController) {
+        abortControllerRef.current = null;
+      }
       if (!signal?.aborted) {
         setIsLoading(false);
         setIsRefreshing(false);
@@ -123,8 +160,30 @@ export function DokumentasiTab() {
   useEffect(() => {
     const controller = new AbortController();
     void fetchDokumentasi(false, controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [fetchDokumentasi]);
+
+  const handleManualRefresh = useCallback(() => {
+    void fetchDokumentasi(true);
+  }, [fetchDokumentasi]);
+
+  useRegisterHeaderSync({
+    buttonId: "btn-refresh-dokumentasi",
+    connectionText: isOnline
+      ? "Tersinkron dengan data dokumentasi terbaru."
+      : "Terputus — Periksa koneksi internet Anda.",
+    isLoading: isRefreshing,
+    isOnline,
+    lastSyncTime,
+    refreshLabel: "Segarkan",
+    onRefresh: handleManualRefresh,
+  });
 
   // Handler peringatan file (misal melebihi 1 MB) -> tampilkan pop-up §4.6
   const handleWarningSize = (message = ERROR_DOKUMENTASI_SIZE) => {
@@ -211,33 +270,16 @@ export function DokumentasiTab() {
       {/* Header Info Panel */}
       <div
         style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-row items-center justify-between gap-2.5 sm:gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
+        className="op-reveal flex flex-row items-center gap-2.5 sm:gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
       >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 shadow-inner shrink-0">
-            <ImageIcon className="h-4.5 w-4.5 sm:h-5 sm:w-5 stroke-[1.75]" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm md:text-base font-bold text-gray-900 leading-tight whitespace-nowrap">
-              Dokumentasi
-            </h2>
-          </div>
+        <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 shadow-inner shrink-0">
+          <ImageIcon className="h-4.5 w-4.5 sm:h-5 sm:w-5 stroke-[1.75]" />
         </div>
-
-        <Button
-          id="btn-refresh-dokumentasi"
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => fetchDokumentasi(true)}
-          disabled={isLoading || isRefreshing}
-          className="h-8 sm:h-9 px-2.5 sm:px-3 text-xs gap-1.5 border-gray-200 hover:border-emerald-300 hover:bg-emerald-50/50 shrink-0 cursor-pointer"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-emerald-600" : "text-gray-500"}`}
-          />
-          <span className="whitespace-nowrap">Segarkan</span>
-        </Button>
+        <div className="min-w-0">
+          <h2 className="text-xs sm:text-sm md:text-base font-bold text-gray-900 leading-tight whitespace-nowrap">
+            Dokumentasi
+          </h2>
+        </div>
       </div>
 
       {/* Banner Error (jika ada) */}

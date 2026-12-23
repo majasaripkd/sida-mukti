@@ -61,6 +61,7 @@ test("Bidan Dashboard Mobile UI Adjustments Test Suite", async (t) => {
 
     const markup = renderToStaticMarkup(
       React.createElement(DashboardSyncControl, {
+        variant: "navbar",
         buttonId: "btn-manual-sync-bidan",
         connectionText: "Tersinkron dengan state backend terbaru secara real-time.",
         isLoading: false,

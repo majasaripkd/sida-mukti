@@ -3,6 +3,7 @@
 import { useCallback, useEffect } from "react";
 
 import { MenuPage } from "@/components/menu-page";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { type QueueDashboardSynchronizationSnapshot } from "@/types/queue";
 import { PendaftaranStatCards } from "@/components/pendaftaran/pendaftaran-stat-cards";
 import { KartuRincianAntrean } from "@/components/pendaftaran/kartu-rincian-antrean";
@@ -11,7 +12,6 @@ import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
 import { CollapsibleStatSection } from "./collapsible-stat-section";
-import { DashboardSyncControl } from "./dashboard-sync-control";
 import { useVersionedPolling } from "./use-versioned-polling";
 import { usePendaftaranSync } from "@/components/pendaftaran/pendaftaran-sync-provider";
 import { fetchClient } from "@/lib/fetch-client";
@@ -69,28 +69,18 @@ export function QueueDashboardSync() {
       ? "Menyambungkan ulang dan merekonsiliasi state backend…"
       : "Tersinkron dengan state backend terbaru secara real-time.";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync",
+    connectionText,
+    isLoading,
+    isOnline,
+    isReconnecting,
+    lastSyncTime,
+    onRefresh: refresh,
+  });
+
   return (
-    <MenuPage
-      title="Dashboard"
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync"
-          connectionText={connectionText}
-          isLoading={isLoading}
-          isOnline={isOnline}
-          isReconnecting={isReconnecting}
-          onRefresh={refresh}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title="Dashboard">
       <div className="space-y-6">
         {error && !data ? (
           <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive" role="alert">

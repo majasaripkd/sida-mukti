@@ -103,19 +103,25 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       })
     );
 
-    assert.ok(html.includes(">Warga Belum Skrining<"), "Judul halaman wajib 'Warga Belum Skrining'");
+    assert.ok(html.includes(">Warga Belum Skrining<"), "Judul halaman wajib tetap tersedia (sr-only) sebagai 'Warga Belum Skrining'");
+    assert.ok(html.includes("sr-only"), "Judul halaman wajib disembunyikan secara visual menggunakan sr-only");
     assert.ok(
       html.includes("Daftar Warga Belum Melakukan Skrining"),
       "Subjudul lengkap wajib tetap dipertahankan di dalam konten"
     );
     assert.ok(html.includes("Siti Aminah"), "Wajib menampilkan data warga belum skrining");
     assert.ok(
-      html.includes('id="btn-manual-sync-warga-belum-skrining"'),
-      "Wajib menampilkan tombol sinkronisasi manual"
+      !html.includes('id="btn-manual-sync-warga-belum-skrining"'),
+      "Tombol sinkronisasi manual tidak boleh lagi dirender di body halaman"
     );
 
     const src = readRepoFile(
       "src/components/bidan/master-warga/warga-belum-skrining-container.tsx"
+    );
+    assert.ok(src.includes("useRegisterHeaderSync"), "Wajib mendaftarkan tombol sinkronisasi ke navbar");
+    assert.ok(
+      src.includes("btn-manual-sync-warga-belum-skrining"),
+      "Wajib menjaga ID tombol sinkronisasi 'btn-manual-sync-warga-belum-skrining'"
     );
     assert.ok(src.includes("/api/bidan/dashboard"), "Wajib melakukan polling ke /api/bidan/dashboard");
     assert.ok(src.includes("lastVersionRef"), "Wajib menjaga rekonsiliasi berbasis version");
@@ -336,7 +342,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(sasaranContainer.includes("SasaranSlider"), "SasaranContainer wajib memakai SasaranSlider");
     assert.ok(sasaranContainer.includes("DownloadSasaranModal"), "SasaranContainer wajib memakai DownloadSasaranModal");
     assert.ok(sasaranContainer.includes('id="download-sasaran-btn"'), "SasaranContainer wajib memuat tombol Download Sasaran");
-    assert.ok(sasaranContainer.includes('buttonId="btn-manual-sync-sasaran"'), "SasaranContainer wajib memiliki ID sync khusus");
+    assert.ok(sasaranContainer.includes('buttonId: "btn-manual-sync-sasaran"'), "SasaranContainer wajib memiliki ID sync khusus di navbar");
     assert.ok(sasaranContainer.includes("readOnly={true}"), "Pratinjau kartu di Sasaran wajib mode read-only");
     assert.ok(sasaranContainer.includes('params.set("domisili", domisili)'), "Polling sasaran wajib mengirim parameter domisili");
     assert.ok(!sasaranContainer.includes("TambahWargaModal"), "SasaranContainer tidak boleh memuat TambahWargaModal");

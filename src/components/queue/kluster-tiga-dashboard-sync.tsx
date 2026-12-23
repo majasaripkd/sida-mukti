@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 
 import { MenuPage } from "@/components/menu-page";
+import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { CollapsibleStatSection } from "./collapsible-stat-section";
-import { DashboardSyncControl } from "./dashboard-sync-control";
 import { KlusterTigaStatCards } from "./kluster-tiga-stat-cards";
 import { QueueDeskPanel } from "./queue-desk-panel";
 import { useClusterDeskSync } from "./cluster-desk-provider";
@@ -72,28 +72,18 @@ export function KlusterTigaDashboardSync({
       ? "Menyambungkan ulang dan merekonsiliasi state backend…"
       : "Tersinkron dengan state backend terbaru secara real-time.";
 
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-k3",
+    connectionText,
+    isLoading,
+    isOnline,
+    isReconnecting,
+    lastSyncTime,
+    onRefresh: handleManualRefresh,
+  });
+
   return (
-    <MenuPage
-      title="Dashboard"
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-k3"
-          connectionText={connectionText}
-          isLoading={isLoading}
-          isOnline={isOnline}
-          isReconnecting={isReconnecting}
-          onRefresh={handleManualRefresh}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>
-                {lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title="Dashboard">
       <div className="space-y-6">
         {activeNotification ? (
           <div

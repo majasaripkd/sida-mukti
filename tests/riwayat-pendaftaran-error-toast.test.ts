@@ -439,11 +439,40 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
       }
     };
 
+    const { HeaderSyncProvider, useHeaderSync } = await import(
+      "../src/components/header-sync-provider"
+    );
+    const { DashboardSyncControl } = await import(
+      "../src/components/queue/dashboard-sync-control"
+    );
+
+    const NavbarSyncSlot = () => {
+      const headerSync = useHeaderSync();
+      if (!headerSync) return null;
+      return React.createElement(DashboardSyncControl, {
+        variant: "navbar",
+        buttonId: headerSync.buttonId,
+        connectionText: headerSync.connectionText,
+        isLoading: headerSync.isLoading,
+        isOnline: headerSync.isOnline,
+        isReconnecting: headerSync.isReconnecting,
+        onRefresh: headerSync.onRefresh,
+        refreshLabel: headerSync.refreshLabel,
+      });
+    };
+
     const mountContainer = async () => {
       await unmountContainer();
       root = createRoot(mountHost);
       await act(async () => {
-        root!.render(React.createElement(RiwayatPendaftaranContainer));
+        root!.render(
+          React.createElement(
+            HeaderSyncProvider,
+            null,
+            React.createElement(NavbarSyncSlot),
+            React.createElement(RiwayatPendaftaranContainer),
+          ),
+        );
         await flushMicrotasks();
       });
     };

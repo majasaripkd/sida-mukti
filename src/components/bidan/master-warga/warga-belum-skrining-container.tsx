@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
-import { DashboardSyncControl } from '@/components/queue/dashboard-sync-control';
+import { useRegisterHeaderSync } from '@/components/header-sync-provider';
 import { BidanUnscreenedCitizens } from '@/components/bidan/dashboard/bidan-unscreened-citizens';
 import {
   POLLING_INTERVAL_MS,
@@ -196,26 +196,17 @@ export function WargaBelumSkriningContainer({
     ? 'Tersinkron dengan state backend terbaru secara real-time.'
     : 'Terputus — Menyambungkan ulang...';
 
+  useRegisterHeaderSync({
+    buttonId: 'btn-manual-sync-warga-belum-skrining',
+    connectionText,
+    isLoading: isSyncing,
+    isOnline,
+    lastSyncTime,
+    onRefresh: handleManualSync,
+  });
+
   return (
-    <MenuPage
-      title="Warga Belum Skrining"
-      titleSuffix={
-        <DashboardSyncControl
-          buttonId="btn-manual-sync-warga-belum-skrining"
-          connectionText={connectionText}
-          isLoading={isSyncing}
-          isOnline={isOnline}
-          onRefresh={handleManualSync}
-          suffixText={
-            lastSyncTime ? (
-              <span>
-                • <span className="hidden sm:inline">Diperbarui: </span>{lastSyncTime} WIB
-              </span>
-            ) : undefined
-          }
-        />
-      }
-    >
+    <MenuPage title="Warga Belum Skrining">
       <div className="space-y-6 pb-8">
         <BidanUnscreenedCitizens
           daftarWarga={snapshot.daftarWargaBelumSkrining}

@@ -9,55 +9,45 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DashboardSyncControl } from "../src/components/queue/dashboard-sync-control";
 import { MenuPage } from "../src/components/menu-page";
 
-test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement Test Suite", async (t) => {
-  await t.test("1. Header judul 'Master Warga' berada dalam satu baris (tidak turun ke bawah / nowrap & shrink-0)", () => {
+test("Bidan Master Warga — Navbar Sync Indicator & Hidden Page Title Test Suite", async (t) => {
+  await t.test("1. MenuPage menyembunyikan judul 'Master Warga' secara visual (sr-only) tanpa ruang kosong", () => {
     const markup = renderToStaticMarkup(
       React.createElement(
         MenuPage,
         {
           title: "Master Warga",
-          titleSuffix: React.createElement(DashboardSyncControl, {
-            buttonId: "btn-manual-sync-master-warga",
-            connectionText: "Tersinkron dengan data master warga terbaru secara real-time.",
-            isLoading: false,
-            isOnline: true,
-            onRefresh: () => {},
-            suffixText: React.createElement(
-              "span",
-              null,
-              "• ",
-              React.createElement("span", { className: "hidden sm:inline" }, "Diperbarui: "),
-              "22.20.26 WIB"
-            ),
-          }),
         },
         React.createElement("div", { id: "content" })
       )
     );
 
-    // 1.1 Judul memiliki id page-title dan kelas whitespace-nowrap serta shrink-0
     assert.ok(
       markup.includes('id="page-title"'),
-      "Wajib memuat elemen heading dengan id='page-title'"
+      "Wajib memuat elemen heading dengan id='page-title' untuk aksesibilitas"
     );
     assert.ok(
-      markup.includes("whitespace-nowrap"),
-      "Judul 'Master Warga' wajib memiliki kelas whitespace-nowrap agar tidak turun ke bawah (wrap)"
+      markup.includes("sr-only"),
+      "Judul halaman wajib disembunyikan secara visual menggunakan sr-only"
     );
     assert.ok(
-      markup.includes("shrink-0"),
-      "Judul 'Master Warga' wajib memiliki kelas shrink-0 agar tidak terkompresi pada layar mobile"
+      !markup.includes("space-y-6"),
+      "MenuPage tidak boleh memiliki space-y-6 yang menyisakan celah kosong"
+    );
+    assert.ok(
+      markup.includes("empty:hidden"),
+      "Slot portal toggle dashboard wajib memiliki empty:hidden agar tidak menyisakan baris kosong"
     );
     assert.ok(
       markup.includes("Master Warga"),
-      "Wajib memuat teks judul 'Master Warga'"
+      "Wajib tetap memuat teks judul 'Master Warga' bagi screen reader"
     );
   });
 
-  await t.test("2. Tepat di sebelah kanan 'Master Warga' terdapat indikator titik status dan tombol outline permanen", () => {
+  await t.test("2. Kontrol sinkronisasi di navbar menampilkan indikator titik status dan tombol outline permanen", () => {
     // 2.1 Kondisi Normal / Selesai: Titik hijau (bg-emerald-500), tombol outline permanen
     const markupNormal = renderToStaticMarkup(
       React.createElement(DashboardSyncControl, {
+        variant: "navbar",
         buttonId: "btn-manual-sync-master-warga",
         connectionText: "Tersinkron dengan data master warga terbaru secara real-time.",
         isLoading: false,
@@ -87,6 +77,7 @@ test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement
     // 2.2 Kondisi Sinkronisasi Berjalan: Titik oranye/kuning (bg-amber-500) & ikon spinning
     const markupSyncing = renderToStaticMarkup(
       React.createElement(DashboardSyncControl, {
+        variant: "navbar",
         buttonId: "btn-manual-sync-master-warga",
         connectionText: "Tersinkron dengan data master warga terbaru secara real-time.",
         isLoading: true,
@@ -112,6 +103,7 @@ test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement
     // 2.3 Kondisi Offline: Titik merah (bg-red-500)
     const markupOffline = renderToStaticMarkup(
       React.createElement(DashboardSyncControl, {
+        variant: "navbar",
         buttonId: "btn-manual-sync-master-warga",
         connectionText: "Terputus — Menyambungkan ulang...",
         isLoading: false,
@@ -127,44 +119,33 @@ test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement
     );
   });
 
-  await t.test("3. Teks 'Sinkronisasi...' dan label 'Terakhir disinkronkan:' dihilangkan, waktu diletakkan bersamaan sejajar", () => {
+  await t.test("3. Teks 'Sinkronisasi...' dan label 'Terakhir disinkronkan:' dihilangkan, waktu tampil ringkas di mobile", () => {
     const markup = renderToStaticMarkup(
-      React.createElement(
-        MenuPage,
-        {
-          title: "Master Warga",
-          titleSuffix: React.createElement(DashboardSyncControl, {
-            buttonId: "btn-manual-sync-master-warga",
-            connectionText: "Tersinkron dengan data master warga terbaru secara real-time.",
-            isLoading: true, // Sedang sinkronisasi
-            isOnline: true,
-            onRefresh: () => {},
-            suffixText: React.createElement(
-              "span",
-              null,
-              "• ",
-              React.createElement("span", { className: "hidden sm:inline" }, "Diperbarui: "),
-              "22.20.26 WIB"
-            ),
-          }),
-        },
-        React.createElement("div", { id: "content" })
-      )
+      React.createElement(DashboardSyncControl, {
+        variant: "navbar",
+        buttonId: "btn-manual-sync-master-warga",
+        connectionText: "Tersinkron dengan data master warga terbaru secara real-time.",
+        isLoading: true,
+        isOnline: true,
+        onRefresh: () => {},
+        suffixText: React.createElement(
+          "span",
+          null,
+          "• ",
+          React.createElement("span", { className: "hidden sm:inline" }, "Diperbarui: "),
+          "22.20.26 WIB"
+        ),
+      })
     );
 
-    // 3.1 Teks "Sinkronisasi..." dihilangkan dari tampilan saat proses berjalan
     assert.ok(
       !markup.includes("Sinkronisasi…") && !markup.includes("Sinkronisasi..."),
-      "Teks 'Sinkronisasi...' wajib dihilangkan dari header"
+      "Teks 'Sinkronisasi...' wajib dihilangkan dari kontrol navbar"
     );
-
-    // 3.2 Label 'Terakhir disinkronkan:' dihilangkan
     assert.ok(
       !markup.includes("Terakhir disinkronkan:"),
       "Label 'Terakhir disinkronkan:' wajib dihilangkan"
     );
-
-    // 3.3 Nilai waktu diletakkan bersamaan (inline sejajar di samping tombol sync)
     assert.ok(
       markup.includes("22.20.26 WIB"),
       "Wajib memuat nilai waktu secara ringkas"
@@ -189,17 +170,18 @@ test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement
       "utf-8"
     );
 
-    // 4.1 MasterWargaContainer menggunakan DashboardSyncControl persis seperti Dashboard Bidan
     assert.ok(
-      masterWargaCode.includes("DashboardSyncControl"),
-      "MasterWargaContainer wajib menggunakan DashboardSyncControl"
+      masterWargaCode.includes("useRegisterHeaderSync"),
+      "MasterWargaContainer wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync"
     );
     assert.ok(
       masterWargaCode.includes("btn-manual-sync-master-warga"),
       "MasterWargaContainer wajib mendefinisikan id tombol 'btn-manual-sync-master-warga'"
     );
-
-    // 4.2 Tidak ada lagi teks label 'Terakhir disinkronkan:' atau teks 'Sinkronisasi…' di master-warga-container
+    assert.ok(
+      !masterWargaCode.includes("titleSuffix="),
+      "MasterWargaContainer tidak boleh lagi memakai prop titleSuffix"
+    );
     assert.ok(
       !masterWargaCode.includes("Terakhir disinkronkan:"),
       "Teks 'Terakhir disinkronkan:' harus sudah dihapus dari master-warga-container.tsx"
@@ -209,14 +191,17 @@ test("Bidan Master Warga — Mobile Header & Real-Time Sync Indicator Refinement
       "Teks 'Sinkronisasi…' harus sudah dihapus dari master-warga-container.tsx"
     );
 
-    // 4.3 MenuPage mempertahankan portal dashboard dan memiliki whitespace-nowrap pada judul
     assert.ok(
       menuPageCode.includes('id="dashboard-header-toggle-portal"'),
       "MenuPage wajib mempertahankan portal target toggle"
     );
     assert.ok(
-      menuPageCode.includes("whitespace-nowrap"),
-      "MenuPage wajib menyematkan whitespace-nowrap pada heading page-title"
+      menuPageCode.includes("sr-only"),
+      "MenuPage wajib menyembunyikan heading page-title dengan sr-only"
+    );
+    assert.ok(
+      menuPageCode.includes("empty:hidden"),
+      "MenuPage wajib menyembunyikan slot portal kosong dengan empty:hidden"
     );
   });
 });

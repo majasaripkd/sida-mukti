@@ -39,7 +39,6 @@ interface HasilSkriningTableProps {
   onViewRow: (row: HasilSkriningRowItem) => void;
   onEditRow: (row: HasilSkriningRowItem) => void;
   onExportRow: (row: HasilSkriningRowItem) => void;
-  exportingRowId?: number | null;
   getExportDisabledReason?: (row: HasilSkriningRowItem) => string | null;
 }
 
@@ -89,7 +88,6 @@ export function HasilSkriningTable({
   onViewRow,
   onEditRow,
   onExportRow,
-  exportingRowId = null,
   getExportDisabledReason,
 }: HasilSkriningTableProps) {
   const meta = getScreeningFormMeta(kategoriForm);
@@ -554,10 +552,8 @@ export function HasilSkriningTable({
                       )}
                     >
                       {(() => {
-                        const isExportingThis = exportingRowId === row.hasilSkriningId;
-                        const isAnyExporting = exportingRowId !== null;
                         const disabledReason = getExportDisabledReason?.(row) ?? null;
-                        const isExportDisabled = Boolean(disabledReason) || isAnyExporting;
+                        const isExportDisabled = Boolean(disabledReason);
                         const viewTooltipText = "Lihat Rincian Skrining";
                         const editTooltipText = isLockedPast
                           ? "Lihat (Edit terkunci — periode bulan lalu)"
@@ -718,14 +714,10 @@ export function HasilSkriningTable({
                                   "inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white transition-colors",
                                   disabledReason
                                     ? "border-gray-200 text-gray-300 cursor-not-allowed opacity-60"
-                                    : "border-gray-200 text-emerald-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800 disabled:opacity-50 disabled:cursor-wait",
+                                    : "border-gray-200 text-emerald-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800",
                                 )}
                               >
-                                {isExportingThis ? (
-                                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-                                ) : (
-                                  <Download className="h-4 w-4" />
-                                )}
+                                <Download className="h-4 w-4" />
                               </button>
                             </div>
                           </div>

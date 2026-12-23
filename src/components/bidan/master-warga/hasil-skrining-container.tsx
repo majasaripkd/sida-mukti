@@ -54,6 +54,7 @@ import {
 } from "./hasil-skrining-table";
 import { ModalDetailSkriningBidan } from "./modal-detail-skrining-bidan";
 import { ModalEditSkriningBidan } from "./modal-edit-skrining-bidan";
+import { ModalEksporIndividuSkrining } from "./modal-ekspor-individu-skrining";
 import type {
   HasilSkriningRowItem,
   HasilSkriningSortOption,
@@ -185,12 +186,13 @@ export function HasilSkriningContainer({
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // ── Modal Detail / Edit Individu States ──
+  // ── Modal Detail / Edit / Ekspor Individu States ──
   const [detailTarget, setDetailTarget] = useState<HasilSkriningRowItem | null>(null);
   const [editTarget, setEditTarget] = useState<HasilSkriningRowItem | null>(null);
-  const [exportingRowId, setExportingRowId] = useState<number | null>(null);
+  const [exportTarget, setExportTarget] = useState<HasilSkriningRowItem | null>(null);
 
-  const isAnyModalOpen = detailTarget !== null || editTarget !== null;
+  const isAnyModalOpen =
+    detailTarget !== null || editTarget !== null || exportTarget !== null;
   const detailWarga = useMemo(
     () => (detailTarget ? toWargaWithDerived(detailTarget.warga) : null),
     [detailTarget],
@@ -198,6 +200,10 @@ export function HasilSkriningContainer({
   const editWarga = useMemo(
     () => (editTarget ? toWargaWithDerived(editTarget.warga) : null),
     [editTarget],
+  );
+  const exportWarga = useMemo(
+    () => (exportTarget ? toWargaWithDerived(exportTarget.warga) : null),
+    [exportTarget],
   );
 
   // ── Modal Ekspor Excel States ──
@@ -485,6 +491,10 @@ export function HasilSkriningContainer({
     setEditTarget(null);
   }, []);
 
+  const handleCloseExportModal = useCallback(() => {
+    setExportTarget(null);
+  }, []);
+
   const handleEditSaved = useCallback(() => {
     fetchData(true);
   }, [fetchData]);
@@ -567,61 +577,6 @@ export function HasilSkriningContainer({
       );
     } finally {
       setIsExporting(false);
-    }
-  };
-
-  const handleExportIndividual = async (row: HasilSkriningRowItem) => {
-    if (exportingRowId !== null) return;
-    setExportingRowId(row.hasilSkriningId);
-    setErrorMessage(null);
-    try {
-      const params = new URLSearchParams();
-      params.set("warga_id", String(row.wargaId));
-      params.set("kategori_form", row.kategoriForm);
-
-      const res = await fetchClient(
-        `/api/bidan/master-warga/hasil-skrining/individu/export?${params.toString()}`,
-        {
-          cache: "no-store",
-          retries: 0,
-          timeoutMs: 60_000,
-          errorContext: "bidan/hasil-skrining-export-individu",
-        },
-      );
-
-      if (!res.ok) {
-        const errJson = await readJsonSafely<{ error?: string; message?: string }>(res);
-        throw new Error(
-          extractResponseErrorMessage(errJson, "Gagal mengunduh Excel form individu."),
-        );
-      }
-
-      const disposition = res.headers.get("Content-Disposition") ?? "";
-      const filenameMatch = disposition.match(/filename="?([^"]+)"?/i);
-      const safeName = row.warga.nama.replace(/[^a-zA-Z0-9]+/g, "_");
-      const filename =
-        filenameMatch?.[1] ||
-        `Hasil_Skrining_Individu_${activeMeta?.fileSlug ?? "Form"}_${safeName}.xlsx`;
-
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      setErrorMessage(
-        getFriendlyErrorMessage(
-          err,
-          "Terjadi kesalahan saat menyusun file Excel form individu.",
-          "bidan/hasil-skrining-export-individu",
-        ),
-      );
-    } finally {
-      setExportingRowId(null);
     }
   };
 
@@ -1115,8 +1070,7 @@ export function HasilSkriningContainer({
           onLoadMore={handleLoadMore}
           onViewRow={(row) => setDetailTarget(row)}
           onEditRow={(row) => setEditTarget(row)}
-          onExportRow={handleExportIndividual}
-          exportingRowId={exportingRowId}
+          onExportRow={(row) => setExportTarget(row)}
         />
       </div>
 
@@ -1140,6 +1094,15 @@ export function HasilSkriningContainer({
           initialForm={editTarget.kategoriForm}
           initialHasilSkriningId={editTarget.hasilSkriningId}
           onSaved={handleEditSaved}
+        />
+      )}
+
+      {/* ── Modal Ekspor Excel Individu (6/8 Form Skrining) ── */}
+      {exportTarget && exportWarga && (
+        <ModalEksporIndividuSkrining
+          isOpen={true}
+          onClose={handleCloseExportModal}
+          warga={exportWarga}
         />
       )}
 

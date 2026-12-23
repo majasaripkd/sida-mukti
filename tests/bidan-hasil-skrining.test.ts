@@ -249,14 +249,24 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(!container.includes("border-green-600"), "Aksen aktif tidak boleh lagi memakai border-green-600");
     assert.ok(container.includes("useMemo(\n    () => (detailTarget ? toWargaWithDerived(detailTarget.warga) : null),"), "Objek warga modal detail wajib dimemoisasi");
     assert.ok(container.includes("useMemo(\n    () => (editTarget ? toWargaWithDerived(editTarget.warga) : null),"), "Objek warga modal edit wajib dimemoisasi");
+    assert.ok(container.includes("useMemo(\n    () => (exportTarget ? toWargaWithDerived(exportTarget.warga) : null),"), "Objek warga modal ekspor individu wajib dimemoisasi");
     assert.ok(!container.includes("warga={toWargaWithDerived("), "Tidak boleh membentuk objek warga baru inline setiap render");
-    assert.ok(container.includes("isAnyModalOpenRef"), "Polling wajib ditunda ketika modal detail/edit terbuka");
+    assert.ok(!container.includes("exportingRowId"), "State unduh 1-form lama exportingRowId wajib dihapus dari container");
+    assert.ok(!container.includes("handleExportIndividual"), "Fungsi unduh 1-form lama handleExportIndividual wajib dihapus dari container");
+    assert.ok(container.includes("ModalEksporIndividuSkrining"), "Container wajib merender ModalEksporIndividuSkrining");
+    assert.ok(container.includes("onExportRow={(row) => setExportTarget(row)}"), "Tombol Ekspor Form Individu wajib membuka pop-up baru");
+    assert.ok(
+      container.includes("detailTarget !== null || editTarget !== null || exportTarget !== null"),
+      "Status isAnyModalOpen wajib mencakup ketiga modal (detail, edit, dan ekspor individu)",
+    );
+    assert.ok(container.includes("isAnyModalOpenRef"), "Polling wajib ditunda ketika modal detail/edit/ekspor individu terbuka");
     assert.ok(container.includes("if (isBackground && isAnyModalOpenRef.current)"), "fetchData background wajib melewati eksekusi saat modal terbuka");
     assert.ok(container.includes("if (isTabVisibleRef.current && !isAnyModalOpenRef.current)"), "Timer polling wajib menahan refresh saat modal terbuka");
     assert.ok(container.includes("onSaved={handleEditSaved}"), "Refresh tetap berjalan setelah perubahan disimpan");
 
-    // UI Tabel Hasil Skrining (tooltip portal seragam untuk 3 tombol kolom Aksi tanpa title bawaan)
+    // UI Tabel Hasil Skrining (tanpa ketergantungan exportingRowId, tooltip portal seragam untuk 3 tombol kolom Aksi tanpa title bawaan)
     const table = readRepoFile("src/components/bidan/master-warga/hasil-skrining-table.tsx");
+    assert.ok(!table.includes("exportingRowId"), "Tabel tidak boleh bergantung pada prop state unduh 1-form lama exportingRowId");
     assert.ok(table.includes("Ekspor Form Individu"), "Tooltip Ekspor Form Individu wajib ada");
     assert.ok(table.includes('"Lihat Rincian Skrining"'), "Tooltip Lihat Rincian Skrining wajib ada");
     assert.ok(table.includes('"Edit Hasil Skrining"'), "Tooltip Edit Hasil Skrining wajib ada");
@@ -280,22 +290,45 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     const aksiSection = table.slice(table.indexOf("Sticky Aksi Kanan"));
     assert.ok(!/\btitle=/.test(aksiSection), "Tidak boleh ada atribut title bawaan browser tersisa pada seluruh tombol di kolom Sticky Aksi Kanan");
 
-    // UI Modal Detail Skrining Bidan (stabilisasi primitif & blok 8 form ditahan saat loading)
+    // UI Modal Detail Skrining Bidan (blok ekspor 8 form sudah dipindahkan, stabilisasi primitif tetap utuh)
     const modal = readRepoFile("src/components/bidan/master-warga/modal-detail-skrining-bidan.tsx");
-    assert.ok(modal.includes("HASIL_SKRINING_FORMS.map"), "Seluruh 8 form skrining wajib selalu ditampilkan di bagian ekspor individu");
-    assert.ok(modal.includes("Ekspor Excel Individu (8 Form Skrining)"));
+    assert.ok(!modal.includes("Ekspor Excel Individu"), "Blok Ekspor Excel Individu wajib sudah dipindahkan dari modal detail");
+    assert.ok(!modal.includes("fetchExportAvailability"), "Fungsi fetchExportAvailability wajib dipindahkan dari modal detail");
+    assert.ok(!modal.includes("handleExportIndividualForm"), "Fungsi handleExportIndividualForm wajib dipindahkan dari modal detail");
+    assert.ok(!modal.includes("HASIL_SKRINING_FORMS"), "Import HASIL_SKRINING_FORMS wajib dihapus dari modal detail");
+    assert.ok(!modal.includes("IndividualFormAvailabilityItem"), "Import IndividualFormAvailabilityItem wajib dihapus dari modal detail");
+    assert.ok(!modal.includes("availabilityAbortRef"), "Ref availabilityAbortRef wajib dihapus dari modal detail");
     assert.ok(
-      modal.includes("[isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory, fetchExportAvailability]"),
+      modal.includes("[isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory]"),
       "Modal Detail wajib memantau kunci primitif wargaId, bukan referensi objek warga",
     );
+
+    // UI Modal Ekspor Excel Individu (pop-up baru tanpa tombol X, hanya tombol Kembali tengah bawah, saring 6 vs 8 form)
+    const exportModal = readRepoFile("src/components/bidan/master-warga/modal-ekspor-individu-skrining.tsx");
+    assert.ok(exportModal.includes("hideCloseButton"), "Pop-up ekspor individu wajib menyembunyikan tombol X");
+    assert.ok(exportModal.includes("closeOnBackdropClick={false}"), "Pop-up ekspor individu tidak boleh ditutup dengan klik area luar");
+    assert.ok(exportModal.includes("closeOnEsc={false}"), "Pop-up ekspor individu tidak boleh ditutup dengan tombol Esc");
+    assert.ok(exportModal.includes("btn-kembali-ekspor-individu"), "Pop-up ekspor individu wajib memiliki tombol Kembali");
+    assert.ok(exportModal.includes("disabled={isDownloading}"), "Tombol Kembali wajib dinonaktifkan selama file Excel sedang diunduh");
+    assert.ok(exportModal.includes("flex justify-center"), "Tombol Kembali wajib diletakkan di tengah bawah");
+    assert.ok(exportModal.includes("Ekspor Excel Individu ({visibleForms.length} Form Skrining)"), "Judul dinamis 6/8 form wajib sesuai spesifikasi");
+    assert.ok(exportModal.includes('isSixForms ? "lg:grid-cols-3" : "lg:grid-cols-4"'), "Grid 6 form wajib 3 kolom dan 8 form wajib 4 kolom pada desktop");
+    assert.ok(exportModal.includes("Memeriksa riwayat..."), "Indikator Memeriksa riwayat... wajib dipertahankan");
+    assert.ok(exportModal.includes("NikSementaraBadge"), "Identitas singkat warga wajib mendukung badge NIK sementara");
+    assert.ok(exportModal.includes("createPortal"), "Tooltip kartu ekspor individu wajib dirender via portal agar tidak terpotong batas pop-up");
+    assert.ok(exportModal.includes("z-[100]"), "Tooltip portal pop-up ekspor individu wajib berada di lapisan paling atas");
+    const exportCardsSection = exportModal.slice(exportModal.indexOf("Daftar Kartu Form Ekspor Excel Individu"));
+    assert.ok(!/\btitle=/.test(exportCardsSection), "Kartu dan tombol pop-up ekspor individu tidak boleh memiliki atribut title bawaan browser");
+    assert.ok(exportModal.includes("aria-describedby={isTooltipActive ? tooltipId : undefined}"), "Kartu ekspor individu wajib memiliki aria-describedby");
+    assert.ok(exportModal.includes("aria-label="), "Kartu ekspor individu wajib memiliki aria-label");
+    assert.ok(exportModal.includes('addEventListener("scroll", hideTooltip, true)'), "Tooltip kartu wajib hilang saat scroll");
+    assert.ok(exportModal.includes('addEventListener("resize", hideTooltip)'), "Tooltip kartu wajib hilang saat resize");
+    assert.ok(exportModal.includes('e.key === "Escape"'), "Tooltip kartu wajib hilang saat Esc (tanpa menutup pop-up)");
     assert.ok(
-      modal.includes("{!isLoadingHistory && (\n            <div className=\"rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-3\">"),
-      "Blok Ekspor Excel Individu (8 Form Skrining) wajib ditahan selama isLoadingHistory agar tidak melompat",
+      exportModal.includes("[isOpen, wargaId, fetchExportAvailability, hideTooltip]"),
+      "Pemicu pemuatan status ketersediaan wajib hanya bereaksi pada perubahan isOpen dan wargaId",
     );
-    assert.ok(
-      modal.indexOf("{!isLoadingHistory && (") < modal.indexOf("Ekspor Excel Individu (8 Form Skrining)"),
-      "Kondisi !isLoadingHistory wajib membungkus bagian Ekspor Excel Individu (8 Form Skrining)",
-    );
+    assert.ok(exportModal.includes("if (controller.signal.aborted) return;"), "Respons pemuatan lama yang sudah dibatalkan wajib diabaikan");
 
     // UI Modal Edit Skrining Bidan (stabilisasi primitif agar input tidak di-reset / berkedip)
     const editModal = readRepoFile("src/components/bidan/master-warga/modal-edit-skrining-bidan.tsx");
@@ -307,6 +340,72 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
       editModal.includes("if (controller.signal.aborted) return;"),
       "Modal Edit wajib mengabaikan respons fetch yang sudah dibatalkan",
     );
+  });
+
+  await t.test("2b. Verifikasi penyaringan 6 vs 8 form pada pop-up ekspor individu", async () => {
+    const { getVisibleIndividualExportForms, shouldShowMaternalExportForms } = await import(
+      "../src/components/bidan/master-warga/modal-ekspor-individu-skrining"
+    );
+
+    const expectedSixCanonicals = [
+      "Form Bayi/Balita/Apras",
+      "Form Anak/Remaja",
+      "Form Dewasa/Lansia",
+      "Form Kesehatan Jiwa",
+      "Form SKILAS",
+      "Form AKS",
+    ];
+
+    // Warga Laki-laki semua usia (dan variasi format jenis_kelamin) -> 6 form
+    for (const [jk, usia] of [
+      ["LAKI_LAKI", 0],
+      ["Laki-Laki", 5],
+      ["Laki-laki", 9],
+      ["L", 10],
+      ["LAKI_LAKI", 17],
+      ["Laki-Laki", 35],
+      ["LAKI_LAKI", 68],
+    ] as const) {
+      assert.equal(shouldShowMaternalExportForms({ jenis_kelamin: jk, usia }), false);
+      const forms = getVisibleIndividualExportForms({ jenis_kelamin: jk, usia });
+      assert.deepEqual(
+        forms.map((f) => f.canonical),
+        expectedSixCanonicals,
+        `Laki-laki (${jk}, ${usia} thn) wajib hanya menampilkan 6 form`,
+      );
+    }
+
+    // Warga Perempuan usia < 10 tahun -> 6 form
+    for (const [jk, usia] of [
+      ["PEREMPUAN", 0],
+      ["Perempuan", 4],
+      ["P", 6],
+      ["PEREMPUAN", 9],
+    ] as const) {
+      assert.equal(shouldShowMaternalExportForms({ jenis_kelamin: jk, usia }), false);
+      const forms = getVisibleIndividualExportForms({ jenis_kelamin: jk, usia });
+      assert.deepEqual(
+        forms.map((f) => f.canonical),
+        expectedSixCanonicals,
+        `Perempuan usia < 10 (${jk}, ${usia} thn) wajib hanya menampilkan 6 form`,
+      );
+    }
+
+    // Warga Perempuan usia >= 10 tahun -> 8 form
+    for (const [jk, usia] of [
+      ["PEREMPUAN", 10],
+      ["Perempuan", 15],
+      ["P", 28],
+      ["PEREMPUAN", 59],
+      ["Perempuan", 60],
+      ["PEREMPUAN", 75],
+    ] as const) {
+      assert.equal(shouldShowMaternalExportForms({ jenis_kelamin: jk, usia }), true);
+      const forms = getVisibleIndividualExportForms({ jenis_kelamin: jk, usia });
+      assert.equal(forms.length, 8, `Perempuan usia >= 10 (${jk}, ${usia} thn) wajib menampilkan 8 form`);
+      assert.ok(forms.some((f) => f.canonical === "Form Ibu Hamil"));
+      assert.ok(forms.some((f) => f.canonical === "Form Ibu Nifas/Menyusui"));
+    }
   });
 
   await t.test("3. Pengujian penuh sorting, Excel massal, Excel individu (bulanan & tahunan), serta blokir/tooltip di sida_mukti_test", async () => {

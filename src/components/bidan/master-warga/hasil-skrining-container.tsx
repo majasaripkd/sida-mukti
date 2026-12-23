@@ -188,6 +188,7 @@ export function HasilSkriningContainer({
   // ── Modal Detail / Edit Individu States ──
   const [detailTarget, setDetailTarget] = useState<HasilSkriningRowItem | null>(null);
   const [editTarget, setEditTarget] = useState<HasilSkriningRowItem | null>(null);
+  const [exportingRowId, setExportingRowId] = useState<number | null>(null);
 
   // ── Modal Ekspor Excel States ──
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -536,6 +537,61 @@ export function HasilSkriningContainer({
     }
   };
 
+  const handleExportIndividual = async (row: HasilSkriningRowItem) => {
+    if (exportingRowId !== null) return;
+    setExportingRowId(row.hasilSkriningId);
+    setErrorMessage(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("warga_id", String(row.wargaId));
+      params.set("kategori_form", row.kategoriForm);
+
+      const res = await fetchClient(
+        `/api/bidan/master-warga/hasil-skrining/individu/export?${params.toString()}`,
+        {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 60_000,
+          errorContext: "bidan/hasil-skrining-export-individu",
+        },
+      );
+
+      if (!res.ok) {
+        const errJson = await readJsonSafely<{ error?: string; message?: string }>(res);
+        throw new Error(
+          extractResponseErrorMessage(errJson, "Gagal mengunduh Excel form individu."),
+        );
+      }
+
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const filenameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const safeName = row.warga.nama.replace(/[^a-zA-Z0-9]+/g, "_");
+      const filename =
+        filenameMatch?.[1] ||
+        `Hasil_Skrining_Individu_${activeMeta?.fileSlug ?? "Form"}_${safeName}.xlsx`;
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          err,
+          "Terjadi kesalahan saat menyusun file Excel form individu.",
+          "bidan/hasil-skrining-export-individu",
+        ),
+      );
+    } finally {
+      setExportingRowId(null);
+    }
+  };
+
   // Label Dropdown
   const selectedBulanLabel = BULAN_OPTIONS.find((o) => o.value === bulan)?.label ?? "Semua Bulan";
   const selectedTahunLabel = tahun === "ALL" ? "Semua Tahun" : tahun;
@@ -590,42 +646,30 @@ export function HasilSkriningContainer({
           style={revealStyle(OP_REVEAL_DELAY.statsBase)}
           className="op-reveal rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                Jenis Form Skrining
-              </span>
-              {isAnnual ? (
-                <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                  Form Tahunan (1× per Tahun Kalender)
-                </span>
-              ) : (
-                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                  Kunjungan Rutin / Bulanan
-                </span>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-semibold text-gray-700">
+              Jenis Form Skrining
+            </span>
 
             <Button
               type="button"
               id="btn-ekspor-excel-hasil-skrining"
               variant="default"
-              size="sm"
               onClick={handleOpenExportModal}
-              className="flex items-center gap-1.5 shadow-sm whitespace-nowrap"
+              className="h-9 rounded-lg px-3.5 text-xs font-semibold flex items-center gap-1.5 shadow-sm whitespace-nowrap"
             >
               <FileSpreadsheet className="h-4 w-4 stroke-[2]" />
-              <span>Ekspor Excel Form Ini</span>
+              <span>Ekspor Form Ini Untuk Semua Warga</span>
             </Button>
           </div>
 
           <div className="space-y-2.5 pt-1">
             {/* Baris Kluster 2 */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 w-16 shrink-0">
+              <span className="text-xs font-semibold text-gray-500 sm:w-[72px] shrink-0">
                 Kluster 2
               </span>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
                 {k2Forms.map((f) => {
                   const isActive = activeForm === f.canonical;
                   const count = formCounts[f.canonical] ?? 0;
@@ -636,16 +680,16 @@ export function HasilSkriningContainer({
                       id={`tab-form-${f.fileSlug.toLowerCase()}`}
                       onClick={() => handleSelectForm(f.canonical)}
                       className={cn(
-                        "shrink-0 inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap",
+                        "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
                         isActive
                           ? "border-green-600 bg-green-600 text-white shadow-sm"
                           : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-green-300 hover:bg-green-50/40",
                       )}
                     >
-                      <span>{f.label}</span>
+                      <span className="truncate">{f.label}</span>
                       <span
                         className={cn(
-                          "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                          "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
                           isActive
                             ? "bg-white/25 text-white"
                             : "bg-white border border-gray-200 text-gray-600",
@@ -661,10 +705,10 @@ export function HasilSkriningContainer({
 
             {/* Baris Kluster 3 */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-gray-100">
-              <span className="text-xs font-semibold text-gray-500 w-16 shrink-0">
+              <span className="text-xs font-semibold text-gray-500 sm:w-[72px] shrink-0">
                 Kluster 3
               </span>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
                 {k3Forms.map((f) => {
                   const isActive = activeForm === f.canonical;
                   const count = formCounts[f.canonical] ?? 0;
@@ -675,33 +719,35 @@ export function HasilSkriningContainer({
                       id={`tab-form-${f.fileSlug.toLowerCase()}`}
                       onClick={() => handleSelectForm(f.canonical)}
                       className={cn(
-                        "shrink-0 inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap",
+                        "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
                         isActive
                           ? "border-green-600 bg-green-600 text-white shadow-sm"
                           : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-green-300 hover:bg-green-50/40",
                       )}
                     >
-                      <span>{f.label}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                          isActive
-                            ? "bg-white/25 text-white"
-                            : "bg-white border border-gray-200 text-gray-600",
+                      <span className="truncate">{f.label}</span>
+                      <span className="shrink-0 inline-flex items-center gap-1.5">
+                        {f.frekuensi === "tahunan" && (
+                          <span
+                            className={cn(
+                              "text-[10px] font-medium",
+                              isActive ? "text-emerald-100" : "text-amber-700",
+                            )}
+                          >
+                            1×/thn
+                          </span>
                         )}
-                      >
-                        {count}
-                      </span>
-                      {f.frekuensi === "tahunan" && (
                         <span
                           className={cn(
-                            "text-[10px] font-medium",
-                            isActive ? "text-emerald-100" : "text-amber-700",
+                            "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                            isActive
+                              ? "bg-white/25 text-white"
+                              : "bg-white border border-gray-200 text-gray-600",
                           )}
                         >
-                          1×/thn
+                          {count}
                         </span>
-                      )}
+                      </span>
                     </button>
                   );
                 })}
@@ -715,27 +761,21 @@ export function HasilSkriningContainer({
           style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal flex flex-col space-y-3 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm"
         >
-          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-            <div className="w-full md:flex-1 md:max-w-lg min-w-0">
-              <SearchInput
-                id="hasil-skrining-search-input"
-                onDebouncedChange={setSearchQuery}
-                placeholder="Cari nama, NIK, atau No. KK"
-                className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 text-[11px] text-gray-500">
-              <span className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
-                1 Baris = 1 Kunjungan
-              </span>
-            </div>
+          <div className="w-full min-w-0">
+            <SearchInput
+              id="hasil-skrining-search-input"
+              onDebouncedChange={setSearchQuery}
+              placeholder="Cari nama, NIK, atau No. KK"
+              className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
+            />
           </div>
 
           <div
             className={cn(
-              "grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 border-t border-gray-100",
-              showSasaranFilter ? "xl:grid-cols-7" : "xl:grid-cols-6",
+              "grid gap-3 pt-2 border-t border-gray-100",
+              showSasaranFilter
+                ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+                : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
             )}
           >
             {/* Bulan Kunjungan */}
@@ -968,74 +1008,64 @@ export function HasilSkriningContainer({
           )}
         </div>
 
-        {/* ── 3. Ringkasan KPI Mini ── */}
+        {/* ── 3. Ringkasan KPI Mini (rata tengah horizontal & vertikal) ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal grid grid-cols-2 lg:grid-cols-4 gap-3"
         >
-          <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs font-medium text-gray-500">Total Kunjungan</p>
-              <p className="text-2xl font-bold text-gray-900 tabular-nums">
-                {kpi.totalKunjungan}
-              </p>
-              <p className="text-[11px] text-gray-400">Baris pada filter aktif</p>
-            </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
+          <article className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm flex flex-col items-center justify-center text-center">
+            <div className="mb-2.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
               <Activity className="h-4 w-4" />
             </div>
-          </div>
+            <p className="text-xs font-medium text-gray-500 text-center">Total Kunjungan</p>
+            <p className="mt-1 text-2xl font-bold text-gray-900 tabular-nums text-center">
+              {kpi.totalKunjungan}
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400 text-center">Baris pada filter aktif</p>
+          </article>
 
-          <div className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs font-medium text-emerald-700">Warga Unik</p>
-              <p className="text-2xl font-bold text-emerald-700 tabular-nums">
-                {kpi.wargaUnik}
-              </p>
-              <p className="text-[11px] text-gray-400">Individu terskrining</p>
-            </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+          <article className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm flex flex-col items-center justify-center text-center">
+            <div className="mb-2.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
               <Users className="h-4 w-4" />
             </div>
-          </div>
+            <p className="text-xs font-medium text-emerald-700 text-center">Warga Unik</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums text-center">
+              {kpi.wargaUnik}
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400 text-center">Individu terskrining</p>
+          </article>
 
-          <div className="rounded-2xl border border-red-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs font-medium text-red-700">Perlu Rujukan</p>
-              <p className="text-2xl font-bold text-red-700 tabular-nums">
-                {kpi.perluRujukan}
-              </p>
-              <p className="text-[11px] text-gray-400">Kesimpulan dirujuk</p>
-            </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700">
+          <article className="rounded-2xl border border-red-100 bg-white p-4 shadow-sm flex flex-col items-center justify-center text-center">
+            <div className="mb-2.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700">
               <AlertCircle className="h-4 w-4" />
             </div>
-          </div>
+            <p className="text-xs font-medium text-red-700 text-center">Perlu Rujukan</p>
+            <p className="mt-1 text-2xl font-bold text-red-700 tabular-nums text-center">
+              {kpi.perluRujukan}
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400 text-center">Kesimpulan dirujuk</p>
+          </article>
 
           {hasTbc ? (
-            <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs font-medium text-amber-700">Gejala TBC ≥ 2</p>
-                <p className="text-2xl font-bold text-amber-700 tabular-nums">
-                  {kpi.gejalaTbcPositif}
-                </p>
-                <p className="text-[11px] text-gray-400">Indikator gejala TBC positif</p>
-              </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+            <article className="rounded-2xl border border-amber-100 bg-white p-4 shadow-sm flex flex-col items-center justify-center text-center">
+              <div className="mb-2.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
                 <AlertTriangle className="h-4 w-4" />
               </div>
-            </div>
+              <p className="text-xs font-medium text-amber-700 text-center">Gejala TBC ≥ 2</p>
+              <p className="mt-1 text-2xl font-bold text-amber-700 tabular-nums text-center">
+                {kpi.gejalaTbcPositif}
+              </p>
+              <p className="mt-0.5 text-[11px] text-gray-400 text-center">Indikator gejala TBC positif</p>
+            </article>
           ) : (
-            <div className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4 shadow-sm flex items-start justify-between gap-2">
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs font-medium text-amber-800">Frekuensi Form</p>
-                <p className="text-2xl font-bold text-amber-800">1×/Thn</p>
-                <p className="text-[11px] text-amber-700">Aturan tahun kalender</p>
-              </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white border border-amber-200 text-amber-700">
+            <article className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4 shadow-sm flex flex-col items-center justify-center text-center">
+              <div className="mb-2.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white border border-amber-200 text-amber-700">
                 <Calendar className="h-4 w-4" />
               </div>
-            </div>
+              <p className="text-xs font-medium text-amber-800 text-center">Frekuensi Form</p>
+              <p className="mt-1 text-2xl font-bold text-amber-800 text-center">1×/Thn</p>
+              <p className="mt-0.5 text-[11px] text-amber-700 text-center">Aturan tahun kalender</p>
+            </article>
           )}
         </div>
 
@@ -1052,6 +1082,8 @@ export function HasilSkriningContainer({
           onLoadMore={handleLoadMore}
           onViewRow={(row) => setDetailTarget(row)}
           onEditRow={(row) => setEditTarget(row)}
+          onExportRow={handleExportIndividual}
+          exportingRowId={exportingRowId}
         />
       </div>
 
@@ -1131,7 +1163,7 @@ export function HasilSkriningContainer({
             <p className="font-semibold">Ketentuan Format Ekspor</p>
             <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-emerald-800">
               <li>Horizontal: identitas + seluruh parameter hasil skrining dengan <strong>teks pertanyaan penuh</strong>.</li>
-              <li>Vertikal: 1 baris = 1 kunjungan, terurut berdasarkan tanggal &amp; nama warga.</li>
+              <li>Vertikal: 1 baris = 1 kunjungan, terurut menurun berdasarkan tanggal kunjungan, RW, dan waktu selesai.</li>
               <li>
                 Multi-Sheet:{" "}
                 {isAnnual

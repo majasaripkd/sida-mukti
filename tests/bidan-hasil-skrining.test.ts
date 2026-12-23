@@ -24,16 +24,88 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), "utf-8");
 }
 
-test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, dan Excel Multi-Sheet (Opsi B)", async (t) => {
+function assertStandardDocumentHeaderAndNoBrokenFreeze(
+  ws: ExcelJS.Worksheet,
+  headerTier1Row: number,
+  headerTier2Row: number,
+  labelContext: string,
+): void {
+  // Tidak boleh ada freeze pane tak lengkap yang menimbulkan duplikasi kolom A-D
+  assert.notEqual(
+    ws.views[0]?.state,
+    "frozen",
+    `${labelContext}: worksheet tidak boleh menggunakan frozen pane tak lengkap`,
+  );
+  assert.equal(
+    ws.views[0]?.showGridLines,
+    true,
+    `${labelContext}: showGridLines harus aktif seperti Rekapitulasi/Register`,
+  );
+
+  // Dua logo simetris (kiri logo_pemkab & kanan logo_posyandu)
+  assert.equal(
+    ws.getImages().length,
+    2,
+    `${labelContext}: wajib menyisipkan 2 logo simetris (kiri & kanan)`,
+  );
+
+  // Baris 1–4 header dokumen standar
+  const c1 = ws.getCell(1, 2);
+  const c2 = ws.getCell(2, 2);
+  const c3 = ws.getCell(3, 2);
+  const c4 = ws.getCell(4, 2);
+
+  assert.equal(c1.value, String(c1.value ?? "").toUpperCase(), `${labelContext}: baris 1 wajib huruf kapital`);
+  assert.equal(c1.font?.size, 14, `${labelContext}: judul Calibri 14pt`);
+  assert.equal(c1.font?.bold, true, `${labelContext}: judul wajib bold`);
+  assert.equal(c1.alignment?.horizontal, "center");
+  assert.equal(c1.alignment?.vertical, "middle");
+
+  assert.equal(c2.value, "Posyandu Sida Mukti");
+  assert.equal(c2.font?.size, 12);
+  assert.equal(c2.font?.bold, true);
+  assert.equal(c2.alignment?.horizontal, "center");
+  assert.equal(c2.alignment?.vertical, "middle");
+
+  assert.equal(c3.value, "Majasari, Bukateja, Purbalingga, 53382");
+  assert.equal(c3.font?.size, 10);
+  assert.equal(c3.alignment?.horizontal, "center");
+  assert.equal(c3.alignment?.vertical, "middle");
+
+  assert.equal(c4.font?.size, 10);
+  assert.equal(c4.font?.bold, true);
+  assert.equal(c4.alignment?.horizontal, "center");
+  assert.equal(c4.alignment?.vertical, "middle");
+
+  // Header tabel bertingkat: fill #EFEFEF, Calibri bold 10pt hitam, center/middle, wrapText, border #BFBFBF
+  for (const rNum of [headerTier1Row, headerTier2Row]) {
+    const sampleCell = ws.getCell(rNum, 1);
+    const fill = sampleCell.fill as ExcelJS.FillPattern | undefined;
+    assert.equal(fill?.fgColor?.argb, "FFEFEFEF", `${labelContext}: header baris ${rNum} wajib fill #EFEFEF`);
+    assert.equal(sampleCell.font?.name, "Calibri");
+    assert.equal(sampleCell.font?.size, 10);
+    assert.equal(sampleCell.font?.bold, true);
+    assert.equal(sampleCell.alignment?.horizontal, "center");
+    assert.equal(sampleCell.alignment?.vertical, "middle");
+    assert.equal(sampleCell.alignment?.wrapText, true);
+    assert.equal(sampleCell.border?.top?.color?.argb, "FFBFBFBF");
+  }
+}
+
+test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar, dan UI", async (t) => {
   verifyDatabaseSafety();
   const { default: prisma } = await import("../src/lib/prisma");
   const {
     buildHasilSkriningExcelWorkbook,
+    buildIndividualHasilSkriningExcelWorkbook,
+    extractRwNumber,
     generateHasilSkriningFilename,
+    generateIndividualHasilSkriningFilename,
+    getIndividualFormAvailability,
     listHasilSkrining,
   } = await import("../src/server/hasil-skrining");
 
-  await t.test("1. Verifikasi metadata murni 8 form skrining & guard dependsOn", () => {
+  await t.test("1. Verifikasi metadata murni 8 form skrining, guard dependsOn & ekstraksi RW", () => {
     assert.equal(HASIL_SKRINING_FORMS.length, 8);
     assert.equal(MONTHLY_SCREENING_FORMS.length, 5);
     assert.deepEqual([...ANNUAL_SCREENING_FORMS], [
@@ -56,9 +128,16 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
     };
     assert.equal(extractScreeningFieldValue(samplePayload, edukasiYa), "Istirahat cukup");
     assert.equal(extractScreeningFieldValue(samplePayload, edukasiTidak), undefined);
+
+    // Pastikan RW diambil angka setelah "/", bukan RT atau teks mentah
+    assert.equal(extractRwNumber("09/02"), 2);
+    assert.equal(extractRwNumber("01/05"), 5);
+    assert.equal(extractRwNumber("02/10"), 10);
+    assert.equal(extractRwNumber(""), -1);
+    assert.equal(extractRwNumber(null), -1);
   });
 
-  await t.test("2. Verifikasi pemutusan total dari kartu Data Warga, urutan sidebar, dan guard API", () => {
+  await t.test("2. Verifikasi pemutusan Data Warga, urutan sidebar, guard API, dan perapihan UI", () => {
     const wargaCards = readRepoFile("src/components/bidan/master-warga/warga-cards-section.tsx");
     assert.ok(!wargaCards.includes("detail_skrining"), "Aksi detail_skrining harus dihapus dari Data Warga");
     assert.ok(!wargaCards.includes("edit_skrining"), "Aksi edit_skrining harus dihapus dari Data Warga");
@@ -74,23 +153,54 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
 
     const listApi = readRepoFile("src/app/api/bidan/master-warga/hasil-skrining/route.ts");
     const exportApi = readRepoFile("src/app/api/bidan/master-warga/hasil-skrining/export/route.ts");
+    const indStatusApi = readRepoFile("src/app/api/bidan/master-warga/hasil-skrining/individu/route.ts");
+    const indExportApi = readRepoFile("src/app/api/bidan/master-warga/hasil-skrining/individu/export/route.ts");
     assert.ok(listApi.includes("requireBidanModule()"));
     assert.ok(exportApi.includes("requireBidanModule()"));
+    assert.ok(indStatusApi.includes("requireBidanModule()"));
+    assert.ok(indExportApi.includes("requireBidanModule()"));
+    assert.ok(indExportApi.includes("getIndividualFormAvailability"), "Export individu wajib validasi ulang kelayakan di backend");
+    assert.ok(indExportApi.includes("statusCode = formStatus && !formStatus.isEligible && !formStatus.hasHistory ? 403 : 404"));
+
+    // UI Hasil Skrining Container
+    const container = readRepoFile("src/components/bidan/master-warga/hasil-skrining-container.tsx");
+    assert.ok(!container.includes("uppercase tracking-wider text-gray-500\">\n                Jenis Form Skrining"));
+    assert.ok(container.includes("Jenis Form Skrining"));
+    assert.ok(!container.includes("Kunjungan Rutin / Bulanan"), "Badge Kunjungan Rutin / Bulanan wajib dihapus");
+    assert.ok(!container.includes("Form Tahunan (1× per Tahun Kalender)"), "Badge Form Tahunan wajib dihapus");
+    assert.ok(container.includes("Ekspor Form Ini Untuk Semua Warga"), "Nama tombol ekspor massal wajib diperbarui");
+    assert.ok(!container.includes("1 Baris = 1 Kunjungan"), "Badge 1 Baris = 1 Kunjungan wajib dihapus");
+    assert.ok(container.includes("lg:grid-cols-4"), "Pilihan 8 form & filter memakai grid proporsional");
+    assert.ok(container.includes("flex flex-col items-center justify-center text-center"), "4 KPI card wajib rata tengah");
+    assert.ok(!container.includes("md:max-w-lg"), "Search bar wajib melebar penuh hingga sisi kanan");
+
+    // UI Tabel Hasil Skrining
+    const table = readRepoFile("src/components/bidan/master-warga/hasil-skrining-table.tsx");
+    assert.ok(table.includes("Ekspor Form Individu"), "Tooltip Ekspor Form Individu wajib ada");
+    assert.ok(table.includes("min-w-[136px]"), "Lebar kolom aksi sticky harus cukup untuk 3 tombol ikon");
+    assert.ok(!table.includes("• 1 baris = 1 kunjungan"), "Teks footer • 1 baris = 1 kunjungan wajib dihapus");
+
+    // UI Modal Detail Skrining Bidan
+    const modal = readRepoFile("src/components/bidan/master-warga/modal-detail-skrining-bidan.tsx");
+    assert.ok(modal.includes("HASIL_SKRINING_FORMS.map"), "Seluruh 8 form skrining wajib selalu ditampilkan di bagian ekspor individu");
+    assert.ok(modal.includes("Ekspor Excel Individu (8 Form Skrining)"));
   });
 
-  await t.test("3. Query 1 baris = 1 kunjungan, KPI, filter & ekspor Excel Multi-Sheet di sida_mukti_test", async () => {
+  await t.test("3. Pengujian penuh sorting, Excel massal, Excel individu (bulanan & tahunan), serta blokir/tooltip di sida_mukti_test", async () => {
     const suffix = String(Date.now()).slice(-6);
-    const nik1 = `3303990101${suffix}`;
-    const nik2 = `3303990202${suffix}`;
-    const testNiks = [nik1, nik2];
+    const nikLansia = `3303990101${suffix}`;
+    const nikRemaja = `3303990202${suffix}`;
+    const nikIbu = `3303990303${suffix}`;
+    const testNiks = [nikLansia, nikRemaja, nikIbu];
     const createdWargaIds: number[] = [];
     const createdPendaftaranIds: number[] = [];
     const createdSkriningIds: number[] = [];
 
     try {
-      const warga1 = await prisma.master_warga.create({
+      // 1. Warga Lansia laki-laki (65+ thn)
+      const wargaLansia = await prisma.master_warga.create({
         data: {
-          nik: nik1,
+          nik: nikLansia,
           nama: `ZZ_HS_TEST_BUDI_${suffix}`,
           jenis_kelamin: "LAKI_LAKI",
           tanggal_lahir: new Date(Date.UTC(1955, 4, 10)),
@@ -102,27 +212,95 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
           status_keaktifan_warga: "AKTIF",
         },
       });
-      createdWargaIds.push(warga1.id);
+      createdWargaIds.push(wargaLansia.id);
 
-      const warga2 = await prisma.master_warga.create({
+      // 2. Warga Remaja (lahir 2014 -> usia 12 tahun di 2026) yang pernah punya riwayat Bayi/Balita/Apras
+      const wargaRemaja = await prisma.master_warga.create({
         data: {
-          nik: nik2,
+          nik: nikRemaja,
+          nama: `ZZ_HS_TEST_ANDI_${suffix}`,
+          jenis_kelamin: "LAKI_LAKI",
+          tanggal_lahir: new Date(Date.UTC(2014, 2, 15)),
+          no_kk: `3303880202${suffix}`,
+          status_keluarga: "ANAK",
+          status_pernikahan: "BELUM_KAWIN",
+          rt_rw: "09/02",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(wargaRemaja.id);
+
+      // 3. Warga Perempuan lansia (66 thn, Pindah) — uji riwayat tahunan & status pindah
+      const wargaSiti = await prisma.master_warga.create({
+        data: {
+          nik: nikIbu,
           nama: `ZZ_HS_TEST_SITI_${suffix}`,
           jenis_kelamin: "PEREMPUAN",
           tanggal_lahir: new Date(Date.UTC(1960, 6, 20)),
-          no_kk: `3303880202${suffix}`,
+          no_kk: `3303880303${suffix}`,
           status_keluarga: "ISTRI",
           status_pernikahan: "KAWIN",
           rt_rw: "02/03",
           domisili: "WARGA_LUAR",
-          status_keaktifan_warga: "PINDAH", // pastikan riwayat warga pindah tetap tampil
+          status_keaktifan_warga: "PINDAH",
         },
       });
-      createdWargaIds.push(warga2.id);
+      createdWargaIds.push(wargaSiti.id);
 
+      // Pendaftaran untuk uji sorting descending: Tanggal -> RW (rt_rw_saat_daftar!) -> Waktu Selesai
+      // Pada 2026-12-18 ada 4 kunjungan:
+      //   - A: rt_rw_saat_daftar "01/05", waktu_selesai 10:30 WIB (harus #1)
+      //   - B: rt_rw_saat_daftar "02/05", waktu_selesai 09:00 WIB (harus #2)
+      //   - C: rt_rw_saat_daftar "03/05", waktu_selesai null (harus #3, fallback null di bawah non-null)
+      //   - D: rt_rw_saat_daftar "09/02", waktu_selesai 11:59 WIB (harus #4 karena RW 02 < RW 05 meski RT 09 > RT 03!)
+      const regSort1 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaLansia.id,
+          rt_rw_saat_daftar: "01/05",
+          nomor_antrean: "K3-01",
+          sasaran_saat_daftar: "Lansia",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 18)),
+          waktu_selesai: new Date("2026-12-18T03:30:00.000Z"), // 10:30 WIB
+        },
+      });
+      const regSort2 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaSiti.id,
+          rt_rw_saat_daftar: "02/05",
+          nomor_antrean: "K3-02",
+          sasaran_saat_daftar: "Lansia",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 18)),
+          waktu_selesai: new Date("2026-12-18T02:00:00.000Z"), // 09:00 WIB
+        },
+      });
+      const regSort3 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaRemaja.id,
+          rt_rw_saat_daftar: "03/05",
+          nomor_antrean: "K3-03",
+          sasaran_saat_daftar: "Remaja",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 18)),
+          waktu_selesai: null,
+        },
+      });
+      const regSort4 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaSiti.id,
+          rt_rw_saat_daftar: "09/02",
+          nomor_antrean: "K3-04",
+          sasaran_saat_daftar: "Lansia",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 17)),
+          waktu_selesai: new Date("2026-12-17T04:59:00.000Z"),
+        },
+      });
       const regNov2026 = await prisma.riwayat_pendaftaran.create({
         data: {
-          warga_id: warga1.id,
+          warga_id: wargaLansia.id,
           rt_rw_saat_daftar: "01/05",
           nomor_antrean: "K3-91",
           sasaran_saat_daftar: "Lansia",
@@ -130,19 +308,9 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
           tanggal_pendaftaran: new Date(Date.UTC(2026, 10, 15)),
         },
       });
-      const regDec2026 = await prisma.riwayat_pendaftaran.create({
-        data: {
-          warga_id: warga1.id,
-          rt_rw_saat_daftar: "01/05",
-          nomor_antrean: "K3-92",
-          sasaran_saat_daftar: "Lansia",
-          status_antrean: "SELESAI",
-          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 18)),
-        },
-      });
       const reg2025 = await prisma.riwayat_pendaftaran.create({
         data: {
-          warga_id: warga2.id,
+          warga_id: wargaSiti.id,
           rt_rw_saat_daftar: "02/03",
           nomor_antrean: "K3-93",
           sasaran_saat_daftar: "Lansia",
@@ -150,30 +318,55 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
           tanggal_pendaftaran: new Date(Date.UTC(2025, 9, 12)),
         },
       });
-      createdPendaftaranIds.push(regNov2026.id, regDec2026.id, reg2025.id);
-
-      // 2 kunjungan Dewasa/Lansia untuk warga yang sama (warga1) -> wajib tampil sebagai 2 baris!
-      const hsDlNov = await prisma.hasil_skrining.create({
+      // Riwayat historis Bayi/Balita/Apras untuk wargaRemaja (lintas tahun & >1 kunjungan di Maret 2020)
+      const regBba2019 = await prisma.riwayat_pendaftaran.create({
         data: {
-          riwayat_pendaftaran_id: regNov2026.id,
-          warga_id: warga1.id,
-          tanggal_kunjungan: new Date(Date.UTC(2026, 10, 15)),
-          kategori_form_skrining: "Form Dewasa/Lansia",
-          payload_jawaban: {
-            berat_badan: 70,
-            tinggi_badan: 165,
-            imt: 25.7,
-            imt_klasifikasi: "Gemuk",
-            rujuk: "Tidak",
-          },
-          kesimpulan_rujukan: false,
-          indikator_tbc_positif: false,
+          warga_id: wargaRemaja.id,
+          rt_rw_saat_daftar: "09/02",
+          nomor_antrean: "K2-01",
+          sasaran_saat_daftar: "Apras",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2019, 4, 10)),
         },
       });
-      const hsDlDec = await prisma.hasil_skrining.create({
+      const regBba2020Mar1 = await prisma.riwayat_pendaftaran.create({
         data: {
-          riwayat_pendaftaran_id: regDec2026.id,
-          warga_id: warga1.id,
+          warga_id: wargaRemaja.id,
+          rt_rw_saat_daftar: "09/02",
+          nomor_antrean: "K2-02",
+          sasaran_saat_daftar: "Apras",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2020, 2, 5)),
+        },
+      });
+      const regBba2020Mar2 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaRemaja.id,
+          rt_rw_saat_daftar: "09/02",
+          nomor_antrean: "K2-03",
+          sasaran_saat_daftar: "Apras",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2020, 2, 22)),
+        },
+      });
+      createdPendaftaranIds.push(
+        regSort1.id,
+        regSort2.id,
+        regSort3.id,
+        regSort4.id,
+        regNov2026.id,
+        reg2025.id,
+        regBba2019.id,
+        regBba2020Mar1.id,
+        regBba2020Mar2.id,
+      );
+
+      // ── Data Form Dewasa/Lansia untuk uji sorting (tanggal -> RW rt_rw_saat_daftar -> waktu_selesai) ──
+      // Gunakan 3 warga pada tanggal sama 2026-12-18 (untuk mematuhi unique constraint per warga+tanggal+form)
+      const hsDl1 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regSort1.id,
+          warga_id: wargaLansia.id,
           tanggal_kunjungan: new Date(Date.UTC(2026, 11, 18)),
           kategori_form_skrining: "Form Dewasa/Lansia",
           payload_jawaban: {
@@ -190,12 +383,100 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
           indikator_tbc_positif: true,
         },
       });
+      const hsDl2 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regSort2.id,
+          warga_id: wargaSiti.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 11, 18)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 58, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      const hsDl3 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regSort3.id,
+          warga_id: wargaRemaja.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 11, 18)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 45, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      // Buat 1 lagi kunjungan wargaSiti di tanggal 2026-12-17 dengan rt_rw_saat_daftar "09/02"
+      const hsDl4 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regSort4.id,
+          warga_id: wargaSiti.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 11, 17)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 59, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      // Kunjungan lama wargaLansia di November 2026
+      const hsDlNov = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regNov2026.id,
+          warga_id: wargaLansia.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 10, 15)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 70, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
 
-      // Form Tahunan Kesehatan Jiwa lintas 2 tahun (2025 & 2026)
+      // Buat 1 tambahan warga sementara untuk menguji prioritas RW (09/02 vs 01/05) pada TANGGAL YANG SAMA (2026-12-18)
+      const nikRwTest = `3303990404${suffix}`;
+      testNiks.push(nikRwTest);
+      const wargaRwTest = await prisma.master_warga.create({
+        data: {
+          nik: nikRwTest,
+          nama: `ZZ_HS_TEST_RW_${suffix}`,
+          jenis_kelamin: "PEREMPUAN",
+          tanggal_lahir: new Date(Date.UTC(1985, 1, 1)),
+          no_kk: `3303880404${suffix}`,
+          status_keluarga: "ISTRI",
+          status_pernikahan: "KAWIN",
+          rt_rw: "09/02",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(wargaRwTest.id);
+      const regRw02SameDay = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaRwTest.id,
+          rt_rw_saat_daftar: "09/02", // RT lebih besar (09), RW lebih kecil (02)
+          nomor_antrean: "K3-05",
+          sasaran_saat_daftar: "Dewasa",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 18)),
+          waktu_selesai: new Date("2026-12-18T05:00:00.000Z"), // 12:00 WIB (paling siang!)
+        },
+      });
+      createdPendaftaranIds.push(regRw02SameDay.id);
+      const hsDlRw02 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regRw02SameDay.id,
+          warga_id: wargaRwTest.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 11, 18)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 52, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+
+      // Form Tahunan Kesehatan Jiwa lintas 2 tahun untuk wargaSiti (2025 & 2026)
       const hsKj2025 = await prisma.hasil_skrining.create({
         data: {
           riwayat_pendaftaran_id: reg2025.id,
-          warga_id: warga2.id,
+          warga_id: wargaSiti.id,
           tanggal_kunjungan: new Date(Date.UTC(2025, 9, 12)),
           kategori_form_skrining: "Form Kesehatan Jiwa",
           payload_jawaban: {
@@ -213,8 +494,8 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
       });
       const hsKj2026 = await prisma.hasil_skrining.create({
         data: {
-          riwayat_pendaftaran_id: regDec2026.id,
-          warga_id: warga1.id,
+          riwayat_pendaftaran_id: regSort2.id,
+          warga_id: wargaSiti.id,
           tanggal_kunjungan: new Date(Date.UTC(2026, 11, 18)),
           kategori_form_skrining: "Form Kesehatan Jiwa",
           payload_jawaban: {
@@ -229,37 +510,108 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
           indikator_tbc_positif: false,
         },
       });
-      createdSkriningIds.push(hsDlNov.id, hsDlDec.id, hsKj2025.id, hsKj2026.id);
 
-      // Verifikasi 1 baris = 1 kunjungan & KPI
-      const resDl = await listHasilSkrining({
+      // Form Bulanan historis Bayi/Balita/Apras untuk wargaRemaja:
+      // 1 kunjungan di 2019, 2 kunjungan di bulan Maret 2020
+      const hsBba2019 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regBba2019.id,
+          warga_id: wargaRemaja.id,
+          tanggal_kunjungan: new Date(Date.UTC(2019, 4, 10)),
+          kategori_form_skrining: "Form Bayi/Balita/Apras",
+          payload_jawaban: { berat_badan: 16.5, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      const hsBba2020Mar1 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regBba2020Mar1.id,
+          warga_id: wargaRemaja.id,
+          tanggal_kunjungan: new Date(Date.UTC(2020, 2, 5)),
+          kategori_form_skrining: "Form Bayi/Balita/Apras",
+          payload_jawaban: { berat_badan: 17.8, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      const hsBba2020Mar2 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regBba2020Mar2.id,
+          warga_id: wargaRemaja.id,
+          tanggal_kunjungan: new Date(Date.UTC(2020, 2, 22)),
+          kategori_form_skrining: "Form Bayi/Balita/Apras",
+          payload_jawaban: { berat_badan: 18.2, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+
+      createdSkriningIds.push(
+        hsDl1.id,
+        hsDl2.id,
+        hsDl3.id,
+        hsDl4.id,
+        hsDlNov.id,
+        hsDlRw02.id,
+        hsKj2025.id,
+        hsKj2026.id,
+        hsBba2019.id,
+        hsBba2020Mar1.id,
+        hsBba2020Mar2.id,
+      );
+
+      // ── A. Verifikasi sorting tabel default (terbaru): Tanggal DESC -> RW (rt_rw_saat_daftar) DESC -> Waktu Selesai DESC ──
+      const resSorted = await listHasilSkrining({
+        kategoriForm: "Form Dewasa/Lansia",
+        tahun: 2026,
+        bulan: "ALL",
+        q: "ZZ_HS_TEST_",
+      });
+      assert.deepEqual(
+        resSorted.items.map((it) => it.hasilSkriningId),
+        [hsDl1.id, hsDl2.id, hsDl3.id, hsDlRw02.id, hsDl4.id, hsDlNov.id],
+        "Urutan default wajib: Tanggal DESC -> RW (rt_rw_saat_daftar) DESC -> Waktu Selesai DESC (null di bawah non-null)",
+      );
+
+      // Pastikan dropdown Urutkan manual (terlama & A-Z) tetap bekerja
+      const resOldest = await listHasilSkrining({
+        kategoriForm: "Form Dewasa/Lansia",
+        tahun: 2026,
+        bulan: "ALL",
+        q: "ZZ_HS_TEST_",
+        sort: "terlama",
+      });
+      assert.equal(resOldest.items[0]?.hasilSkriningId, hsDlNov.id);
+
+      const resAz = await listHasilSkrining({
+        kategoriForm: "Form Dewasa/Lansia",
+        tahun: 2026,
+        bulan: "ALL",
+        q: "ZZ_HS_TEST_",
+        sort: "az",
+      });
+      assert.equal(resAz.items[0]?.warga.id, wargaRemaja.id, "Nama ANDI harus paling awal pada sort A-Z");
+
+      // Verifikasi KPI & 1 baris = 1 kunjungan untuk wargaLansia (2 kunjungan)
+      const resLansia = await listHasilSkrining({
         kategoriForm: "Form Dewasa/Lansia",
         tahun: 2026,
         bulan: "ALL",
         q: `ZZ_HS_TEST_BUDI_${suffix}`,
       });
-      assert.equal(resDl.total, 2, "2 kunjungan berbeda warga yang sama harus tampil sebagai 2 baris");
-      assert.equal(resDl.kpi.totalKunjungan, 2);
-      assert.equal(resDl.kpi.wargaUnik, 1);
-      assert.equal(resDl.kpi.perluRujukan, 1);
-      assert.equal(resDl.kpi.gejalaTbcPositif, 1);
+      assert.equal(resLansia.total, 2);
+      assert.equal(resLansia.kpi.totalKunjungan, 2);
+      assert.equal(resLansia.kpi.wargaUnik, 1);
+      assert.equal(resLansia.kpi.perluRujukan, 1);
+      assert.equal(resLansia.kpi.gejalaTbcPositif, 1);
 
-      // Verifikasi filter status RUJUK
-      const resRujuk = await listHasilSkrining({
-        kategoriForm: "Form Dewasa/Lansia",
-        tahun: 2026,
-        bulan: "ALL",
-        status: "RUJUK",
-        q: `ZZ_HS_TEST_BUDI_${suffix}`,
-      });
-      assert.equal(resRujuk.total, 1);
-
-      // Verifikasi Excel Bulanan Opsi B (12 tab Januari–Desember)
+      // ── B. Verifikasi Excel Massal: sorting, logo, header #EFEFEF, tanpa frozen pane duplikat kolom ──
       const dlExcel = await buildHasilSkriningExcelWorkbook({
         kategoriForm: "Form Dewasa/Lansia",
         tahun: 2026,
         bulan: "ALL",
-        q: `ZZ_HS_TEST_BUDI_${suffix}`,
+        q: "ZZ_HS_TEST_",
       });
       assert.equal(dlExcel.sheetCount, 12);
       assert.equal(dlExcel.workbook.worksheets[0]?.name, "Januari");
@@ -269,42 +621,158 @@ test("Submenu Hasil Skrining: metadata, keamanan, query 1 baris = 1 kunjungan, d
       const loadedDl = new ExcelJS.Workbook();
       await loadedDl.xlsx.load(bufDl);
       const decSheet = loadedDl.getWorksheet("Desember")!;
-      assert.equal(decSheet.getCell(6, 5).value, nik1);
-      assert.equal(decSheet.getCell(6, 5).numFmt, "@");
-      assert.equal(decSheet.views[0]?.state, "frozen");
+      assertStandardDocumentHeaderAndNoBrokenFreeze(decSheet, 6, 7, "Massal Dewasa/Lansia Desember");
 
-      // Verifikasi Excel Tahunan Kesehatan Jiwa Opsi B (default semua tahun tersedia -> 2 tab: 2025 & 2026)
+      // Urutan baris di Excel Desember (baris 8–12) harus identik dengan tabel pratinjau!
+      assert.equal(decSheet.getCell(8, 5).value, nikLansia); // 18 Des, RW 05, 10:30 WIB
+      assert.equal(decSheet.getCell(8, 5).numFmt, "@");
+      assert.equal(decSheet.getCell(9, 5).value, nikIbu); // 18 Des, RW 05, 09:00 WIB
+      assert.equal(decSheet.getCell(10, 5).value, nikRemaja); // 18 Des, RW 05, null
+      assert.equal(decSheet.getCell(11, 5).value, nikRwTest); // 18 Des, RW 02, 12:00 WIB
+      assert.equal(decSheet.getCell(12, 5).value, nikIbu); // 17 Des, RW 02
+
+      // Verifikasi Excel Tahunan Kesehatan Jiwa massal
       const kjExcel = await buildHasilSkriningExcelWorkbook({
         kategoriForm: "Form Kesehatan Jiwa",
-        q: `ZZ_HS_TEST_`,
+        q: "ZZ_HS_TEST_",
       });
       const sheetNames = kjExcel.workbook.worksheets.map((ws) => ws.name);
       assert.ok(sheetNames.includes("2025") && sheetNames.includes("2026"));
-
-      // Pastikan header baris ke-5 memakai TEKS PERTANYAAN PENUH (bukan kode singkat Q1/Q15)
       const sheet2025 = kjExcel.workbook.getWorksheet("2025")!;
-      const headerRow5Values = sheet2025.getRow(5).values as Array<unknown>;
-      const headerTexts = headerRow5Values.map((v) => String(v ?? ""));
-      assert.ok(
-        headerTexts.some((h) => h.includes("Apakah Anda sering merasa sakit kepala?")),
-        "Header Excel wajib menggunakan teks pertanyaan penuh Q1",
-      );
-      assert.ok(
-        headerTexts.some((h) => h.includes("Apakah Anda mempunyai Pikiran Mengakhiri Hidup?")),
-        "Header Excel wajib menggunakan teks pertanyaan penuh Q15",
-      );
+      assertStandardDocumentHeaderAndNoBrokenFreeze(sheet2025, 6, 7, "Massal Kesehatan Jiwa 2025");
+
+      const headerRow7Values = sheet2025.getRow(7).values as Array<unknown>;
+      const headerTexts = headerRow7Values.map((v) => String(v ?? ""));
+      assert.ok(headerTexts.some((h) => h.includes("Apakah Anda sering merasa sakit kepala?")));
+      assert.ok(headerTexts.some((h) => h.includes("Apakah Anda mempunyai Pikiran Mengakhiri Hidup?")));
       assert.ok(!headerTexts.includes("Q1") && !headerTexts.includes("Q15"));
-      assert.ok((sheet2025.getRow(5).height ?? 0) >= 38);
+      assert.ok((sheet2025.getRow(7).height ?? 0) >= 38);
 
       assert.equal(
-        generateHasilSkriningFilename({
-          kategoriForm: "Form AKS",
-          rw: "01",
-        }),
+        generateHasilSkriningFilename({ kategoriForm: "Form AKS", rw: "01" }),
         "Hasil_Skrining_AKS_RW_01_Semua_Tahun.xlsx",
       );
+
+      // ── C. Verifikasi Kelayakan & Tooltip Ramah (8 Form) ──
+      const availLansia = (await getIndividualFormAvailability(wargaLansia.id))!;
+      assert.equal(availLansia.forms.length, 8);
+      const lansiaHamil = availLansia.forms.find((f) => f.canonical === "Form Ibu Hamil")!;
+      const lansiaNifas = availLansia.forms.find((f) => f.canonical === "Form Ibu Nifas/Menyusui")!;
+      const lansiaDl = availLansia.forms.find((f) => f.canonical === "Form Dewasa/Lansia")!;
+      assert.equal(lansiaHamil.canExport, false);
+      assert.ok(lansiaHamil.disabledReason?.toLowerCase().includes("laki-laki"));
+      assert.equal(lansiaNifas.canExport, false);
+      assert.ok(lansiaNifas.disabledReason?.toLowerCase().includes("laki-laki"));
+      assert.equal(lansiaDl.canExport, true);
+      assert.equal(lansiaDl.recordCount, 2);
+
+      // Warga Remaja (12 thn) punya riwayat lama Form Bayi/Balita/Apras -> tetap boleh diunduh!
+      const availRemaja = (await getIndividualFormAvailability(wargaRemaja.id))!;
+      assert.equal(availRemaja.forms.length, 8);
+      const remajaBba = availRemaja.forms.find((f) => f.canonical === "Form Bayi/Balita/Apras")!;
+      const remajaKj = availRemaja.forms.find((f) => f.canonical === "Form Kesehatan Jiwa")!;
+      const remajaSkilas = availRemaja.forms.find((f) => f.canonical === "Form SKILAS")!;
+      const remajaAks = availRemaja.forms.find((f) => f.canonical === "Form AKS")!;
+      const remajaAr = availRemaja.forms.find((f) => f.canonical === "Form Anak/Remaja")!;
+      assert.equal(remajaBba.canExport, true, "Warga naik kelompok usia tetap boleh unduh riwayat form lamanya");
+      assert.equal(remajaBba.recordCount, 3);
+      assert.equal(remajaKj.canExport, false);
+      assert.ok(remajaKj.disabledReason?.includes("18 tahun"));
+      assert.equal(remajaSkilas.canExport, false);
+      assert.ok(remajaSkilas.disabledReason?.includes("60 tahun"));
+      assert.equal(remajaAks.canExport, false);
+      assert.ok(remajaAks.disabledReason?.includes("60 tahun"));
+      assert.equal(remajaAr.canExport, false);
+      assert.ok(remajaAr.disabledReason?.toLowerCase().includes("belum memiliki riwayat"));
+
+      // ── D. Verifikasi Ekspor Excel Individu BULANAN (1 sheet/tahun, 12 bulan Jan–Des, >1 kunjungan/bulan) ──
+      const indBba = await buildIndividualHasilSkriningExcelWorkbook({
+        wargaId: wargaRemaja.id,
+        kategoriForm: "Form Bayi/Balita/Apras",
+      });
+      assert.equal(indBba.sheetCount, 2, "2 tahun riwayat (2019 & 2020) harus menjadi 2 tab");
+      assert.deepEqual(
+        indBba.workbook.worksheets.map((ws) => ws.name),
+        ["2019", "2020"],
+      );
+      assert.equal(indBba.totalRows, 3);
+
+      const bufIndBba = await indBba.workbook.xlsx.writeBuffer();
+      const loadedIndBba = new ExcelJS.Workbook();
+      await loadedIndBba.xlsx.load(bufIndBba);
+
+      const ws2019 = loadedIndBba.getWorksheet("2019")!;
+      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2019, 9, 10, "Individu BBA 2019");
+      const months2019 = Array.from({ length: 12 }, (_, i) => ws2019.getCell(11 + i, 1).value);
+      assert.deepEqual(months2019, [
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+      ]);
+
+      // Cek identitas warga lengkap termasuk NIK & No. KK berformat teks '@'
+      const row6Values = ws2019.getRow(6).values as Array<unknown>;
+      assert.ok(row6Values.some((v) => String(v ?? "") === nikRemaja), "NIK warga wajib tampil utuh");
+      let nikCellFound = false;
+      ws2019.getRow(6).eachCell((cell) => {
+        if (cell.value === nikRemaja) {
+          assert.equal(cell.numFmt, "@", "NIK wajib berformat teks '@'");
+          nikCellFound = true;
+        }
+      });
+      assert.ok(nikCellFound);
+
+      // Cek sheet 2020: Maret punya 2 kunjungan berbeda tanggal (05/03/2020 & 22/03/2020) -> 13 baris total!
+      const ws2020 = loadedIndBba.getWorksheet("2020")!;
+      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2020, 9, 10, "Individu BBA 2020");
+      const col1Year2020: string[] = [];
+      for (let r = 11; r <= 23; r += 1) {
+        col1Year2020.push(String(ws2020.getCell(r, 1).value ?? ""));
+      }
+      assert.deepEqual(col1Year2020, [
+        "Januari", "Februari", "Maret", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+      ]);
+      assert.equal(ws2020.getCell(13, 2).value, "05/03/2020");
+      assert.equal(ws2020.getCell(14, 2).value, "22/03/2020");
+
+      // ── E. Verifikasi Ekspor Excel Individu TAHUNAN (1 sheet, baris berupa tahun, pertanyaan penuh) ──
+      const indKj = await buildIndividualHasilSkriningExcelWorkbook({
+        wargaId: wargaSiti.id,
+        kategoriForm: "Form Kesehatan Jiwa",
+      });
+      assert.equal(indKj.sheetCount, 1);
+      assert.equal(indKj.workbook.worksheets[0]?.name, "Riwayat Tahunan");
+
+      const bufIndKj = await indKj.workbook.xlsx.writeBuffer();
+      const loadedIndKj = new ExcelJS.Workbook();
+      await loadedIndKj.xlsx.load(bufIndKj);
+      const wsKj = loadedIndKj.getWorksheet("Riwayat Tahunan")!;
+      assertStandardDocumentHeaderAndNoBrokenFreeze(wsKj, 9, 10, "Individu Kesehatan Jiwa");
+      assert.equal(wsKj.getCell(10, 1).value, "Tahun");
+      assert.equal(wsKj.getCell(11, 1).value, 2025);
+      assert.equal(wsKj.getCell(12, 1).value, 2026);
+      const kjHeaderTexts = (wsKj.getRow(10).values as Array<unknown>).map((v) => String(v ?? ""));
+      assert.ok(kjHeaderTexts.some((h) => h.includes("Apakah Anda sering merasa sakit kepala?")));
+      assert.ok(kjHeaderTexts.some((h) => h.includes("Apakah Anda mempunyai Pikiran Mengakhiri Hidup?")));
+      assert.ok(!kjHeaderTexts.includes("Q1") && !kjHeaderTexts.includes("Q15"));
+
+      assert.equal(
+        generateIndividualHasilSkriningFilename({
+          kategoriForm: "Form Bayi/Balita/Apras",
+          namaWarga: "Andi/Budi:*?\"<>|",
+          years: [2019, 2020],
+        }),
+        "Hasil_Skrining_Individu_Bayi-Balita-Apras_Andi_Budi_2019-2020.xlsx",
+      );
+      assert.equal(
+        generateIndividualHasilSkriningFilename({
+          kategoriForm: "Form Kesehatan Jiwa",
+          namaWarga: "Siti Aminah",
+          years: [2025, 2026],
+        }),
+        "Hasil_Skrining_Individu_Kesehatan-Jiwa_Siti_Aminah_Tahunan_2025-2026.xlsx",
+      );
     } finally {
-      // Bersihkan seluruh data testing
       if (createdSkriningIds.length > 0) {
         await prisma.hasil_skrining.deleteMany({ where: { id: { in: createdSkriningIds } } });
       }

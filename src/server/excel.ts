@@ -355,7 +355,7 @@ export function cleanCellValue(val: unknown): string | number | boolean | Date |
 
 // ─── §8.2 — Helper Membaca Aset Logo ────────────────────────────────────────
 
-function cariDanBacaLogo(namaFile: string): Buffer | null {
+export function cariDanBacaLogo(namaFile: string): Buffer | null {
   const possiblePaths = [
     path.join(process.cwd(), "public", "images", namaFile),
     path.join(process.cwd(), "_All", namaFile),

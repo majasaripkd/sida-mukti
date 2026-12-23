@@ -27,9 +27,16 @@ import {
   isValidScreeningFormName,
   type ScreeningTableColumnDef,
 } from "@/lib/screening-form-definitions";
-import { hitungDerivedWarga } from "@/lib/usia";
+import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
 import { formatJenisKelamin } from "@/lib/utils";
-import type { JenisFormSkrining } from "@/lib/skrining";
+import {
+  canUseStatusMedis,
+  getFormEligible,
+  isStatusMedis,
+  type JenisFormSkrining,
+  type KategoriPelayananSkrining,
+} from "@/lib/skrining";
+import { IDENTITAS_DOKUMEN, STYLES, cariDanBacaLogo } from "./excel";
 
 // ─── Konstanta ────────────────────────────────────────────────────────────────
 
@@ -116,6 +123,7 @@ export interface HasilSkriningRowItem {
   waktuSelesai: string | null;
   waktuDaftar: string | null;
   sasaranSaatDaftar: string | null;
+  rtRwSaatDaftar: string | null;
   payloadJawaban: Record<string, unknown>;
   kesimpulanRujukan: boolean;
   indikatorTbcPositif: boolean;
@@ -186,6 +194,62 @@ export function normalizeRwFilterValue(rw?: string | null): string | null {
   const digits = trimmed.replace(/\D/g, "");
   if (!digits) return null;
   return digits.padStart(2, "0");
+}
+
+/**
+ * Mengekstrak angka RW setelah tanda `/` dari nilai `RT/RW` (contoh: "03/05" -> 5).
+ * Mengembalikan -1 jika kosong atau tidak valid agar otomatis ditempatkan di akhir
+ * saat pengurutan menurun (descending).
+ */
+export function extractRwNumber(rtRw?: string | null): number {
+  if (!rtRw) return -1;
+  const trimmed = rtRw.trim();
+  if (!trimmed) return -1;
+  const part = trimmed.includes("/") ? trimmed.split("/")[1] : trimmed;
+  if (!part) return -1;
+  const digits = part.replace(/\D/g, "");
+  if (!digits) return -1;
+  const parsed = Number.parseInt(digits, 10);
+  return Number.isFinite(parsed) ? parsed : -1;
+}
+
+function compareHasilSkriningTerbaru(
+  a: {
+    id: number;
+    tanggalKunjungan: string;
+    rtRwSaatDaftar: string | null;
+    waktuSelesai: string | null;
+  },
+  b: {
+    id: number;
+    tanggalKunjungan: string;
+    rtRwSaatDaftar: string | null;
+    waktuSelesai: string | null;
+  },
+): number {
+  // 1. Tanggal Kunjungan (descending)
+  if (a.tanggalKunjungan !== b.tanggalKunjungan) {
+    return b.tanggalKunjungan.localeCompare(a.tanggalKunjungan);
+  }
+
+  // 2. Angka RW dari rt_rw_saat_daftar (descending)
+  const rwA = extractRwNumber(a.rtRwSaatDaftar);
+  const rwB = extractRwNumber(b.rtRwSaatDaftar);
+  if (rwA !== rwB) {
+    return rwB - rwA;
+  }
+
+  // 3. Waktu Selesai dari riwayat_pendaftaran (descending, null di paling bawah)
+  const tA = a.waktuSelesai ? Date.parse(a.waktuSelesai) : Number.NEGATIVE_INFINITY;
+  const tB = b.waktuSelesai ? Date.parse(b.waktuSelesai) : Number.NEGATIVE_INFINITY;
+  const validA = Number.isFinite(tA) ? tA : Number.NEGATIVE_INFINITY;
+  const validB = Number.isFinite(tB) ? tB : Number.NEGATIVE_INFINITY;
+  if (validA !== validB) {
+    return validB - validA;
+  }
+
+  // 4. Tie-breaker deterministik berdasarkan ID terbaru
+  return b.id - a.id;
 }
 
 function extractRwDigits(rtRw?: string | null): string | null {
@@ -354,6 +418,7 @@ type RawHasilSkriningRecord = Prisma.hasil_skriningGetPayload<{
         waktu_selesai: true;
         waktu_daftar: true;
         sasaran_saat_daftar: true;
+        rt_rw_saat_daftar: true;
       };
     };
   };
@@ -384,6 +449,7 @@ function mapRecordToRowItem(r: RawHasilSkriningRecord): HasilSkriningRowItem {
     waktuSelesai: r.riwayat_pendaftaran?.waktu_selesai?.toISOString() ?? null,
     waktuDaftar: r.riwayat_pendaftaran?.waktu_daftar?.toISOString() ?? null,
     sasaranSaatDaftar: r.riwayat_pendaftaran?.sasaran_saat_daftar ?? null,
+    rtRwSaatDaftar: r.riwayat_pendaftaran?.rt_rw_saat_daftar ?? null,
     payloadJawaban: (r.payload_jawaban ?? {}) as Record<string, unknown>,
     kesimpulanRujukan: r.kesimpulan_rujukan,
     indikatorTbcPositif: r.indikator_tbc_positif,
@@ -485,6 +551,12 @@ export async function listHasilSkrining(
         kesimpulan_rujukan: true,
         indikator_tbc_positif: true,
         master_warga: rwCode ? { select: { rt_rw: true } } : false,
+        riwayat_pendaftaran: {
+          select: {
+            rt_rw_saat_daftar: true,
+            waktu_selesai: true,
+          },
+        },
       },
     }),
     getAvailableYearsForForm(kategoriForm),
@@ -538,23 +610,68 @@ export async function listHasilSkrining(
 
   let records: RawHasilSkriningRecord[] = [];
   if (total > 0) {
-    const allowedIds = validActiveRows.map((r) => r.id);
-    records = await prisma.hasil_skrining.findMany({
-      where: { id: { in: allowedIds } },
-      include: {
-        master_warga: true,
-        riwayat_pendaftaran: {
-          select: {
-            waktu_selesai: true,
-            waktu_daftar: true,
-            sasaran_saat_daftar: true,
+    const sortMode = params.sort ?? "terbaru";
+    if (sortMode === "terbaru") {
+      const sortedIds = [...validActiveRows]
+        .sort((a, b) =>
+          compareHasilSkriningTerbaru(
+            {
+              id: a.id,
+              tanggalKunjungan: a.tanggal_kunjungan.toISOString().slice(0, 10),
+              rtRwSaatDaftar: a.riwayat_pendaftaran?.rt_rw_saat_daftar ?? null,
+              waktuSelesai: a.riwayat_pendaftaran?.waktu_selesai?.toISOString() ?? null,
+            },
+            {
+              id: b.id,
+              tanggalKunjungan: b.tanggal_kunjungan.toISOString().slice(0, 10),
+              rtRwSaatDaftar: b.riwayat_pendaftaran?.rt_rw_saat_daftar ?? null,
+              waktuSelesai: b.riwayat_pendaftaran?.waktu_selesai?.toISOString() ?? null,
+            },
+          ),
+        )
+        .map((r) => r.id);
+      const pageIds = sortedIds.slice(offset, offset + limit);
+      if (pageIds.length > 0) {
+        const fetched = await prisma.hasil_skrining.findMany({
+          where: { id: { in: pageIds } },
+          include: {
+            master_warga: true,
+            riwayat_pendaftaran: {
+              select: {
+                waktu_selesai: true,
+                waktu_daftar: true,
+                sasaran_saat_daftar: true,
+                rt_rw_saat_daftar: true,
+              },
+            },
+          },
+        });
+        const orderIndex = new Map<number, number>();
+        pageIds.forEach((id, idx) => orderIndex.set(id, idx));
+        records = fetched.sort(
+          (a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0),
+        );
+      }
+    } else {
+      const allowedIds = validActiveRows.map((r) => r.id);
+      records = await prisma.hasil_skrining.findMany({
+        where: { id: { in: allowedIds } },
+        include: {
+          master_warga: true,
+          riwayat_pendaftaran: {
+            select: {
+              waktu_selesai: true,
+              waktu_daftar: true,
+              sasaran_saat_daftar: true,
+              rt_rw_saat_daftar: true,
+            },
           },
         },
-      },
-      orderBy: buildOrderBy(params.sort),
-      skip: offset,
-      take: limit,
-    });
+        orderBy: buildOrderBy(sortMode),
+        skip: offset,
+        take: limit,
+      });
+    }
   }
 
   const items = records.map(mapRecordToRowItem);
@@ -597,22 +714,40 @@ export async function listAllHasilSkriningForExport(
           waktu_selesai: true,
           waktu_daftar: true,
           sasaran_saat_daftar: true,
+          rt_rw_saat_daftar: true,
         },
       },
     },
-    orderBy: [{ tanggal_kunjungan: "asc" }, { master_warga: { nama: "asc" } }, { id: "asc" }],
+    orderBy: [{ tanggal_kunjungan: "desc" }, { id: "desc" }],
   });
 
   const mapped = records.map(mapRecordToRowItem);
-  return mapped.filter((item) => {
-    if (params.tahun === "ALL" && bulanFilter !== null && item.bulan !== bulanFilter) {
-      return false;
-    }
-    if (rwCode && extractRwDigits(item.warga.rt_rw) !== rwCode) {
-      return false;
-    }
-    return true;
-  });
+  return mapped
+    .filter((item) => {
+      if (params.tahun === "ALL" && bulanFilter !== null && item.bulan !== bulanFilter) {
+        return false;
+      }
+      if (rwCode && extractRwDigits(item.warga.rt_rw) !== rwCode) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) =>
+      compareHasilSkriningTerbaru(
+        {
+          id: a.hasilSkriningId,
+          tanggalKunjungan: a.tanggalKunjungan,
+          rtRwSaatDaftar: a.rtRwSaatDaftar,
+          waktuSelesai: a.waktuSelesai,
+        },
+        {
+          id: b.hasilSkriningId,
+          tanggalKunjungan: b.tanggalKunjungan,
+          rtRwSaatDaftar: b.rtRwSaatDaftar,
+          waktuSelesai: b.waktuSelesai,
+        },
+      ),
+    );
 }
 
 // ─── Excel Multi-Sheet Builder (Opsi B) ───────────────────────────────────────
@@ -679,6 +814,212 @@ interface ExcelIdentityColDef {
   isText?: boolean;
 }
 
+// Cache ID gambar logo per workbook agar tidak menggandakan binary PNG di multi-sheet
+const workbookLogoCache = new WeakMap<
+  ExcelJS.Workbook,
+  { pemkabId: number | null; posyanduId: number | null }
+>();
+
+function getWorkbookLogoIds(workbook: ExcelJS.Workbook): {
+  pemkabId: number | null;
+  posyanduId: number | null;
+} {
+  const cached = workbookLogoCache.get(workbook);
+  if (cached) return cached;
+
+  const bufPemkab = cariDanBacaLogo("logo_pemkab.png");
+  const bufPosyandu = cariDanBacaLogo("logo_posyandu.png");
+
+  const pemkabId = bufPemkab
+    ? workbook.addImage({
+        buffer: bufPemkab as unknown as ExcelJS.Buffer,
+        extension: "png",
+      })
+    : null;
+  const posyanduId = bufPosyandu
+    ? workbook.addImage({
+        buffer: bufPosyandu as unknown as ExcelJS.Buffer,
+        extension: "png",
+      })
+    : null;
+
+  const entry = { pemkabId, posyanduId };
+  workbookLogoCache.set(workbook, entry);
+  return entry;
+}
+
+/**
+ * Merender header identitas dokumen Posyandu Sida Mukti (baris 1–5) identik dengan
+ * format Tabel Rekapitulasi / Data Register pada `src/server/excel.ts`.
+ */
+function renderHasilSkriningDocumentHeader(options: {
+  worksheet: ExcelJS.Worksheet;
+  workbook: ExcelJS.Workbook;
+  judulUtama: string;
+  keteranganBaris4: string;
+  totalCols: number;
+  columnWidths: number[];
+}): void {
+  const { worksheet, workbook, judulUtama, keteranganBaris4, totalCols, columnWidths } = options;
+
+  const mergeStartCol = totalCols >= 3 ? 2 : 1;
+  const mergeEndCol = totalCols >= 3 ? totalCols - 1 : totalCols;
+  const mergedSpanWidth = columnWidths
+    .slice(mergeStartCol - 1, mergeEndCol)
+    .reduce((sum, w) => sum + w, 0);
+
+  // Row 1: Judul Utama (huruf kapital, Calibri bold 14pt, center & middle)
+  const rowJudul = worksheet.getRow(1);
+  if (mergeEndCol > mergeStartCol) {
+    worksheet.mergeCells(1, mergeStartCol, 1, mergeEndCol);
+  }
+  const cellJudul = worksheet.getCell(1, mergeStartCol);
+  cellJudul.value = judulUtama.toUpperCase();
+  cellJudul.font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF000000" } };
+  cellJudul.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  rowJudul.height = Math.max(24, estimateWrappedLines(judulUtama.toUpperCase(), mergedSpanWidth * 0.85) * 18 + 6);
+
+  // Row 2: Subjudul Posyandu Sida Mukti (Calibri bold 12pt, center & middle)
+  const rowSubjudul = worksheet.getRow(2);
+  rowSubjudul.height = 18;
+  if (mergeEndCol > mergeStartCol) {
+    worksheet.mergeCells(2, mergeStartCol, 2, mergeEndCol);
+  }
+  const cellSubjudul = worksheet.getCell(2, mergeStartCol);
+  cellSubjudul.value = IDENTITAS_DOKUMEN.SUBJUDUL;
+  cellSubjudul.font = { name: "Calibri", size: 12, bold: true, color: { argb: "FF000000" } };
+  cellSubjudul.alignment = { horizontal: "center", vertical: "middle" };
+
+  // Row 3: Alamat (Calibri 10pt, center & middle)
+  const rowAlamat = worksheet.getRow(3);
+  rowAlamat.height = 16;
+  if (mergeEndCol > mergeStartCol) {
+    worksheet.mergeCells(3, mergeStartCol, 3, mergeEndCol);
+  }
+  const cellAlamat = worksheet.getCell(3, mergeStartCol);
+  cellAlamat.value = IDENTITAS_DOKUMEN.ALAMAT;
+  cellAlamat.font = { name: "Calibri", size: 10, color: { argb: "FF000000" } };
+  cellAlamat.alignment = { horizontal: "center", vertical: "middle" };
+
+  // Row 4: Keterangan wilayah / periode / identitas (Calibri bold 10pt, center & middle)
+  const rowKet = worksheet.getRow(4);
+  if (mergeEndCol > mergeStartCol) {
+    worksheet.mergeCells(4, mergeStartCol, 4, mergeEndCol);
+  }
+  const cellKet = worksheet.getCell(4, mergeStartCol);
+  cellKet.value = keteranganBaris4;
+  cellKet.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF000000" } };
+  cellKet.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  rowKet.height = Math.max(16, estimateWrappedLines(keteranganBaris4, Math.max(30, mergedSpanWidth)) * 14 + 4);
+
+  // Row 5: Spacer Row
+  worksheet.getRow(5).height = 10;
+
+  // Logo simetris kiri (logo_pemkab.png) & kanan (logo_posyandu.png)
+  const { pemkabId, posyanduId } = getWorkbookLogoIds(workbook);
+  if (pemkabId !== null) {
+    worksheet.addImage(pemkabId, {
+      tl: { col: 0.1, row: 0.1 },
+      ext: { width: 62, height: 62 },
+    });
+  }
+  if (posyanduId !== null) {
+    const colRight = Math.max(1, totalCols - 1);
+    worksheet.addImage(posyanduId, {
+      tl: { col: colRight + 0.1, row: 0.1 },
+      ext: { width: 62, height: 62 },
+    });
+  }
+}
+
+function styleStandardHeaderCell(cell: ExcelJS.Cell): void {
+  cell.fill = STYLES.headerFill;
+  cell.font = STYLES.headerFont;
+  cell.alignment = STYLES.headerAlignment;
+  cell.border = STYLES.thinBorder;
+}
+
+/**
+ * Merender header tabel 2 tingkat (Tier 1 pengelompokan section, Tier 2 teks pertanyaan penuh)
+ * dengan gaya seragam Tabel Rekapitulasi / Data Register (#EFEFEF, Calibri bold 10pt hitam,
+ * center & middle align, wrapText, tinggi baris dinamis, border tipis #BFBFBF).
+ */
+function renderTwoTierTableHeaders(options: {
+  ws: ExcelJS.Worksheet;
+  tier1RowNum: number;
+  tier2RowNum: number;
+  fixedGroupTitle: string;
+  fixedCols: Array<{ header: string; width: number }>;
+  paramColumns: ScreeningTableColumnDef[];
+  paramWidths: number[];
+}): void {
+  const { ws, tier1RowNum, tier2RowNum, fixedGroupTitle, fixedCols, paramColumns, paramWidths } =
+    options;
+
+  // Tier 1: Pengelompokan section
+  let maxTier1Lines = 1;
+  if (fixedCols.length > 1) {
+    ws.mergeCells(tier1RowNum, 1, tier1RowNum, fixedCols.length);
+  }
+  const fixedGroupWidth = fixedCols.reduce((acc, col) => acc + col.width, 0);
+  const fixedGroupCell = ws.getCell(tier1RowNum, 1);
+  fixedGroupCell.value = fixedGroupTitle;
+  for (let c = 1; c <= fixedCols.length; c++) {
+    styleStandardHeaderCell(ws.getCell(tier1RowNum, c));
+  }
+  maxTier1Lines = Math.max(maxTier1Lines, estimateWrappedLines(fixedGroupTitle, fixedGroupWidth));
+
+  let runStart = 0;
+  while (runStart < paramColumns.length) {
+    const groupTitle = paramColumns[runStart]!.sectionTitle || paramColumns[runStart]!.sectionBadge;
+    let runEnd = runStart;
+    while (
+      runEnd + 1 < paramColumns.length &&
+      (paramColumns[runEnd + 1]!.sectionTitle || paramColumns[runEnd + 1]!.sectionBadge) === groupTitle
+    ) {
+      runEnd += 1;
+    }
+
+    const excelStartCol = fixedCols.length + runStart + 1;
+    const excelEndCol = fixedCols.length + runEnd + 1;
+    const spanWidth = paramWidths
+      .slice(runStart, runEnd + 1)
+      .reduce((acc, w) => acc + w, 0);
+    if (excelEndCol > excelStartCol) {
+      ws.mergeCells(tier1RowNum, excelStartCol, tier1RowNum, excelEndCol);
+    }
+    const gCell = ws.getCell(tier1RowNum, excelStartCol);
+    gCell.value = groupTitle;
+    for (let c = excelStartCol; c <= excelEndCol; c++) {
+      styleStandardHeaderCell(ws.getCell(tier1RowNum, c));
+    }
+    maxTier1Lines = Math.max(maxTier1Lines, estimateWrappedLines(groupTitle, spanWidth));
+
+    runStart = runEnd + 1;
+  }
+  ws.getRow(tier1RowNum).height = Math.min(80, Math.max(26, maxTier1Lines * 15 + 10));
+
+  // Tier 2: Nama kolom / teks pertanyaan penuh (wrapText + tinggi dinamis)
+  let maxTier2Lines = 2;
+  fixedCols.forEach((col, idx) => {
+    const cell = ws.getCell(tier2RowNum, idx + 1);
+    cell.value = col.header;
+    styleStandardHeaderCell(cell);
+    maxTier2Lines = Math.max(maxTier2Lines, estimateWrappedLines(col.header, col.width));
+  });
+
+  paramColumns.forEach((col, idx) => {
+    const excelCol = fixedCols.length + idx + 1;
+    const cell = ws.getCell(tier2RowNum, excelCol);
+    // WAJIB: teks pertanyaan penuh (bukan kode singkat Q1/Q2)
+    cell.value = col.label;
+    styleStandardHeaderCell(cell);
+    maxTier2Lines = Math.max(maxTier2Lines, estimateWrappedLines(col.label, paramWidths[idx] ?? 24));
+  });
+
+  ws.getRow(tier2RowNum).height = Math.min(160, Math.max(38, maxTier2Lines * 15 + 14));
+}
+
 function populateSheetForHasilSkrining(options: {
   workbook: ExcelJS.Workbook;
   sheetName: string;
@@ -709,8 +1050,9 @@ function populateSheetForHasilSkrining(options: {
   } = options;
 
   const meta = getScreeningFormMeta(kategoriForm);
+  // Samakan view worksheet dengan Tabel Rekapitulasi / Data Register (tanpa frozen pane tak lengkap)
   const ws = workbook.addWorksheet(sanitizeSheetName(sheetName), {
-    views: [{ state: "frozen", xSplit: 4, ySplit: 5, showGridLines: true }],
+    views: [{ showGridLines: true }],
   });
 
   const identityCols: ExcelIdentityColDef[] = [
@@ -737,134 +1079,63 @@ function populateSheetForHasilSkrining(options: {
   }
 
   const totalCols = identityCols.length + paramColumns.length;
+  const columnWidths: number[] = [];
 
   // Atur lebar kolom
   identityCols.forEach((col, idx) => {
+    columnWidths.push(col.width);
     ws.getColumn(idx + 1).width = col.width;
   });
   const paramWidths: number[] = [];
   paramColumns.forEach((col, idx) => {
     const w = estimateColumnWidth(col.label);
     paramWidths.push(w);
+    columnWidths.push(w);
     ws.getColumn(identityCols.length + idx + 1).width = w;
   });
 
-  const thinBorder: Partial<ExcelJS.Borders> = {
-    top: { style: "thin", color: { argb: "FFD1D5DB" } },
-    left: { style: "thin", color: { argb: "FFD1D5DB" } },
-    bottom: { style: "thin", color: { argb: "FFD1D5DB" } },
-    right: { style: "thin", color: { argb: "FFD1D5DB" } },
-  };
+  // ── Baris 1–5: Identitas Dokumen & Logo Simetris (seragam Tabel Rekapitulasi / Data Register) ──
+  const judulUtama = `Data Hasil Skrining ${kategoriForm}${meta?.kategori ? ` (${meta.kategori})` : ""}`;
+  const keteranganBaris4 = `Wilayah: ${rwLabel} • Periode: ${periodLabel} • Domisili: ${domisiliLabel} • Tindak Lanjut: ${statusLabel} • Diunduh: ${downloadTimestamp}`;
 
-  // ── Baris 1: Judul Utama ──
-  ws.mergeCells(1, 1, 1, totalCols);
-  const titleCell = ws.getCell(1, 1);
-  titleCell.value = `DATA HASIL SKRINING — ${kategoriForm.toUpperCase()} (${meta?.kategori ?? ""})`;
-  titleCell.font = { name: "Calibri", bold: true, size: 13, color: { argb: "FFFFFFFF" } };
-  titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF15803D" } };
-  titleCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-  ws.getRow(1).height = 30;
-
-  // ── Baris 2: Identitas Dokumen & Filter ──
-  ws.mergeCells(2, 1, 2, totalCols);
-  const subCell = ws.getCell(2, 1);
-  subCell.value = `Posyandu Sida Mukti • Majasari, Bukateja, Purbalingga, 53382 • Wilayah: ${rwLabel} • Domisili: ${domisiliLabel} • Tindak Lanjut: ${statusLabel} • Periode: ${periodLabel} • Diunduh: ${downloadTimestamp}`;
-  subCell.font = { name: "Calibri", italic: true, size: 10, color: { argb: "FF1F2937" } };
-  subCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF0FDF4" } };
-  subCell.alignment = { vertical: "middle", horizontal: "left", indent: 1, wrapText: true };
-  subCell.border = thinBorder;
-  ws.getRow(2).height = 22;
-
-  // ── Baris 3: Spacer tipis ──
-  ws.getRow(3).height = 8;
-
-  // ── Baris 4: Header Tier 1 (Section Grouping) ──
-  const rowTier1 = ws.getRow(4);
-  rowTier1.height = 26;
-
-  ws.mergeCells(4, 1, 4, identityCols.length);
-  const idGroupCell = ws.getCell(4, 1);
-  idGroupCell.value = "Identitas Warga & Konteks Kunjungan";
-  idGroupCell.font = { name: "Calibri", bold: true, size: 10, color: { argb: "FF14532D" } };
-  idGroupCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCFCE7" } };
-  idGroupCell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-  for (let c = 1; c <= identityCols.length; c++) {
-    ws.getCell(4, c).border = thinBorder;
-  }
-
-  let runStart = 0;
-  while (runStart < paramColumns.length) {
-    const groupTitle = paramColumns[runStart]!.sectionTitle || paramColumns[runStart]!.sectionBadge;
-    let runEnd = runStart;
-    while (
-      runEnd + 1 < paramColumns.length &&
-      (paramColumns[runEnd + 1]!.sectionTitle || paramColumns[runEnd + 1]!.sectionBadge) === groupTitle
-    ) {
-      runEnd += 1;
-    }
-
-    const excelStartCol = identityCols.length + runStart + 1;
-    const excelEndCol = identityCols.length + runEnd + 1;
-    if (excelEndCol > excelStartCol) {
-      ws.mergeCells(4, excelStartCol, 4, excelEndCol);
-    }
-    const gCell = ws.getCell(4, excelStartCol);
-    gCell.value = groupTitle;
-    gCell.font = { name: "Calibri", bold: true, size: 10, color: { argb: "FF14532D" } };
-    gCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFBBF7D0" } };
-    gCell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    for (let c = excelStartCol; c <= excelEndCol; c++) {
-      ws.getCell(4, c).border = thinBorder;
-    }
-
-    runStart = runEnd + 1;
-  }
-
-  // ── Baris 5: Header Tier 2 (TEKS PERTANYAAN PENUH, wrapText + tinggi dinamis) ──
-  const rowTier2 = ws.getRow(5);
-  let maxLines = 2;
-
-  identityCols.forEach((col, idx) => {
-    const cell = ws.getCell(5, idx + 1);
-    cell.value = col.header;
-    cell.font = { name: "Calibri", bold: true, size: 10, color: { argb: "FF111827" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
-    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    cell.border = thinBorder;
-    maxLines = Math.max(maxLines, estimateWrappedLines(col.header, col.width));
+  renderHasilSkriningDocumentHeader({
+    worksheet: ws,
+    workbook,
+    judulUtama,
+    keteranganBaris4,
+    totalCols,
+    columnWidths,
   });
 
-  paramColumns.forEach((col, idx) => {
-    const excelCol = identityCols.length + idx + 1;
-    const cell = ws.getCell(5, excelCol);
-    // WAJIB: teks pertanyaan penuh (bukan kode singkat Q1/Q2)
-    cell.value = col.label;
-    cell.font = { name: "Calibri", bold: true, size: 10, color: { argb: "FF111827" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFECFDF5" } };
-    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    cell.border = thinBorder;
-    maxLines = Math.max(maxLines, estimateWrappedLines(col.label, paramWidths[idx] ?? 24));
+  // ── Baris 6 & 7: Header Tabel 2 Tingkat (#EFEFEF, Calibri bold 10pt hitam, wrapText + tinggi dinamis) ──
+  renderTwoTierTableHeaders({
+    ws,
+    tier1RowNum: 6,
+    tier2RowNum: 7,
+    fixedGroupTitle: "Identitas Warga & Konteks Kunjungan",
+    fixedCols: identityCols,
+    paramColumns,
+    paramWidths,
   });
 
-  rowTier2.height = Math.min(140, Math.max(38, maxLines * 15 + 14));
-
-  // ── Baris Data (6+) — 1 baris = 1 kunjungan ──
+  // ── Baris Data (8+) — 1 baris = 1 kunjungan ──
+  const dataStartRow = 8;
   if (rows.length === 0) {
-    ws.mergeCells(6, 1, 6, totalCols);
-    const emptyCell = ws.getCell(6, 1);
+    ws.mergeCells(dataStartRow, 1, dataStartRow, totalCols);
+    const emptyCell = ws.getCell(dataStartRow, 1);
     emptyCell.value = emptyMessage;
     emptyCell.font = { name: "Calibri", italic: true, size: 10, color: { argb: "FF6B7280" } };
     emptyCell.alignment = { vertical: "middle", horizontal: "center" };
     emptyCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF9FAFB" } };
     for (let c = 1; c <= totalCols; c++) {
-      ws.getCell(6, c).border = thinBorder;
+      ws.getCell(dataStartRow, c).border = STYLES.thinBorder;
     }
-    ws.getRow(6).height = 28;
+    ws.getRow(dataStartRow).height = 28;
     return;
   }
 
   rows.forEach((item, rowIdx) => {
-    const rNum = 6 + rowIdx;
+    const rNum = dataStartRow + rowIdx;
     const excelRow = ws.getRow(rNum);
     const isAnnual = isAnnualScreeningForm(kategoriForm);
     const periodeText = isAnnual
@@ -902,7 +1173,7 @@ function populateSheetForHasilSkrining(options: {
       const cell = ws.getCell(rNum, idx + 1);
       cell.value = val;
       cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
-      cell.border = thinBorder;
+      cell.border = STYLES.thinBorder;
       cell.alignment = {
         vertical: "middle",
         horizontal: idx === 3 ? "left" : "center",
@@ -937,7 +1208,7 @@ function populateSheetForHasilSkrining(options: {
       cell.value = formattedVal;
       cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBg } };
-      cell.border = thinBorder;
+      cell.border = STYLES.thinBorder;
       cell.alignment = {
         vertical: "middle",
         horizontal: col.type === "textarea" ? "left" : "center",
@@ -1150,6 +1421,639 @@ export async function buildHasilSkriningExcelWorkbook(
   return {
     workbook,
     filename: generateHasilSkriningFilename(effectiveParams),
+    totalRows: rows.length,
+    sheetCount,
+  };
+}
+
+// ─── Kelayakan & Ekspor Excel Hasil Skrining Per-Individu ─────────────────────
+
+export interface IndividualFormAvailabilityItem {
+  canonical: JenisFormSkrining;
+  label: string;
+  fileSlug: string;
+  kategori: KategoriPelayananSkrining;
+  frekuensi: "bulanan" | "tahunan";
+  recordCount: number;
+  hasHistory: boolean;
+  isEligible: boolean;
+  canExport: boolean;
+  disabledReason: string | null;
+  tooltip: string;
+}
+
+export interface IndividualFormAvailabilityResult {
+  warga: {
+    id: number;
+    nama: string;
+    nik: string;
+    jenis_kelamin: string;
+    usia: number;
+    usia_bulan: number;
+    sasaran_individu: string;
+    status_medis: string | null;
+  };
+  forms: IndividualFormAvailabilityItem[];
+}
+
+function buildDisabledReasonForForm(options: {
+  canonical: JenisFormSkrining;
+  label: string;
+  jenisKelamin: string;
+  usia: number;
+  usiaBulan: number;
+  isEligible: boolean;
+}): string {
+  const { canonical, label, jenisKelamin, usia, usiaBulan, isEligible } = options;
+  const isMale =
+    jenisKelamin.toLowerCase().includes("laki") ||
+    jenisKelamin.trim().toLowerCase() === "l";
+
+  if (canonical === "Form Ibu Hamil" || canonical === "Form Ibu Nifas/Menyusui") {
+    const peruntukan = canonical === "Form Ibu Hamil" ? "ibu hamil" : "ibu nifas/menyusui";
+    if (isMale) {
+      return `Tidak tersedia untuk warga laki-laki. Form ${label} khusus untuk ${peruntukan} (perempuan usia 10–59 tahun) dan belum memiliki riwayat data.`;
+    }
+    if (!canUseStatusMedis(jenisKelamin, usia)) {
+      if (usia < 10) {
+        return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus perempuan usia 10–59 tahun) dan belum memiliki riwayat ${label}.`;
+      }
+      return `Tidak tersedia untuk usia ${usia} tahun (khusus perempuan usia 10–59 tahun) karena warga belum memiliki riwayat ${label}.`;
+    }
+    if (isEligible) {
+      return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+    }
+    return `Warga belum memiliki riwayat ${label} dan status medis saat ini bukan ${peruntukan === "ibu hamil" ? "Ibu Hamil" : "Ibu Nifas/Menyusui"}.`;
+  }
+
+  if (canonical === "Form Dewasa/Lansia" || canonical === "Form Kesehatan Jiwa") {
+    if (usia < 18) {
+      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus usia ≥ 18 tahun) dan belum memiliki riwayat ${label}.`;
+    }
+    return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+  }
+
+  if (canonical === "Form SKILAS" || canonical === "Form AKS") {
+    if (usia < 60) {
+      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus lansia usia ≥ 60 tahun) dan belum memiliki riwayat ${label}.`;
+    }
+    return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+  }
+
+  if (canonical === "Form Bayi/Balita/Apras") {
+    if (usiaBulan > 71) {
+      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang 0–71 bulan) dan belum memiliki riwayat ${label}.`;
+    }
+    return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+  }
+
+  if (canonical === "Form Anak/Remaja") {
+    if (usiaBulan <= 71) {
+      return `Belum tersedia karena usia warga saat ini ${usiaBulan} bulan (khusus usia 6–17 tahun) dan belum memiliki riwayat ${label}.`;
+    }
+    if (usia >= 18) {
+      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang 6–17 tahun) dan belum memiliki riwayat ${label}.`;
+    }
+    return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+  }
+
+  return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
+}
+
+/**
+ * Mengecek ketersediaan & kelayakan ekspor Excel per-individu untuk seluruh 8 form skrining.
+ * Menggabungkan aturan kelayakan resmi (`canUseStatusMedis` & `getFormEligible`) dengan
+ * pengecekan riwayat aktual di tabel `hasil_skrining` milik warga tersebut.
+ */
+export async function getIndividualFormAvailability(
+  wargaId: number,
+): Promise<IndividualFormAvailabilityResult | null> {
+  const [warga, groupedCounts] = await Promise.all([
+    prisma.master_warga.findUnique({ where: { id: wargaId } }),
+    prisma.hasil_skrining.groupBy({
+      by: ["kategori_form_skrining"],
+      where: { warga_id: wargaId },
+      _count: { _all: true },
+    }),
+  ]);
+
+  if (!warga) return null;
+
+  const jenisKelamin = formatJenisKelamin(warga.jenis_kelamin);
+  const statusMedisRaw = mapPrismaStatusMedis(warga.status_medis);
+  const derived = hitungDerivedWarga(
+    warga.tanggal_lahir,
+    warga.tanggal_meninggal,
+    statusMedisRaw,
+    jenisKelamin === "Perempuan" ? "Perempuan" : "Laki-laki",
+  );
+  const statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia);
+  const statusMedisValid = isStatusMedis(statusMedisRaw) ? statusMedisRaw : null;
+
+  const eligibleForms = getFormEligible({
+    usia: derived.usia,
+    jenis_kelamin: jenisKelamin,
+    status_usia: statusUsia,
+    sasaran_individu: derived.sasaran_individu,
+    status_medis: statusMedisValid,
+  });
+  const eligibleSet = new Set<string>(eligibleForms.map((f) => f.jenis_form));
+
+  const countMap = new Map<string, number>();
+  for (const row of groupedCounts) {
+    countMap.set(row.kategori_form_skrining, row._count._all);
+  }
+
+  const forms: IndividualFormAvailabilityItem[] = HASIL_SKRINING_FORMS.map((form) => {
+    const recordCount = countMap.get(form.canonical) ?? 0;
+    const hasHistory = recordCount > 0;
+    const isEligible = eligibleSet.has(form.canonical);
+    // Warga dengan riwayat aktual tetap boleh mengunduh arsip form lama meski sudah naik usia/berubah status.
+    const canExport = hasHistory;
+    const disabledReason = canExport
+      ? null
+      : buildDisabledReasonForForm({
+          canonical: form.canonical,
+          label: form.label,
+          jenisKelamin,
+          usia: derived.usia,
+          usiaBulan: derived.usia_bulan,
+          isEligible,
+        });
+    const tooltip = canExport
+      ? `Unduh Excel riwayat ${form.canonical} (${recordCount} kunjungan)`
+      : disabledReason!;
+
+    return {
+      canonical: form.canonical,
+      label: form.label,
+      fileSlug: form.fileSlug,
+      kategori: form.kategori,
+      frekuensi: form.frekuensi,
+      recordCount,
+      hasHistory,
+      isEligible,
+      canExport,
+      disabledReason,
+      tooltip,
+    };
+  });
+
+  return {
+    warga: {
+      id: warga.id,
+      nama: warga.nama,
+      nik: warga.nik,
+      jenis_kelamin: jenisKelamin,
+      usia: derived.usia,
+      usia_bulan: derived.usia_bulan,
+      sasaran_individu: derived.sasaran_individu,
+      status_medis: statusMedisRaw,
+    },
+    forms,
+  };
+}
+
+function sanitizeFilenameSegment(raw: string, maxLength = 40): string {
+  const cleaned = raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return "Warga";
+  return cleaned.length > maxLength ? cleaned.slice(0, maxLength).replace(/_+$/, "") : cleaned;
+}
+
+export function generateIndividualHasilSkriningFilename(params: {
+  kategoriForm: string;
+  namaWarga: string;
+  years: number[];
+}): string {
+  const kategoriForm = normalizeKategoriForm(params.kategoriForm);
+  const meta = getScreeningFormMeta(kategoriForm);
+  const formSlug = (meta?.fileSlug ?? kategoriForm).replace(/[^a-zA-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  const nameSlug = sanitizeFilenameSegment(params.namaWarga, 40);
+  const isAnnual = isAnnualScreeningForm(kategoriForm);
+
+  const uniqueYears = Array.from(new Set(params.years)).sort((a, b) => a - b);
+  let periodPart = isAnnual ? "Tahunan" : "Individu";
+  if (uniqueYears.length === 1) {
+    periodPart = isAnnual ? `Tahunan_${uniqueYears[0]}` : `${uniqueYears[0]}`;
+  } else if (uniqueYears.length > 1) {
+    const range = `${uniqueYears[0]}-${uniqueYears[uniqueYears.length - 1]}`;
+    periodPart = isAnnual ? `Tahunan_${range}` : range;
+  }
+
+  return `Hasil_Skrining_Individu_${formSlug}_${nameSlug}_${periodPart}.xlsx`;
+}
+
+function renderIndividualIdentityBlock(options: {
+  ws: ExcelJS.Worksheet;
+  totalCols: number;
+  columnWidths: number[];
+  warga: HasilSkriningWargaInfo;
+  periodeLabel: string;
+}): void {
+  const { ws, totalCols, columnWidths, warga, periodeLabel } = options;
+
+  const pairsRows: Array<Array<{ label: string; value: string; isText?: boolean; alignLeft?: boolean }>> = [
+    [
+      { label: "Nama Warga", value: warga.nama, alignLeft: true },
+      { label: "NIK", value: warga.nik, isText: true },
+      { label: "No. KK", value: warga.no_kk, isText: true },
+      { label: "Jenis Kelamin", value: warga.jenis_kelamin },
+    ],
+    [
+      { label: "Tanggal Lahir", value: formatDateDmy(warga.tanggal_lahir) },
+      { label: "RT/RW", value: warga.rt_rw },
+      { label: "Domisili", value: warga.domisili },
+      { label: "Periode", value: periodeLabel },
+    ],
+  ];
+
+  // Bagi kolom menjadi 4 pasangan (label 1 kolom + value beberapa kolom)
+  const numPairs = 4;
+  const remainingForValues = Math.max(numPairs, totalCols - numPairs);
+  const baseSpan = Math.floor(remainingForValues / numPairs);
+  const extraSpan = remainingForValues % numPairs;
+  const spans: Array<{ labelCol: number; valStart: number; valEnd: number }> = [];
+  let cursor = 1;
+  for (let i = 0; i < numPairs; i += 1) {
+    const valSpan = baseSpan + (i < extraSpan ? 1 : 0);
+    const labelCol = cursor;
+    const valStart = Math.min(totalCols, cursor + 1);
+    const valEnd = Math.min(totalCols, valStart + valSpan - 1);
+    spans.push({ labelCol, valStart, valEnd });
+    cursor = valEnd + 1;
+  }
+
+  pairsRows.forEach((rowPairs, rIdx) => {
+    const rowNum = 6 + rIdx;
+    let maxLines = 1;
+
+    rowPairs.forEach((pair, pIdx) => {
+      const span = spans[pIdx]!;
+      const labelCell = ws.getCell(rowNum, span.labelCol);
+      labelCell.value = pair.label;
+      styleStandardHeaderCell(labelCell);
+      maxLines = Math.max(
+        maxLines,
+        estimateWrappedLines(pair.label, columnWidths[span.labelCol - 1] ?? 14),
+      );
+
+      if (span.valEnd > span.valStart) {
+        ws.mergeCells(rowNum, span.valStart, rowNum, span.valEnd);
+      }
+      const valCell = ws.getCell(rowNum, span.valStart);
+      valCell.value = pair.value;
+      valCell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
+      valCell.alignment = {
+        vertical: "middle",
+        horizontal: pair.alignLeft ? "left" : "center",
+        wrapText: true,
+      };
+      if (pair.isText) {
+        valCell.numFmt = "@";
+      }
+      for (let c = span.valStart; c <= span.valEnd; c++) {
+        const sc = ws.getCell(rowNum, c);
+        sc.border = STYLES.thinBorder;
+        sc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+      }
+
+      const valWidth = columnWidths
+        .slice(span.valStart - 1, span.valEnd)
+        .reduce((sum, w) => sum + w, 0);
+      maxLines = Math.max(maxLines, estimateWrappedLines(pair.value, valWidth));
+    });
+
+    ws.getRow(rowNum).height = Math.max(22, maxLines * 15 + 8);
+  });
+
+  // Baris 8: Spacer sebelum header tabel
+  ws.getRow(8).height = 8;
+}
+
+function populateIndividualSheet(options: {
+  workbook: ExcelJS.Workbook;
+  sheetName: string;
+  kategoriForm: JenisFormSkrining;
+  warga: HasilSkriningWargaInfo;
+  periodeLabel: string;
+  isAnnual: boolean;
+  hasTbcIndicator: boolean;
+  paramColumns: ScreeningTableColumnDef[];
+  visitRows: HasilSkriningRowItem[];
+  tahunSheet?: number;
+}): void {
+  const {
+    workbook,
+    sheetName,
+    kategoriForm,
+    warga,
+    periodeLabel,
+    isAnnual,
+    hasTbcIndicator,
+    paramColumns,
+    visitRows,
+  } = options;
+
+  const ws = workbook.addWorksheet(sanitizeSheetName(sheetName), {
+    views: [{ showGridLines: true }],
+  });
+
+  const fixedCols: Array<{ header: string; width: number }> = [
+    { header: isAnnual ? "Tahun" : "Bulan", width: 14 },
+    { header: "Tgl Kunjungan", width: 15 },
+    { header: "Sasaran Saat Daftar", width: 18 },
+    { header: "Rujukan", width: 14 },
+  ];
+  if (hasTbcIndicator) {
+    fixedCols.push({ header: "Indikator TBC (≥ 2 Gejala)", width: 18 });
+  }
+
+  const totalCols = fixedCols.length + paramColumns.length;
+  const columnWidths: number[] = [];
+  fixedCols.forEach((col, idx) => {
+    columnWidths.push(col.width);
+    ws.getColumn(idx + 1).width = col.width;
+  });
+  const paramWidths: number[] = [];
+  paramColumns.forEach((col, idx) => {
+    const w = estimateColumnWidth(col.label);
+    paramWidths.push(w);
+    columnWidths.push(w);
+    ws.getColumn(fixedCols.length + idx + 1).width = w;
+  });
+
+  // Baris 1–5: Header Dokumen Standar Posyandu Sida Mukti + Logo Simetris
+  const meta = getScreeningFormMeta(kategoriForm);
+  const judulUtama = `Hasil Skrining Individu ${kategoriForm}${meta?.kategori ? ` (${meta.kategori})` : ""}`;
+  renderHasilSkriningDocumentHeader({
+    worksheet: ws,
+    workbook,
+    judulUtama,
+    keteranganBaris4: `Identitas Warga: ${warga.nama} • ${periodeLabel}`,
+    totalCols,
+    columnWidths,
+  });
+
+  // Baris 6–8: Kotak Identitas Warga (NIK & No. KK berformat teks "@")
+  renderIndividualIdentityBlock({
+    ws,
+    totalCols,
+    columnWidths,
+    warga,
+    periodeLabel,
+  });
+
+  // Baris 9–10: Header Tabel 2 Tingkat (#EFEFEF, teks pertanyaan penuh)
+  renderTwoTierTableHeaders({
+    ws,
+    tier1RowNum: 9,
+    tier2RowNum: 10,
+    fixedGroupTitle: isAnnual ? "Periode Tahun & Status Kunjungan" : "Periode Bulan & Status Kunjungan",
+    fixedCols,
+    paramColumns,
+    paramWidths,
+  });
+
+  const writeDataRow = (
+    rowNum: number,
+    periodCellText: string | number,
+    item: HasilSkriningRowItem | null,
+    rowIdxForStripe: number,
+  ) => {
+    const excelRow = ws.getRow(rowNum);
+    const rowBg = item
+      ? item.kesimpulanRujukan
+        ? "FFFFF1F2"
+        : item.indikatorTbcPositif
+          ? "FFFFFBEB"
+          : rowIdxForStripe % 2 === 1
+            ? "FFF9FAFB"
+            : "FFFFFFFF"
+      : rowIdxForStripe % 2 === 1
+        ? "FFF9FAFB"
+        : "FFFFFFFF";
+
+    const fixedValues: Array<string | number> = item
+      ? [
+          periodCellText,
+          formatDateDmy(item.tanggalKunjungan),
+          item.sasaranSaatDaftar ?? item.warga.sasaran_individu,
+          item.kesimpulanRujukan ? "Ya (Dirujuk)" : "Tidak",
+        ]
+      : [periodCellText, "-", "-", "-"];
+    if (hasTbcIndicator) {
+      fixedValues.push(item ? (item.indikatorTbcPositif ? "Positif (≥ 2)" : "Negatif") : "-");
+    }
+
+    fixedValues.forEach((val, idx) => {
+      const col = fixedCols[idx]!;
+      const cell = ws.getCell(rowNum, idx + 1);
+      cell.value = val;
+      cell.font = {
+        name: "Calibri",
+        size: 10,
+        bold: idx === 0,
+        color: { argb: item ? "FF111827" : idx === 0 ? "FF374151" : "FF9CA3AF" },
+      };
+      cell.border = STYLES.thinBorder;
+      cell.alignment = {
+        vertical: "middle",
+        horizontal: "center",
+        wrapText: true,
+      };
+
+      let cellBg = rowBg;
+      if (item && col.header === "Rujukan") {
+        cellBg = item.kesimpulanRujukan ? "FFFEE2E2" : "FFDCFCE7";
+        cell.font = {
+          name: "Calibri",
+          bold: true,
+          size: 10,
+          color: { argb: item.kesimpulanRujukan ? "FF991B1B" : "FF166534" },
+        };
+      } else if (item && col.header === "Indikator TBC (≥ 2 Gejala)" && item.indikatorTbcPositif) {
+        cellBg = "FFFEF3C7";
+        cell.font = { name: "Calibri", bold: true, size: 10, color: { argb: "FF92400E" } };
+      }
+
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: cellBg } };
+    });
+
+    paramColumns.forEach((col, idx) => {
+      const excelCol = fixedCols.length + idx + 1;
+      const cell = ws.getCell(rowNum, excelCol);
+      if (item) {
+        const rawVal = extractScreeningFieldValue(item.payloadJawaban, col);
+        cell.value = formatScreeningFieldValue(rawVal, col);
+        cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
+      } else {
+        cell.value = "-";
+        cell.font = { name: "Calibri", size: 10, color: { argb: "FF9CA3AF" } };
+      }
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBg } };
+      cell.border = STYLES.thinBorder;
+      cell.alignment = {
+        vertical: "middle",
+        horizontal: item && col.type === "textarea" ? "left" : "center",
+        wrapText: true,
+      };
+    });
+
+    excelRow.height = 24;
+  };
+
+  let currentRow = 11;
+  let stripeIdx = 0;
+
+  if (isAnnual) {
+    // 3 Form Tahunan: 1 sheet, baris per tahun (urut kronologis ascending)
+    if (visitRows.length === 0) {
+      ws.mergeCells(currentRow, 1, currentRow, totalCols);
+      const emptyCell = ws.getCell(currentRow, 1);
+      emptyCell.value = `Belum ada riwayat ${kategoriForm} untuk warga ini.`;
+      emptyCell.font = { name: "Calibri", italic: true, size: 10, color: { argb: "FF6B7280" } };
+      emptyCell.alignment = { vertical: "middle", horizontal: "center" };
+      for (let c = 1; c <= totalCols; c++) {
+        ws.getCell(currentRow, c).border = STYLES.thinBorder;
+      }
+      ws.getRow(currentRow).height = 28;
+      return;
+    }
+
+    for (const item of visitRows) {
+      writeDataRow(currentRow, item.tahun, item, stripeIdx);
+      currentRow += 1;
+      stripeIdx += 1;
+    }
+  } else {
+    // 5 Form Bulanan: 12 bulan (Januari–Desember); >1 kunjungan dalam 1 bulan ditampilkan semua berurutan
+    for (let m = 1; m <= 12; m += 1) {
+      const monthName = NAMA_BULAN_ID[m]!;
+      const monthVisits = visitRows.filter((r) => r.bulan === m);
+      if (monthVisits.length === 0) {
+        writeDataRow(currentRow, monthName, null, stripeIdx);
+        currentRow += 1;
+        stripeIdx += 1;
+      } else {
+        for (const item of monthVisits) {
+          writeDataRow(currentRow, monthName, item, stripeIdx);
+          currentRow += 1;
+          stripeIdx += 1;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Membangun workbook Excel (.xlsx) riwayat hasil skrining per-individu:
+ *   - 5 Form Bulanan -> 1 sheet per tahun yang memiliki data, baris Januari–Desember
+ *     (jika >1 kunjungan di bulan yang sama, seluruh kunjungan ditampilkan berurutan).
+ *   - 3 Form Tahunan -> 1 sheet, baris per tahun, teks pertanyaan penuh.
+ */
+export async function buildIndividualHasilSkriningExcelWorkbook(params: {
+  wargaId: number;
+  kategoriForm: string;
+}): Promise<{ workbook: ExcelJS.Workbook; filename: string; totalRows: number; sheetCount: number }> {
+  const kategoriForm = normalizeKategoriForm(params.kategoriForm);
+  const meta = getScreeningFormMeta(kategoriForm);
+  const isAnnual = isAnnualScreeningForm(kategoriForm);
+  const hasTbcIndicator = meta?.hasTbcIndicator ?? false;
+  const paramColumns = getScreeningFormColumns(kategoriForm);
+
+  const records = await prisma.hasil_skrining.findMany({
+    where: {
+      warga_id: params.wargaId,
+      kategori_form_skrining: kategoriForm,
+    },
+    include: {
+      master_warga: true,
+      riwayat_pendaftaran: {
+        select: {
+          waktu_selesai: true,
+          waktu_daftar: true,
+          sasaran_saat_daftar: true,
+          rt_rw_saat_daftar: true,
+        },
+      },
+    },
+    orderBy: [{ tanggal_kunjungan: "asc" }, { id: "asc" }],
+  });
+
+  if (records.length === 0) {
+    throw new Error(`Warga belum memiliki riwayat hasil skrining ${kategoriForm}.`);
+  }
+
+  const rows = records.map(mapRecordToRowItem).sort((a, b) => {
+    if (a.tanggalKunjungan !== b.tanggalKunjungan) {
+      return a.tanggalKunjungan.localeCompare(b.tanggalKunjungan);
+    }
+    const tA = a.waktuSelesai ? Date.parse(a.waktuSelesai) : Number.POSITIVE_INFINITY;
+    const tB = b.waktuSelesai ? Date.parse(b.waktuSelesai) : Number.POSITIVE_INFINITY;
+    const validA = Number.isFinite(tA) ? tA : Number.POSITIVE_INFINITY;
+    const validB = Number.isFinite(tB) ? tB : Number.POSITIVE_INFINITY;
+    if (validA !== validB) return validA - validB;
+    return a.hasilSkriningId - b.hasilSkriningId;
+  });
+
+  const warga = rows[0]!.warga;
+  const years = Array.from(new Set(rows.map((r) => r.tahun))).sort((a, b) => a - b);
+
+  const now = new Date();
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "SIPM Posyandu Sida Mukti";
+  workbook.created = now;
+  workbook.modified = now;
+
+  let sheetCount = 0;
+
+  if (isAnnual) {
+    const periodeLabel =
+      years.length === 1
+        ? `Tahun ${years[0]}`
+        : `Semua Tahun (${years[0]}–${years[years.length - 1]})`;
+    populateIndividualSheet({
+      workbook,
+      sheetName: "Riwayat Tahunan",
+      kategoriForm,
+      warga,
+      periodeLabel,
+      isAnnual: true,
+      hasTbcIndicator,
+      paramColumns,
+      visitRows: rows,
+    });
+    sheetCount = 1;
+  } else {
+    for (const yr of years) {
+      const yearRows = rows.filter((r) => r.tahun === yr);
+      populateIndividualSheet({
+        workbook,
+        sheetName: `${yr}`,
+        kategoriForm,
+        warga,
+        periodeLabel: `Tahun ${yr}`,
+        isAnnual: false,
+        hasTbcIndicator,
+        paramColumns,
+        visitRows: yearRows,
+        tahunSheet: yr,
+      });
+      sheetCount += 1;
+    }
+  }
+
+  return {
+    workbook,
+    filename: generateIndividualHasilSkriningFilename({
+      kategoriForm,
+      namaWarga: warga.nama,
+      years,
+    }),
     totalRows: rows.length,
     sheetCount,
   };

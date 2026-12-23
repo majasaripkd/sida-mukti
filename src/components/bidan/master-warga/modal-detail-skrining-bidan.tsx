@@ -5,6 +5,9 @@ import { createPortal } from "react-dom";
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileSpreadsheet,
+  Lock,
   User,
   FileText,
   CheckCircle2,
@@ -15,12 +18,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
-import { formatJenisKelamin } from "@/lib/utils";
+import { cn, formatJenisKelamin } from "@/lib/utils";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
+import { HASIL_SKRINING_FORMS } from "@/lib/screening-form-definitions";
 import type { KunjunganFormItem } from "@/server/skrining";
 import type { WargaWithDerived } from "@/server/data";
+import type { IndividualFormAvailabilityItem } from "@/server/hasil-skrining";
 import {
+  extractResponseErrorMessage,
   fetchClient,
+  getFriendlyErrorMessage,
   isAbortError,
   readJsonSafely,
   safeAbortController,
@@ -97,12 +104,70 @@ export function ModalDetailSkriningBidan({
   const [historyList, setHistoryList] = useState<KunjunganFormItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+  const [exportAvailability, setExportAvailability] = useState<IndividualFormAvailabilityItem[]>([]);
+  const [isLoadingAvailability, setIsLoadingAvailability] = useState<boolean>(false);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
+  const [exportingFormName, setExportingFormName] = useState<string | null>(null);
+  const [exportFormError, setExportFormError] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   const historyAbortRef = useRef<AbortController | null>(null);
+  const availabilityAbortRef = useRef<AbortController | null>(null);
+
+  const fetchExportAvailability = useCallback(async (wargaId: number) => {
+    safeAbortController(availabilityAbortRef.current);
+    const controller = new AbortController();
+    availabilityAbortRef.current = controller;
+
+    setIsLoadingAvailability(true);
+    setAvailabilityError(null);
+    setExportFormError(null);
+    try {
+      const res = await fetchClient(
+        `/api/bidan/master-warga/hasil-skrining/individu?warga_id=${wargaId}`,
+        {
+          cache: "no-store",
+          retries: 1,
+          timeoutMs: 15_000,
+          signal: controller.signal,
+          errorContext: "bidan/detail-skrining-export-availability",
+        },
+      );
+      const json = await readJsonSafely<{
+        success?: boolean;
+        error?: string;
+        forms?: IndividualFormAvailabilityItem[];
+      }>(res);
+      if (controller.signal.aborted) return;
+
+      if (!res.ok || !json?.success || !Array.isArray(json.forms)) {
+        setExportAvailability([]);
+        setAvailabilityError(
+          extractResponseErrorMessage(json, "Gagal memuat status ketersediaan ekspor 8 form."),
+        );
+        return;
+      }
+
+      setExportAvailability(json.forms);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setExportAvailability([]);
+      setAvailabilityError(
+        getFriendlyErrorMessage(
+          err,
+          "Gagal memuat status ketersediaan ekspor 8 form.",
+          "bidan/detail-skrining-export-availability",
+        ),
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoadingAvailability(false);
+      }
+    }
+  }, []);
 
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string, targetHasilSkriningId?: number) => {
@@ -155,9 +220,11 @@ export function ModalDetailSkriningBidan({
   useEffect(() => {
     if (!isOpen) {
       safeAbortController(historyAbortRef.current);
+      safeAbortController(availabilityAbortRef.current);
     }
     return () => {
       safeAbortController(historyAbortRef.current);
+      safeAbortController(availabilityAbortRef.current);
     };
   }, [isOpen]);
 
@@ -166,8 +233,64 @@ export function ModalDetailSkriningBidan({
       const formAwal = initialForm || getInitialFormForWarga(warga);
       setSelectedForm(formAwal);
       fetchFormHistory(warga.id, formAwal, initialHasilSkriningId);
+      fetchExportAvailability(warga.id);
     }
-  }, [isOpen, warga, initialForm, initialHasilSkriningId, fetchFormHistory]);
+  }, [isOpen, warga, initialForm, initialHasilSkriningId, fetchFormHistory, fetchExportAvailability]);
+
+  const handleExportIndividualForm = async (formItem: IndividualFormAvailabilityItem) => {
+    if (!warga || !formItem.canExport || exportingFormName !== null) return;
+    setExportingFormName(formItem.canonical);
+    setExportFormError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("warga_id", String(warga.id));
+      params.set("kategori_form", formItem.canonical);
+
+      const res = await fetchClient(
+        `/api/bidan/master-warga/hasil-skrining/individu/export?${params.toString()}`,
+        {
+          cache: "no-store",
+          retries: 0,
+          timeoutMs: 60_000,
+          errorContext: "bidan/detail-skrining-export-individu",
+        },
+      );
+
+      if (!res.ok) {
+        const errJson = await readJsonSafely<{ error?: string; message?: string }>(res);
+        throw new Error(
+          extractResponseErrorMessage(errJson, `Gagal mengunduh ${formItem.canonical}.`),
+        );
+      }
+
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const filenameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const safeName = warga.nama.replace(/[^a-zA-Z0-9]+/g, "_");
+      const filename =
+        filenameMatch?.[1] ||
+        `Hasil_Skrining_Individu_${formItem.fileSlug}_${safeName}.xlsx`;
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportFormError(
+        getFriendlyErrorMessage(
+          err,
+          `Terjadi kesalahan saat mengunduh Excel ${formItem.canonical}.`,
+          "bidan/detail-skrining-export-individu",
+        ),
+      );
+    } finally {
+      setExportingFormName(null);
+    }
+  };
 
   const handleDropdownChange = (newForm: string) => {
     if (!warga) return;
@@ -481,6 +604,138 @@ export function ModalDetailSkriningBidan({
               </div>
             </>
           )}
+
+          {/* Bagian Ekspor Excel Hasil Skrining Per-Individu (Seluruh 8 Form Selalu Terlihat) */}
+          <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>Ekspor Excel Individu (8 Form Skrining)</span>
+              </div>
+              {isLoadingAvailability && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-gray-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                  Memeriksa riwayat...
+                </span>
+              )}
+            </div>
+
+            {availabilityError && (
+              <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{availabilityError}</span>
+              </div>
+            )}
+
+            {exportFormError && (
+              <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{exportFormError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {HASIL_SKRINING_FORMS.map((def, idx) => {
+                const status = exportAvailability.find((f) => f.canonical === def.canonical);
+                const canExport = Boolean(status?.canExport);
+                const isDownloadingThis = exportingFormName === def.canonical;
+                const recordCount = status?.recordCount ?? 0;
+                const tooltipText = isLoadingAvailability
+                  ? "Memeriksa ketersediaan riwayat..."
+                  : status?.tooltip ??
+                    availabilityError ??
+                    `Warga belum memiliki riwayat hasil skrining ${def.label} yang dapat diunduh.`;
+
+                const alignTooltipClass =
+                  idx % 4 === 0
+                    ? "left-0"
+                    : idx % 4 === 3
+                      ? "right-0"
+                      : idx % 2 === 0
+                        ? "left-0 lg:left-1/2 lg:-translate-x-1/2"
+                        : "right-0 lg:left-1/2 lg:-translate-x-1/2";
+
+                return (
+                  <div
+                    key={def.canonical}
+                    className="relative group"
+                    title={tooltipText}
+                  >
+                    <button
+                      type="button"
+                      id={`btn-ekspor-individu-${def.fileSlug.toLowerCase()}`}
+                      disabled={!canExport || exportingFormName !== null || isLoadingAvailability}
+                      onClick={() => status && handleExportIndividualForm(status)}
+                      title={tooltipText}
+                      aria-label={
+                        canExport
+                          ? `Unduh Excel individu ${def.canonical} (${recordCount} kunjungan)`
+                          : `Ekspor ${def.canonical} tidak tersedia: ${tooltipText}`
+                      }
+                      className={cn(
+                        "w-full flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 text-left transition-all min-h-[68px]",
+                        canExport
+                          ? "border-emerald-200 bg-white text-emerald-900 shadow-2xs hover:border-emerald-400 hover:bg-emerald-50/70 disabled:opacity-60 disabled:cursor-wait"
+                          : "border-gray-200 bg-gray-100/80 text-gray-400 cursor-not-allowed",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span
+                          className={cn(
+                            "text-[11px] font-semibold leading-tight",
+                            canExport ? "text-gray-900" : "text-gray-500",
+                          )}
+                        >
+                          {def.label}
+                        </span>
+                        {isDownloadingThis ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600 shrink-0 mt-0.5" />
+                        ) : canExport ? (
+                          <Download className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5" />
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={cn(
+                            "rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
+                            canExport
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                              : "bg-gray-200/70 text-gray-500",
+                          )}
+                        >
+                          {def.kategori}
+                        </span>
+                        <span
+                          className={cn(
+                            "text-[10px] font-medium tabular-nums",
+                            canExport ? "text-emerald-700" : "text-gray-400",
+                          )}
+                        >
+                          {isLoadingAvailability
+                            ? "..."
+                            : canExport
+                              ? `${recordCount} data`
+                              : "0 data"}
+                        </span>
+                      </div>
+                    </button>
+
+                    <span
+                      role="tooltip"
+                      className={cn(
+                        "pointer-events-none absolute bottom-full mb-1.5 z-50 w-56 max-w-[calc(100vw-3rem)] rounded-md bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-white shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-opacity",
+                        alignTooltipClass,
+                      )}
+                    >
+                      {tooltipText}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Footer: Tombol Tutup Hijau di bagian tengah bawah */}

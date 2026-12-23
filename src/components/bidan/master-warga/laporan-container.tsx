@@ -348,19 +348,31 @@ function KpiSkeleton({ isK3 }: { isK3: boolean }) {
     <div
       className={cn(
         "grid gap-3",
-        isK3 ? "grid-cols-1 md:grid-cols-2" : "grid-cols-2 lg:grid-cols-4",
+        isK3 ? "grid-cols-1 md:grid-cols-2" : "grid-cols-2 xl:grid-cols-4",
       )}
     >
-      {Array.from({ length: count }).map((_, idx) => (
-        <div
-          key={idx}
-          className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm animate-pulse space-y-2.5"
-        >
-          <div className="h-3 w-24 rounded bg-gray-200" />
-          <div className="h-7 w-16 rounded bg-gray-200" />
-          <div className="h-2.5 w-32 rounded bg-gray-100" />
-        </div>
-      ))}
+      {Array.from({ length: count }).map((_, idx) =>
+        isK3 ? (
+          <div
+            key={idx}
+            className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm animate-pulse space-y-2.5"
+          >
+            <div className="h-3 w-24 rounded bg-gray-200" />
+            <div className="h-7 w-16 rounded bg-gray-200" />
+            <div className="h-2.5 w-32 rounded bg-gray-100" />
+          </div>
+        ) : (
+          <div
+            key={idx}
+            className="rounded-2xl border border-gray-100 bg-white px-1.5 sm:px-2 py-4 shadow-sm animate-pulse flex flex-col items-center justify-center text-center"
+          >
+            <div className="h-9 w-9 rounded-xl bg-gray-200 mb-2.5" />
+            <div className="h-3.5 w-24 rounded bg-gray-200" />
+            <div className="h-7 w-16 rounded bg-gray-200 mt-1.5" />
+            <div className="h-2.5 w-28 rounded bg-gray-100 mt-1.5" />
+          </div>
+        ),
+      )}
     </div>
   );
 }
@@ -452,8 +464,6 @@ export function LaporanContainer({
 
   const isMonthlyMode = jenisFile === "Tabel_Rekapitulasi" && bulan !== "all";
   const isK3 = selectedSasaran.kategori === "K3";
-  const isHeaviestCombo =
-    jenisFile === "Tabel_Rekapitulasi" && rw === "SEMUA" && bulan === "all";
 
   const clearProgressTimer = useCallback(() => {
     if (progressIntervalRef.current !== null) {
@@ -1315,40 +1325,30 @@ export function LaporanContainer({
                 aria-checked={isSelected}
                 onClick={() => handleSelectSasaran(opt)}
                 className={cn(
-                  "flex flex-col justify-between gap-2.5 rounded-2xl border-2 p-3.5 text-left transition-all duration-200 cursor-pointer",
+                  "w-full flex items-center justify-between gap-2 rounded-2xl border-2 px-3.5 py-3 min-h-[60px] text-left transition-all duration-200 cursor-pointer",
                   isSelected
                     ? "border-green-600 bg-green-50/70 ring-2 ring-green-500/15 shadow-sm"
                     : "border-gray-200 bg-white hover:border-green-300 hover:bg-green-50/30",
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={cn(
-                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors",
-                        isSelected
-                          ? "bg-green-600 text-white"
-                          : "bg-gray-100 text-gray-600",
-                      )}
-                    >
-                      <IconComponent className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold text-gray-700 mb-0.5">
-                        Kluster {opt.kategori === "K2" ? "2" : "3"} ({opt.kategori})
-                      </span>
-                      <span className="block text-xs font-semibold text-gray-900 leading-snug">
-                        {opt.label}
-                      </span>
-                    </div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors",
+                      isSelected
+                        ? "bg-green-600 text-white"
+                        : "bg-gray-100 text-gray-600",
+                    )}
+                  >
+                    <IconComponent className="h-4 w-4" />
                   </div>
-                  {isSelected && (
-                    <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0 mt-0.5" />
-                  )}
+                  <span className="text-xs font-semibold text-gray-900 leading-snug">
+                    {opt.label}
+                  </span>
                 </div>
-                <p className="text-[11px] text-gray-500 leading-relaxed line-clamp-2">
-                  {opt.desc}
-                </p>
+                {isSelected && (
+                  <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+                )}
               </button>
             );
           })}
@@ -1438,8 +1438,15 @@ export function LaporanContainer({
             </div>
           </div>
 
-          {/* Baris Bawah: 3 Filter Resmi (Wilayah RW, Tahun Pelaporan, Bulan Pelaporan) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-gray-100">
+          {/* Baris Bawah: Filter Resmi (3 Kolom untuk Tabel Rekapitulasi, 2 Kolom untuk Data Register) */}
+          <div
+            className={cn(
+              "grid grid-cols-1 gap-2.5 pt-2 border-t border-gray-100",
+              jenisFile === "Tabel_Rekapitulasi"
+                ? "sm:grid-cols-3"
+                : "sm:grid-cols-2",
+            )}
+          >
             {/* 1. Wilayah RW */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label
@@ -1536,16 +1543,16 @@ export function LaporanContainer({
               </div>
             </div>
 
-            {/* 3. Bulan Pelaporan */}
-            <div className="flex flex-col space-y-1 min-w-0">
-              <label
-                htmlFor="laporan-dropdown-bulan"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-              >
-                <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>Bulan Pelaporan</span>
-              </label>
-              {jenisFile === "Tabel_Rekapitulasi" ? (
+            {/* 3. Bulan Pelaporan (hanya untuk Tabel Rekapitulasi) */}
+            {jenisFile === "Tabel_Rekapitulasi" && (
+              <div className="flex flex-col space-y-1 min-w-0">
+                <label
+                  htmlFor="laporan-dropdown-bulan"
+                  className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                  <span>Bulan Pelaporan</span>
+                </label>
                 <div className="group relative w-full min-w-0">
                   <div
                     className={cn(
@@ -1585,25 +1592,8 @@ export function LaporanContainer({
                     ))}
                   </select>
                 </div>
-              ) : (
-                <div
-                  id="laporan-bulan-locked"
-                  className="flex items-center justify-center gap-2 h-9 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-xs text-gray-600"
-                >
-                  <span className="truncate font-medium text-gray-700">
-                    Semua Bulan (Tahunan)
-                  </span>
-                  <span className="hidden md:inline-flex shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-semibold text-green-800">
-                    Otomatis 12 bulan (Jan–Des)
-                  </span>
-                </div>
-              )}
-              {jenisFile === "Data_Register" && (
-                <p className="text-[10px] text-gray-500 text-center md:hidden">
-                  Otomatis 12 bulan (Jan–Des)
-                </p>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* ── Catatan Error Unduhan ── */}
@@ -1630,24 +1620,6 @@ export function LaporanContainer({
             >
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               <p className="font-medium">{snapshotSuccessMessage}</p>
-            </div>
-          )}
-
-          {/* ── Catatan Estimasi Proses Kombinasi Terberat ── */}
-          {isHeaviestCombo && (
-            <div
-              role="note"
-              id="banner-estimasi-tahunan"
-              className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-800"
-            >
-              <Info className="h-4 w-4 shrink-0 text-blue-500 mt-0.5" />
-              <p className="leading-relaxed">
-                <span className="font-semibold">Informasi:</span> Pratinjau dan unduhan{" "}
-                <strong>Tabel Rekapitulasi</strong> untuk{" "}
-                <strong>Semua RW</strong> dan <strong>Semua Bulan</strong> memproses{" "}
-                <strong>12 bulan sekaligus</strong> sehingga memerlukan waktu sekitar{" "}
-                <span className="font-semibold">~15–30 detik</span>.
-              </p>
             </div>
           )}
 
@@ -1788,77 +1760,75 @@ export function LaporanContainer({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-medium text-gray-500">
-                    Total Sasaran {!isMonthlyMode ? "(Akumulasi)" : ""}
-                  </p>
-                  <p className="text-2xl font-bold text-gray-900 tracking-tight">
-                    {kpiSummary.hasData ? formatNumberId(kpiSummary.totalSasaran) : "—"}
-                  </p>
-                  {kpiSummary.breakdown.length > 0 && (
-                    <p className="text-[11px] text-gray-500 leading-snug">
-                      {kpiSummary.breakdown
-                        .map((b) => `${b.label}: ${formatNumberId(b.total)}`)
-                        .join(" • ")}
-                    </p>
-                  )}
-                </div>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+              <div className="flex flex-col items-center justify-center text-center h-full rounded-2xl border border-gray-100 bg-white px-1.5 sm:px-2 py-4 shadow-sm">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700 mb-2.5">
                   <Users className="h-4 w-4" />
                 </div>
+                <p className="text-xs font-medium text-gray-500 text-center leading-snug">
+                  Total Sasaran {!isMonthlyMode ? "(Akumulasi)" : ""}
+                </p>
+                <p className="text-2xl font-bold text-gray-900 tracking-tight text-center mt-1">
+                  {kpiSummary.hasData ? formatNumberId(kpiSummary.totalSasaran) : "—"}
+                </p>
+                {kpiSummary.breakdown.length > 0 && (
+                  <p className="text-[8px] sm:text-[9px] leading-tight text-gray-500 text-center whitespace-nowrap tracking-[-0.02em] sm:tracking-[-0.01em] mt-1">
+                    {kpiSummary.breakdown
+                      .map((b) => `${b.label}: ${formatNumberId(b.total)}`)
+                      .join(" • ")}
+                  </p>
+                )}
               </div>
 
-              <div className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-medium text-emerald-700">Datang</p>
-                  <p className="text-2xl font-bold text-emerald-700 tracking-tight">
-                    {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.datang === null
-                      ? "—"
-                      : formatNumberId(kpiSummary.datang)}
-                  </p>
-                  <p className="text-[11px] text-gray-500">
-                    {kpiSummary.isFuture ? "Periode masa depan" : "Kunjungan unik"}
-                  </p>
-                </div>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <div className="flex flex-col items-center justify-center text-center h-full rounded-2xl border border-emerald-100 bg-white px-1.5 sm:px-2 py-4 shadow-sm">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 mb-2.5">
                   <UserCheck className="h-4 w-4" />
                 </div>
+                <p className="text-xs font-medium text-emerald-700 text-center leading-snug">
+                  Datang
+                </p>
+                <p className="text-2xl font-bold text-emerald-700 tracking-tight text-center mt-1">
+                  {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.datang === null
+                    ? "—"
+                    : formatNumberId(kpiSummary.datang)}
+                </p>
+                <p className="text-[8px] sm:text-[9px] leading-tight text-gray-500 text-center whitespace-nowrap tracking-[-0.02em] sm:tracking-[-0.01em] mt-1">
+                  {kpiSummary.isFuture ? "Periode masa depan" : "Kunjungan unik"}
+                </p>
               </div>
 
-              <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-medium text-amber-700">Tidak Datang</p>
-                  <p className="text-2xl font-bold text-amber-700 tracking-tight">
-                    {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.tidakDatang === null
-                      ? "—"
-                      : formatNumberId(kpiSummary.tidakDatang)}
-                  </p>
-                  <p className="text-[11px] text-gray-500">
-                    {kpiSummary.isFuture ? "Periode masa depan" : "Total sasaran − datang"}
-                  </p>
-                </div>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+              <div className="flex flex-col items-center justify-center text-center h-full rounded-2xl border border-amber-100 bg-white px-1.5 sm:px-2 py-4 shadow-sm">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 mb-2.5">
                   <UserX className="h-4 w-4" />
                 </div>
+                <p className="text-xs font-medium text-amber-700 text-center leading-snug">
+                  Tidak Datang
+                </p>
+                <p className="text-2xl font-bold text-amber-700 tracking-tight text-center mt-1">
+                  {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.tidakDatang === null
+                    ? "—"
+                    : formatNumberId(kpiSummary.tidakDatang)}
+                </p>
+                <p className="text-[8px] sm:text-[9px] leading-tight text-gray-500 text-center whitespace-nowrap tracking-[-0.02em] sm:tracking-[-0.01em] mt-1">
+                  {kpiSummary.isFuture ? "Periode masa depan" : "Total sasaran − datang"}
+                </p>
               </div>
 
-              <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-sm flex items-start justify-between gap-2">
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-medium text-green-700">Cakupan Hadir (%)</p>
-                  <p className="text-2xl font-bold text-green-700 tracking-tight">
-                    {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.cakupanPersen === null
-                      ? "—"
-                      : formatPercentId(kpiSummary.cakupanPersen)}
-                  </p>
-                  <p className="text-[11px] text-gray-500">
-                    {kpiSummary.isFuture ? "Periode masa depan" : "Rasio datang / sasaran"}
-                  </p>
-                </div>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700">
+              <div className="flex flex-col items-center justify-center text-center h-full rounded-2xl border border-green-100 bg-white px-1.5 sm:px-2 py-4 shadow-sm">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700 mb-2.5">
                   <Percent className="h-4 w-4" />
                 </div>
+                <p className="text-xs font-medium text-green-700 text-center leading-snug">
+                  Cakupan Hadir (%)
+                </p>
+                <p className="text-2xl font-bold text-green-700 tracking-tight text-center mt-1">
+                  {!kpiSummary.hasData || kpiSummary.isFuture || kpiSummary.cakupanPersen === null
+                    ? "—"
+                    : formatPercentId(kpiSummary.cakupanPersen)}
+                </p>
+                <p className="text-[8px] sm:text-[9px] leading-tight text-gray-500 text-center whitespace-nowrap tracking-[-0.02em] sm:tracking-[-0.01em] mt-1">
+                  {kpiSummary.isFuture ? "Periode masa depan" : "Rasio datang / sasaran"}
+                </p>
               </div>
             </div>
           )}

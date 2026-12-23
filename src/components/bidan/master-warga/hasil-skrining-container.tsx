@@ -682,8 +682,8 @@ export function HasilSkriningContainer({
                       className={cn(
                         "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
                         isActive
-                          ? "border-green-600 bg-green-600 text-white shadow-sm"
-                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-green-300 hover:bg-green-50/40",
+                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-primary/40 hover:bg-primary/5",
                       )}
                     >
                       <span className="truncate">{f.label}</span>
@@ -691,7 +691,7 @@ export function HasilSkriningContainer({
                         className={cn(
                           "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
                           isActive
-                            ? "bg-white/25 text-white"
+                            ? "bg-white/95 text-green-800"
                             : "bg-white border border-gray-200 text-gray-600",
                         )}
                       >
@@ -721,8 +721,8 @@ export function HasilSkriningContainer({
                       className={cn(
                         "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
                         isActive
-                          ? "border-green-600 bg-green-600 text-white shadow-sm"
-                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-green-300 hover:bg-green-50/40",
+                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-primary/40 hover:bg-primary/5",
                       )}
                     >
                       <span className="truncate">{f.label}</span>
@@ -730,8 +730,8 @@ export function HasilSkriningContainer({
                         {f.frekuensi === "tahunan" && (
                           <span
                             className={cn(
-                              "text-[10px] font-medium",
-                              isActive ? "text-emerald-100" : "text-amber-700",
+                              "text-[10px] font-semibold",
+                              isActive ? "text-primary-foreground/95" : "text-amber-700",
                             )}
                           >
                             1×/thn
@@ -741,7 +741,7 @@ export function HasilSkriningContainer({
                           className={cn(
                             "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
                             isActive
-                              ? "bg-white/25 text-white"
+                              ? "bg-white/95 text-green-800"
                               : "bg-white border border-gray-200 text-gray-600",
                           )}
                         >
@@ -788,7 +788,7 @@ export function HasilSkriningContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
-                    bulan !== "ALL" && "border-green-200 bg-green-50/20 text-green-800",
+                    bulan !== "ALL" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedBulanLabel}</span>
@@ -846,7 +846,7 @@ export function HasilSkriningContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
-                    rw && "border-green-200 bg-green-50/20 text-green-800",
+                    rw && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedRwLabel}</span>
@@ -877,7 +877,7 @@ export function HasilSkriningContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
-                    domisili !== "Semua Domisili" && "border-green-200 bg-green-50/20 text-green-800",
+                    domisili !== "Semua Domisili" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedDomisiliLabel}</span>
@@ -908,7 +908,7 @@ export function HasilSkriningContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
-                    statusFilter !== "ALL" && "border-green-200 bg-green-50/20 text-green-800",
+                    statusFilter !== "ALL" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedStatusLabel}</span>
@@ -940,7 +940,7 @@ export function HasilSkriningContainer({
                   <div
                     className={cn(
                       "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
-                      sasaranFilter && "border-green-200 bg-green-50/20 text-green-800",
+                      sasaranFilter && "border-primary/40 bg-primary/5 text-green-800",
                     )}
                   >
                     <span className="truncate">{sasaranFilter || "Semua Sasaran"}</span>
@@ -1118,7 +1118,7 @@ export function HasilSkriningContainer({
         onClose={() => !isExporting && setIsExportModalOpen(false)}
         title={
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-green-50 text-green-600 border border-green-200">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/25">
               <FileSpreadsheet className="h-5 w-5" />
             </div>
             <div>
@@ -1159,9 +1159,9 @@ export function HasilSkriningContainer({
         }
       >
         <div className="space-y-4 text-xs">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-emerald-900 space-y-1">
+          <div className="rounded-xl border border-primary/25 bg-primary/5 p-3 text-green-900 space-y-1">
             <p className="font-semibold">Ketentuan Format Ekspor</p>
-            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-emerald-800">
+            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-green-800">
               <li>Horizontal: identitas + seluruh parameter hasil skrining dengan <strong>teks pertanyaan penuh</strong>.</li>
               <li>Vertikal: 1 baris = 1 kunjungan, terurut menurun berdasarkan tanggal kunjungan, RW, dan waktu selesai.</li>
               <li>
@@ -1182,8 +1182,8 @@ export function HasilSkriningContainer({
                 className={cn(
                   "rounded-xl border-2 p-3 text-left transition-all",
                   exportScope === "all"
-                    ? "border-green-600 bg-green-50/60 text-green-900"
-                    : "border-gray-200 bg-white text-gray-700 hover:border-green-300",
+                    ? "border-primary bg-primary/5 text-green-900"
+                    : "border-gray-200 bg-white text-gray-700 hover:border-primary/40",
                 )}
               >
                 <p className="font-semibold">
@@ -1202,8 +1202,8 @@ export function HasilSkriningContainer({
                 className={cn(
                   "rounded-xl border-2 p-3 text-left transition-all",
                   exportScope === "selected"
-                    ? "border-green-600 bg-green-50/60 text-green-900"
-                    : "border-gray-200 bg-white text-gray-700 hover:border-green-300",
+                    ? "border-primary bg-primary/5 text-green-900"
+                    : "border-gray-200 bg-white text-gray-700 hover:border-primary/40",
                 )}
               >
                 <p className="font-semibold">

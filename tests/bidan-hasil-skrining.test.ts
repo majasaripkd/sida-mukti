@@ -29,6 +29,7 @@ function assertStandardDocumentHeaderAndNoBrokenFreeze(
   headerTier1Row: number,
   headerTier2Row: number,
   labelContext: string,
+  expectRow4Info = true,
 ): void {
   // Tidak boleh ada freeze pane tak lengkap yang menimbulkan duplikasi kolom A-D
   assert.notEqual(
@@ -49,11 +50,10 @@ function assertStandardDocumentHeaderAndNoBrokenFreeze(
     `${labelContext}: wajib menyisipkan 2 logo simetris (kiri & kanan)`,
   );
 
-  // Baris 1–4 header dokumen standar
+  // Baris 1–3 header dokumen standar
   const c1 = ws.getCell(1, 2);
   const c2 = ws.getCell(2, 2);
   const c3 = ws.getCell(3, 2);
-  const c4 = ws.getCell(4, 2);
 
   assert.equal(c1.value, String(c1.value ?? "").toUpperCase(), `${labelContext}: baris 1 wajib huruf kapital`);
   assert.equal(c1.font?.size, 14, `${labelContext}: judul Calibri 14pt`);
@@ -72,10 +72,18 @@ function assertStandardDocumentHeaderAndNoBrokenFreeze(
   assert.equal(c3.alignment?.horizontal, "center");
   assert.equal(c3.alignment?.vertical, "middle");
 
-  assert.equal(c4.font?.size, 10);
-  assert.equal(c4.font?.bold, true);
-  assert.equal(c4.alignment?.horizontal, "center");
-  assert.equal(c4.alignment?.vertical, "middle");
+  if (expectRow4Info) {
+    const c4 = ws.getCell(4, 2);
+    assert.equal(c4.font?.size, 10);
+    assert.equal(c4.font?.bold, true);
+    assert.equal(c4.alignment?.horizontal, "center");
+    assert.equal(c4.alignment?.vertical, "middle");
+  } else {
+    // Dokumen individu: baris 4 adalah spacer tipis tanpa pengulangan nama warga
+    const c4 = ws.getCell(4, 2);
+    assert.ok(!c4.value, `${labelContext}: baris 4 tidak boleh mengulang identitas warga`);
+    assert.equal(ws.getRow(4).height, 10, `${labelContext}: baris 4 wajib spacer tipis`);
+  }
 
   // Header tabel bertingkat: fill #EFEFEF, Calibri bold 10pt hitam, center/middle, wrapText, border #BFBFBF
   for (const rNum of [headerTier1Row, headerTier2Row]) {
@@ -90,6 +98,59 @@ function assertStandardDocumentHeaderAndNoBrokenFreeze(
     assert.equal(sampleCell.alignment?.wrapText, true);
     assert.equal(sampleCell.border?.top?.color?.argb, "FFBFBFBF");
   }
+}
+
+function assertVerticalIndividualIdentityBlock(
+  ws: ExcelJS.Worksheet,
+  expected: {
+    nama: string;
+    nik: string;
+    noKk: string;
+    jenisKelamin: string;
+    tanggalLahir: string;
+    rtRw: string;
+    domisili: string;
+    periode: string;
+  },
+  labelContext: string,
+): void {
+  const rows: Array<{ row: number; label: string; value: string; isText?: boolean }> = [
+    { row: 5, label: "Nama Warga:", value: expected.nama },
+    { row: 6, label: "NIK:", value: expected.nik, isText: true },
+    { row: 7, label: "No. KK:", value: expected.noKk, isText: true },
+    { row: 8, label: "Jenis Kelamin:", value: expected.jenisKelamin },
+    { row: 9, label: "Tanggal Lahir:", value: expected.tanggalLahir },
+    { row: 10, label: "RT/RW:", value: expected.rtRw },
+    { row: 11, label: "Domisili:", value: expected.domisili },
+    { row: 12, label: "Periode:", value: expected.periode },
+  ];
+
+  for (const item of rows) {
+    const labelCell = ws.getCell(item.row, 1);
+    const valCell = ws.getCell(item.row, 2);
+
+    assert.equal(labelCell.value, item.label, `${labelContext}: label baris ${item.row}`);
+    assert.equal(labelCell.alignment?.horizontal, "left", `${labelContext}: label baris ${item.row} wajib rata kiri`);
+    assert.equal(labelCell.font?.bold, true, `${labelContext}: label baris ${item.row} wajib bold`);
+    assert.ok(!labelCell.border?.top, `${labelContext}: label baris ${item.row} tanpa border kotak berat`);
+    const labelFill = labelCell.fill as ExcelJS.FillPattern | undefined;
+    assert.ok(!labelFill?.fgColor?.argb, `${labelContext}: label baris ${item.row} tanpa fill abu-abu tabel`);
+
+    assert.equal(valCell.value, item.value, `${labelContext}: nilai baris ${item.row}`);
+    assert.equal(valCell.alignment?.horizontal, "left", `${labelContext}: nilai baris ${item.row} wajib rata kiri`);
+    assert.ok(!valCell.border?.top, `${labelContext}: nilai baris ${item.row} tanpa border kotak berat`);
+    const valFill = valCell.fill as ExcelJS.FillPattern | undefined;
+    assert.ok(!valFill?.fgColor?.argb, `${labelContext}: nilai baris ${item.row} tanpa fill abu-abu tabel`);
+
+    if (item.isText) {
+      assert.equal(valCell.numFmt, "@", `${labelContext}: ${item.label} wajib berformat teks '@'`);
+      assert.equal(typeof valCell.value, "string", `${labelContext}: ${item.label} wajib bertipe string`);
+    }
+
+    assert.ok((ws.getRow(item.row).height ?? 0) >= 18, `${labelContext}: tinggi baris ${item.row} proporsional`);
+  }
+
+  assert.equal(ws.getRow(13).height, 10, `${labelContext}: baris 13 wajib spacer sebelum header tabel`);
 }
 
 test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar, dan UI", async (t) => {
@@ -173,10 +234,20 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(container.includes("lg:grid-cols-4"), "Pilihan 8 form & filter memakai grid proporsional");
     assert.ok(container.includes("flex flex-col items-center justify-center text-center"), "4 KPI card wajib rata tengah");
     assert.ok(!container.includes("md:max-w-lg"), "Search bar wajib melebar penuh hingga sisi kanan");
+    assert.ok(container.includes("border-primary bg-primary text-primary-foreground"), "Tab form aktif wajib memakai warna tema utama primary");
+    assert.ok(container.includes("border-primary bg-primary/5"), "Pilihan cakupan periode aktif modal wajib memakai border-primary");
+    assert.ok(container.includes("bg-primary/10 text-primary"), "Ikon hijau modal ekspor wajib selaras dengan primary");
+    assert.ok(!container.includes("bg-green-600"), "Tab form aktif tidak boleh lagi memakai bg-green-600");
+    assert.ok(!container.includes("border-green-600"), "Aksen aktif tidak boleh lagi memakai border-green-600");
 
     // UI Tabel Hasil Skrining
     const table = readRepoFile("src/components/bidan/master-warga/hasil-skrining-table.tsx");
     assert.ok(table.includes("Ekspor Form Individu"), "Tooltip Ekspor Form Individu wajib ada");
+    assert.ok(table.includes("createPortal"), "Tooltip tombol ekspor wajib dirender via portal agar bebas stacking context & overflow");
+    assert.ok(table.includes("z-[100]"), "Tooltip portal wajib berada di lapisan paling atas");
+    assert.ok(!table.includes("title={tooltipText}"), "Tidak boleh ada tooltip ganda bawaan browser pada tombol ekspor individu");
+    assert.ok(table.includes("aria-label="), "Aksesibilitas aria-label wajib tetap ada");
+    assert.ok(table.includes('addEventListener("scroll", hideTooltip, true)'), "Tooltip wajib otomatis hilang saat halaman/tabel digulir");
     assert.ok(table.includes("min-w-[136px]"), "Lebar kolom aksi sticky harus cukup untuk 3 tombol ikon");
     assert.ok(!table.includes("• 1 baris = 1 kunjungan"), "Teks footer • 1 baris = 1 kunjungan wajib dihapus");
 
@@ -702,38 +773,54 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
       await loadedIndBba.xlsx.load(bufIndBba);
 
       const ws2019 = loadedIndBba.getWorksheet("2019")!;
-      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2019, 9, 10, "Individu BBA 2019");
-      const months2019 = Array.from({ length: 12 }, (_, i) => ws2019.getCell(11 + i, 1).value);
+      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2019, 14, 15, "Individu BBA 2019", false);
+      assertVerticalIndividualIdentityBlock(
+        ws2019,
+        {
+          nama: `ZZ_HS_TEST_ANDI_${suffix}`,
+          nik: nikRemaja,
+          noKk: `3303880202${suffix}`,
+          jenisKelamin: "Laki-Laki",
+          tanggalLahir: "15/03/2014",
+          rtRw: "09/02",
+          domisili: "Warga Asli",
+          periode: "Tahun 2019",
+        },
+        "Individu BBA 2019",
+      );
+      const months2019 = Array.from({ length: 12 }, (_, i) => ws2019.getCell(16 + i, 1).value);
       assert.deepEqual(months2019, [
         "Januari", "Februari", "Maret", "April", "Mei", "Juni",
         "Juli", "Agustus", "September", "Oktober", "November", "Desember",
       ]);
 
-      // Cek identitas warga lengkap termasuk NIK & No. KK berformat teks '@'
-      const row6Values = ws2019.getRow(6).values as Array<unknown>;
-      assert.ok(row6Values.some((v) => String(v ?? "") === nikRemaja), "NIK warga wajib tampil utuh");
-      let nikCellFound = false;
-      ws2019.getRow(6).eachCell((cell) => {
-        if (cell.value === nikRemaja) {
-          assert.equal(cell.numFmt, "@", "NIK wajib berformat teks '@'");
-          nikCellFound = true;
-        }
-      });
-      assert.ok(nikCellFound);
-
       // Cek sheet 2020: Maret punya 2 kunjungan berbeda tanggal (05/03/2020 & 22/03/2020) -> 13 baris total!
       const ws2020 = loadedIndBba.getWorksheet("2020")!;
-      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2020, 9, 10, "Individu BBA 2020");
+      assertStandardDocumentHeaderAndNoBrokenFreeze(ws2020, 14, 15, "Individu BBA 2020", false);
+      assertVerticalIndividualIdentityBlock(
+        ws2020,
+        {
+          nama: `ZZ_HS_TEST_ANDI_${suffix}`,
+          nik: nikRemaja,
+          noKk: `3303880202${suffix}`,
+          jenisKelamin: "Laki-Laki",
+          tanggalLahir: "15/03/2014",
+          rtRw: "09/02",
+          domisili: "Warga Asli",
+          periode: "Tahun 2020",
+        },
+        "Individu BBA 2020",
+      );
       const col1Year2020: string[] = [];
-      for (let r = 11; r <= 23; r += 1) {
+      for (let r = 16; r <= 28; r += 1) {
         col1Year2020.push(String(ws2020.getCell(r, 1).value ?? ""));
       }
       assert.deepEqual(col1Year2020, [
         "Januari", "Februari", "Maret", "Maret", "April", "Mei", "Juni",
         "Juli", "Agustus", "September", "Oktober", "November", "Desember",
       ]);
-      assert.equal(ws2020.getCell(13, 2).value, "05/03/2020");
-      assert.equal(ws2020.getCell(14, 2).value, "22/03/2020");
+      assert.equal(ws2020.getCell(18, 2).value, "05/03/2020");
+      assert.equal(ws2020.getCell(19, 2).value, "22/03/2020");
 
       // ── E. Verifikasi Ekspor Excel Individu TAHUNAN (1 sheet, baris berupa tahun, pertanyaan penuh) ──
       const indKj = await buildIndividualHasilSkriningExcelWorkbook({
@@ -747,11 +834,25 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
       const loadedIndKj = new ExcelJS.Workbook();
       await loadedIndKj.xlsx.load(bufIndKj);
       const wsKj = loadedIndKj.getWorksheet("Riwayat Tahunan")!;
-      assertStandardDocumentHeaderAndNoBrokenFreeze(wsKj, 9, 10, "Individu Kesehatan Jiwa");
-      assert.equal(wsKj.getCell(10, 1).value, "Tahun");
-      assert.equal(wsKj.getCell(11, 1).value, 2025);
-      assert.equal(wsKj.getCell(12, 1).value, 2026);
-      const kjHeaderTexts = (wsKj.getRow(10).values as Array<unknown>).map((v) => String(v ?? ""));
+      assertStandardDocumentHeaderAndNoBrokenFreeze(wsKj, 14, 15, "Individu Kesehatan Jiwa", false);
+      assertVerticalIndividualIdentityBlock(
+        wsKj,
+        {
+          nama: `ZZ_HS_TEST_SITI_${suffix}`,
+          nik: nikIbu,
+          noKk: `3303880303${suffix}`,
+          jenisKelamin: "Perempuan",
+          tanggalLahir: "20/07/1960",
+          rtRw: "02/03",
+          domisili: "Warga Luar",
+          periode: "Semua Tahun (2025–2026)",
+        },
+        "Individu Kesehatan Jiwa",
+      );
+      assert.equal(wsKj.getCell(15, 1).value, "Tahun");
+      assert.equal(wsKj.getCell(16, 1).value, 2025);
+      assert.equal(wsKj.getCell(17, 1).value, 2026);
+      const kjHeaderTexts = (wsKj.getRow(15).values as Array<unknown>).map((v) => String(v ?? ""));
       assert.ok(kjHeaderTexts.some((h) => h.includes("Apakah Anda sering merasa sakit kepala?")));
       assert.ok(kjHeaderTexts.some((h) => h.includes("Apakah Anda mempunyai Pikiran Mengakhiri Hidup?")));
       assert.ok(!kjHeaderTexts.includes("Q1") && !kjHeaderTexts.includes("Q15"));

@@ -1,6 +1,14 @@
 "use client";
 
-import React, { useMemo, useRef, useEffect } from "react";
+import React, {
+  useMemo,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useCallback,
+} from "react";
+import { createPortal } from "react-dom";
 import { ClipboardList, Download, Edit, Eye, Lock, Loader2, FolderOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
@@ -53,6 +61,13 @@ function isPastPeriodVisit(tanggalIso: string): boolean {
   return vYear < curYear || (vYear === curYear && vMonth < curMonth);
 }
 
+interface ActiveExportTooltip {
+  rowId: number;
+  text: string;
+  anchorEl: HTMLElement;
+  preferBelow: boolean;
+}
+
 interface SectionGroupHeader {
   title: string;
   span: number;
@@ -77,6 +92,105 @@ export function HasilSkriningTable({
   const meta = getScreeningFormMeta(kategoriForm);
   const hasTbcIndicator = meta?.hasTbcIndicator ?? false;
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const [activeTooltip, setActiveTooltip] = useState<ActiveExportTooltip | null>(null);
+  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number } | null>(null);
+
+  const hideTooltip = useCallback(() => {
+    setActiveTooltip(null);
+    setTooltipPos(null);
+  }, []);
+
+  const hideTooltipForRow = useCallback((rowId: number) => {
+    setActiveTooltip((prev) => {
+      if (prev?.rowId !== rowId) return prev;
+      setTooltipPos(null);
+      return null;
+    });
+  }, []);
+
+  const showTooltip = useCallback(
+    (rowId: number, text: string, anchorEl: HTMLElement, preferBelow: boolean) => {
+      setActiveTooltip((prev) => {
+        if (
+          prev &&
+          prev.rowId === rowId &&
+          prev.text === text &&
+          prev.anchorEl === anchorEl &&
+          prev.preferBelow === preferBelow
+        ) {
+          return prev;
+        }
+        setTooltipPos(null);
+        return { rowId, text, anchorEl, preferBelow };
+      });
+    },
+    [],
+  );
+
+  // Tutup tooltip saat scroll (termasuk scroll di dalam tabel), resize, atau Escape
+  useEffect(() => {
+    if (!activeTooltip) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hideTooltip();
+    };
+    window.addEventListener("scroll", hideTooltip, true);
+    window.addEventListener("resize", hideTooltip);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("scroll", hideTooltip, true);
+      window.removeEventListener("resize", hideTooltip);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeTooltip, hideTooltip]);
+
+  // Tutup tooltip bila barisnya sudah tidak ada pada daftar terbaru
+  useEffect(() => {
+    if (activeTooltip && !items.some((r) => r.hasilSkriningId === activeTooltip.rowId)) {
+      hideTooltip();
+    }
+  }, [items, activeTooltip, hideTooltip]);
+
+  // Hitung posisi tooltip di lapisan paling atas (portal) agar tidak keluar dari batas layar
+  useLayoutEffect(() => {
+    if (!activeTooltip || !tooltipRef.current) return;
+    const anchorRect = activeTooltip.anchorEl.getBoundingClientRect();
+    const tooltipRect = tooltipRef.current.getBoundingClientRect();
+    const padding = 8;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = anchorRect.right - tooltipRect.width;
+    if (left + tooltipRect.width > vw - padding) {
+      left = vw - tooltipRect.width - padding;
+    }
+    if (left < padding) {
+      left = padding;
+    }
+
+    const spaceAbove = anchorRect.top - padding - gap;
+    const spaceBelow = vh - anchorRect.bottom - padding - gap;
+    const fitsAbove = spaceAbove >= tooltipRect.height;
+    const fitsBelow = spaceBelow >= tooltipRect.height;
+
+    const placeBelow = activeTooltip.preferBelow
+      ? fitsBelow || !fitsAbove
+      : !fitsAbove && fitsBelow;
+
+    let top = placeBelow
+      ? anchorRect.bottom + gap
+      : anchorRect.top - tooltipRect.height - gap;
+
+    if (top + tooltipRect.height > vh - padding) {
+      top = vh - tooltipRect.height - padding;
+    }
+    if (top < padding) {
+      top = padding;
+    }
+
+    setTooltipPos({ top, left });
+  }, [activeTooltip]);
 
   const visibleColumns: ScreeningTableColumnDef[] = useMemo(() => {
     const allCols = getScreeningFormColumns(kategoriForm);
@@ -435,6 +549,8 @@ export function HasilSkriningTable({
                         const disabledReason = getExportDisabledReason?.(row) ?? null;
                         const isExportDisabled = Boolean(disabledReason) || isAnyExporting;
                         const tooltipText = disabledReason || "Ekspor Form Individu";
+                        const tooltipId = `export-individu-tooltip-${row.hasilSkriningId}`;
+                        const isTooltipActiveForRow = activeTooltip?.rowId === row.hasilSkriningId;
 
                         return (
                           <div className="inline-flex items-center justify-center gap-1.5">
@@ -470,14 +586,35 @@ export function HasilSkriningTable({
                               )}
                             </button>
                             <div
-                              className="relative inline-flex group"
-                              title={tooltipText}
+                              className="relative inline-flex"
+                              onMouseEnter={(e) =>
+                                showTooltip(
+                                  row.hasilSkriningId,
+                                  tooltipText,
+                                  e.currentTarget,
+                                  idx === 0,
+                                )
+                              }
+                              onMouseLeave={() => hideTooltipForRow(row.hasilSkriningId)}
                             >
                               <button
                                 type="button"
-                                onClick={() => !isExportDisabled && onExportRow(row)}
+                                onClick={() => {
+                                  hideTooltip();
+                                  if (!isExportDisabled) onExportRow(row);
+                                }}
+                                onFocus={(e) => {
+                                  const anchor = e.currentTarget.parentElement ?? e.currentTarget;
+                                  showTooltip(
+                                    row.hasilSkriningId,
+                                    tooltipText,
+                                    anchor,
+                                    idx === 0,
+                                  );
+                                }}
+                                onBlur={() => hideTooltipForRow(row.hasilSkriningId)}
                                 disabled={isExportDisabled}
-                                title={tooltipText}
+                                aria-describedby={isTooltipActiveForRow ? tooltipId : undefined}
                                 aria-label={
                                   disabledReason
                                     ? `Ekspor Form Individu ${row.warga.nama} nonaktif: ${disabledReason}`
@@ -496,15 +633,6 @@ export function HasilSkriningTable({
                                   <Download className="h-4 w-4" />
                                 )}
                               </button>
-                              <span
-                                role="tooltip"
-                                className={cn(
-                                  "pointer-events-none absolute right-0 z-50 w-max max-w-[240px] rounded-md bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-white shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-opacity whitespace-normal text-left",
-                                  idx === 0 ? "top-full mt-1.5" : "bottom-full mb-1.5",
-                                )}
-                              >
-                                {tooltipText}
-                              </span>
                             </div>
                           </div>
                         );
@@ -548,6 +676,25 @@ export function HasilSkriningTable({
           </div>
         </div>
       )}
+
+      {activeTooltip &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            id={`export-individu-tooltip-${activeTooltip.rowId}`}
+            role="tooltip"
+            style={{
+              top: tooltipPos ? `${tooltipPos.top}px` : "0px",
+              left: tooltipPos ? `${tooltipPos.left}px` : "0px",
+              visibility: tooltipPos ? "visible" : "hidden",
+            }}
+            className="pointer-events-none fixed z-[100] w-max max-w-[240px] rounded-md bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-white shadow-lg whitespace-normal text-left"
+          >
+            {activeTooltip.text}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -849,14 +849,15 @@ function getWorkbookLogoIds(workbook: ExcelJS.Workbook): {
 }
 
 /**
- * Merender header identitas dokumen Posyandu Sida Mukti (baris 1–5) identik dengan
- * format Tabel Rekapitulasi / Data Register pada `src/server/excel.ts`.
+ * Merender header identitas dokumen Posyandu Sida Mukti.
+ * - Jika `keteranganBaris4` diisi (ekspor massal): baris 1–4 header lengkap + baris 5 spacer.
+ * - Jika `keteranganBaris4` dikosongkan (ekspor individu): baris 1–3 judul/subjudul/alamat + baris 4 spacer tipis.
  */
 function renderHasilSkriningDocumentHeader(options: {
   worksheet: ExcelJS.Worksheet;
   workbook: ExcelJS.Workbook;
   judulUtama: string;
-  keteranganBaris4: string;
+  keteranganBaris4?: string;
   totalCols: number;
   columnWidths: number[];
 }): void {
@@ -901,19 +902,24 @@ function renderHasilSkriningDocumentHeader(options: {
   cellAlamat.font = { name: "Calibri", size: 10, color: { argb: "FF000000" } };
   cellAlamat.alignment = { horizontal: "center", vertical: "middle" };
 
-  // Row 4: Keterangan wilayah / periode / identitas (Calibri bold 10pt, center & middle)
-  const rowKet = worksheet.getRow(4);
-  if (mergeEndCol > mergeStartCol) {
-    worksheet.mergeCells(4, mergeStartCol, 4, mergeEndCol);
-  }
-  const cellKet = worksheet.getCell(4, mergeStartCol);
-  cellKet.value = keteranganBaris4;
-  cellKet.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF000000" } };
-  cellKet.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-  rowKet.height = Math.max(16, estimateWrappedLines(keteranganBaris4, Math.max(30, mergedSpanWidth)) * 14 + 4);
+  if (keteranganBaris4 && keteranganBaris4.trim().length > 0) {
+    // Row 4: Keterangan wilayah / periode (Calibri bold 10pt, center & middle)
+    const rowKet = worksheet.getRow(4);
+    if (mergeEndCol > mergeStartCol) {
+      worksheet.mergeCells(4, mergeStartCol, 4, mergeEndCol);
+    }
+    const cellKet = worksheet.getCell(4, mergeStartCol);
+    cellKet.value = keteranganBaris4;
+    cellKet.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF000000" } };
+    cellKet.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    rowKet.height = Math.max(16, estimateWrappedLines(keteranganBaris4, Math.max(30, mergedSpanWidth)) * 14 + 4);
 
-  // Row 5: Spacer Row
-  worksheet.getRow(5).height = 10;
+    // Row 5: Spacer Row
+    worksheet.getRow(5).height = 10;
+  } else {
+    // Row 4: Spacer tipis langsung di bawah alamat (untuk dokumen individu)
+    worksheet.getRow(4).height = 10;
+  }
 
   // Logo simetris kiri (logo_pemkab.png) & kanan (logo_posyandu.png)
   const { pemkabId, posyanduId } = getWorkbookLogoIds(workbook);
@@ -1653,85 +1659,60 @@ function renderIndividualIdentityBlock(options: {
   columnWidths: number[];
   warga: HasilSkriningWargaInfo;
   periodeLabel: string;
-}): void {
+}): number {
   const { ws, totalCols, columnWidths, warga, periodeLabel } = options;
 
-  const pairsRows: Array<Array<{ label: string; value: string; isText?: boolean; alignLeft?: boolean }>> = [
-    [
-      { label: "Nama Warga", value: warga.nama, alignLeft: true },
-      { label: "NIK", value: warga.nik, isText: true },
-      { label: "No. KK", value: warga.no_kk, isText: true },
-      { label: "Jenis Kelamin", value: warga.jenis_kelamin },
-    ],
-    [
-      { label: "Tanggal Lahir", value: formatDateDmy(warga.tanggal_lahir) },
-      { label: "RT/RW", value: warga.rt_rw },
-      { label: "Domisili", value: warga.domisili },
-      { label: "Periode", value: periodeLabel },
-    ],
+  const identityItems: Array<{ label: string; value: string; isText?: boolean }> = [
+    { label: "Nama Warga", value: warga.nama },
+    { label: "NIK", value: warga.nik, isText: true },
+    { label: "No. KK", value: warga.no_kk, isText: true },
+    { label: "Jenis Kelamin", value: warga.jenis_kelamin },
+    { label: "Tanggal Lahir", value: formatDateDmy(warga.tanggal_lahir) },
+    { label: "RT/RW", value: warga.rt_rw },
+    { label: "Domisili", value: warga.domisili },
+    { label: "Periode", value: periodeLabel },
   ];
 
-  // Bagi kolom menjadi 4 pasangan (label 1 kolom + value beberapa kolom)
-  const numPairs = 4;
-  const remainingForValues = Math.max(numPairs, totalCols - numPairs);
-  const baseSpan = Math.floor(remainingForValues / numPairs);
-  const extraSpan = remainingForValues % numPairs;
-  const spans: Array<{ labelCol: number; valStart: number; valEnd: number }> = [];
-  let cursor = 1;
-  for (let i = 0; i < numPairs; i += 1) {
-    const valSpan = baseSpan + (i < extraSpan ? 1 : 0);
-    const labelCol = cursor;
-    const valStart = Math.min(totalCols, cursor + 1);
-    const valEnd = Math.min(totalCols, valStart + valSpan - 1);
-    spans.push({ labelCol, valStart, valEnd });
-    cursor = valEnd + 1;
-  }
+  // Susun berurutan ke bawah di sisi kiri (label kolom A, nilai merge B..E secukupnya)
+  // tanpa warna fill abu-abu tabel maupun garis kotak tabel berat.
+  const valStartCol = 2;
+  const valEndCol = Math.max(valStartCol, Math.min(totalCols, 5));
+  const valWidth = columnWidths
+    .slice(valStartCol - 1, valEndCol)
+    .reduce((sum, w) => sum + w, 0);
 
-  pairsRows.forEach((rowPairs, rIdx) => {
-    const rowNum = 6 + rIdx;
-    let maxLines = 1;
+  const startRow = 5;
+  identityItems.forEach((item, idx) => {
+    const rowNum = startRow + idx;
+    const labelText = `${item.label}:`;
 
-    rowPairs.forEach((pair, pIdx) => {
-      const span = spans[pIdx]!;
-      const labelCell = ws.getCell(rowNum, span.labelCol);
-      labelCell.value = pair.label;
-      styleStandardHeaderCell(labelCell);
-      maxLines = Math.max(
-        maxLines,
-        estimateWrappedLines(pair.label, columnWidths[span.labelCol - 1] ?? 14),
-      );
+    const labelCell = ws.getCell(rowNum, 1);
+    labelCell.value = labelText;
+    labelCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF111827" } };
+    labelCell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
 
-      if (span.valEnd > span.valStart) {
-        ws.mergeCells(rowNum, span.valStart, rowNum, span.valEnd);
-      }
-      const valCell = ws.getCell(rowNum, span.valStart);
-      valCell.value = pair.value;
-      valCell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
-      valCell.alignment = {
-        vertical: "middle",
-        horizontal: pair.alignLeft ? "left" : "center",
-        wrapText: true,
-      };
-      if (pair.isText) {
-        valCell.numFmt = "@";
-      }
-      for (let c = span.valStart; c <= span.valEnd; c++) {
-        const sc = ws.getCell(rowNum, c);
-        sc.border = STYLES.thinBorder;
-        sc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
-      }
+    if (valEndCol > valStartCol) {
+      ws.mergeCells(rowNum, valStartCol, rowNum, valEndCol);
+    }
+    const valCell = ws.getCell(rowNum, valStartCol);
+    valCell.value = item.value;
+    valCell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
+    valCell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+    if (item.isText) {
+      valCell.numFmt = "@";
+    }
 
-      const valWidth = columnWidths
-        .slice(span.valStart - 1, span.valEnd)
-        .reduce((sum, w) => sum + w, 0);
-      maxLines = Math.max(maxLines, estimateWrappedLines(pair.value, valWidth));
-    });
-
-    ws.getRow(rowNum).height = Math.max(22, maxLines * 15 + 8);
+    const labelLines = estimateWrappedLines(labelText, columnWidths[0] ?? 16);
+    const valLines = estimateWrappedLines(item.value, Math.max(24, valWidth));
+    const maxLines = Math.max(labelLines, valLines);
+    ws.getRow(rowNum).height = Math.max(18, maxLines * 14 + 4);
   });
 
-  // Baris 8: Spacer sebelum header tabel
-  ws.getRow(8).height = 8;
+  // Baris 13: Spacer tipis sebelum header tabel utama
+  const spacerRow = startRow + identityItems.length;
+  ws.getRow(spacerRow).height = 10;
+
+  return spacerRow + 1;
 }
 
 function populateIndividualSheet(options: {
@@ -1763,7 +1744,7 @@ function populateIndividualSheet(options: {
   });
 
   const fixedCols: Array<{ header: string; width: number }> = [
-    { header: isAnnual ? "Tahun" : "Bulan", width: 14 },
+    { header: isAnnual ? "Tahun" : "Bulan", width: 16 },
     { header: "Tgl Kunjungan", width: 15 },
     { header: "Sasaran Saat Daftar", width: 18 },
     { header: "Rujukan", width: 14 },
@@ -1786,32 +1767,34 @@ function populateIndividualSheet(options: {
     ws.getColumn(fixedCols.length + idx + 1).width = w;
   });
 
-  // Baris 1–5: Header Dokumen Standar Posyandu Sida Mukti + Logo Simetris
+  // Baris 1–4: Header Dokumen Standar Posyandu Sida Mukti + Logo Simetris + Spacer tipis
+  // (tanpa mengulang nama warga di baris 4 agar tidak duplikat dengan daftar identitas di bawahnya)
   const meta = getScreeningFormMeta(kategoriForm);
   const judulUtama = `Hasil Skrining Individu ${kategoriForm}${meta?.kategori ? ` (${meta.kategori})` : ""}`;
   renderHasilSkriningDocumentHeader({
     worksheet: ws,
     workbook,
     judulUtama,
-    keteranganBaris4: `Identitas Warga: ${warga.nama} • ${periodeLabel}`,
     totalCols,
     columnWidths,
   });
 
-  // Baris 6–8: Kotak Identitas Warga (NIK & No. KK berformat teks "@")
-  renderIndividualIdentityBlock({
+  // Baris 5–12: Identitas Warga tersusun rapi ke bawah rata kiri (NIK & No. KK berformat teks "@")
+  // Baris 13: Spacer sebelum header tabel utama
+  const tier1RowNum = renderIndividualIdentityBlock({
     ws,
     totalCols,
     columnWidths,
     warga,
     periodeLabel,
   });
+  const tier2RowNum = tier1RowNum + 1;
 
-  // Baris 9–10: Header Tabel 2 Tingkat (#EFEFEF, teks pertanyaan penuh)
+  // Baris 14–15: Header Tabel 2 Tingkat (#EFEFEF, teks pertanyaan penuh)
   renderTwoTierTableHeaders({
     ws,
-    tier1RowNum: 9,
-    tier2RowNum: 10,
+    tier1RowNum,
+    tier2RowNum,
     fixedGroupTitle: isAnnual ? "Periode Tahun & Status Kunjungan" : "Periode Bulan & Status Kunjungan",
     fixedCols,
     paramColumns,
@@ -1906,7 +1889,7 @@ function populateIndividualSheet(options: {
     excelRow.height = 24;
   };
 
-  let currentRow = 11;
+  let currentRow = tier2RowNum + 1;
   let stripeIdx = 0;
 
   if (isAnnual) {

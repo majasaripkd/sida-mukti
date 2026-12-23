@@ -175,6 +175,9 @@ export function ModalEditSkriningBidan({
   }, [originalFields, formFields]);
 
   const historyAbortRef = useRef<AbortController | null>(null);
+  const wargaId = warga?.id ?? null;
+  const wargaRef = useRef<WargaWithDerived | null>(warga);
+  wargaRef.current = warga;
 
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string, targetHasilSkriningId?: number) => {
@@ -194,8 +197,10 @@ export function ModalEditSkriningBidan({
             errorContext: "bidan/edit-skrining-history",
           }
         );
+        if (controller.signal.aborted) return;
         if (res.ok) {
           const parsed = await readJsonSafely<KunjunganFormItem[]>(res);
+          if (controller.signal.aborted) return;
           const data = Array.isArray(parsed) ? parsed : [];
           setHistoryList(data);
           const matchedIdx =
@@ -216,7 +221,7 @@ export function ModalEditSkriningBidan({
           setFormFields({});
         }
       } catch (err) {
-        if (isAbortError(err)) return;
+        if (controller.signal.aborted || isAbortError(err)) return;
         console.warn("Gagal memuat histori kunjungan per form:", err);
         setHistoryList([]);
         setCurrentIndex(0);
@@ -241,16 +246,17 @@ export function ModalEditSkriningBidan({
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && warga) {
-      const formAwal = initialForm || getInitialFormForWarga(warga);
-      setSelectedForm(formAwal);
-      fetchFormHistory(warga.id, formAwal, initialHasilSkriningId);
-      setShowSuccessModal(false);
-      setConfirmSaveOpen(false);
-      setConfirmNavOpen(false);
-      setPendingNavAction(null);
-    }
-  }, [isOpen, warga, initialForm, initialHasilSkriningId, fetchFormHistory]);
+    if (!isOpen || wargaId === null) return;
+    const activeWarga = wargaRef.current;
+    if (!activeWarga) return;
+    const formAwal = initialForm || getInitialFormForWarga(activeWarga);
+    setSelectedForm(formAwal);
+    fetchFormHistory(wargaId, formAwal, initialHasilSkriningId);
+    setShowSuccessModal(false);
+    setConfirmSaveOpen(false);
+    setConfirmNavOpen(false);
+    setPendingNavAction(null);
+  }, [isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory]);
 
   const handleGuardedAction = useCallback(
     (action: () => void) => {

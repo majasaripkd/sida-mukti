@@ -147,9 +147,17 @@ function assertVerticalIndividualIdentityBlock(
       assert.equal(typeof valCell.value, "string", `${labelContext}: ${item.label} wajib bertipe string`);
     }
 
-    assert.ok((ws.getRow(item.row).height ?? 0) >= 18, `${labelContext}: tinggi baris ${item.row} proporsional`);
+    assert.equal(
+      ws.getRow(item.row).height,
+      18,
+      `${labelContext}: tinggi baris ${item.row} (${item.label}) wajib seragam 18 untuk data 1 baris`,
+    );
   }
 
+  assert.ok(
+    (ws.getColumn(1).width ?? 0) >= 19,
+    `${labelContext}: lebar kolom A wajib cukup lebar agar 8 label identitas tidak membungkus`,
+  );
   assert.equal(ws.getRow(13).height, 10, `${labelContext}: baris 13 wajib spacer sebelum header tabel`);
 }
 
@@ -223,7 +231,7 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(indExportApi.includes("getIndividualFormAvailability"), "Export individu wajib validasi ulang kelayakan di backend");
     assert.ok(indExportApi.includes("statusCode = formStatus && !formStatus.isEligible && !formStatus.hasHistory ? 403 : 404"));
 
-    // UI Hasil Skrining Container
+    // UI Hasil Skrining Container (termasuk memoization & penundaan polling saat modal terbuka)
     const container = readRepoFile("src/components/bidan/master-warga/hasil-skrining-container.tsx");
     assert.ok(!container.includes("uppercase tracking-wider text-gray-500\">\n                Jenis Form Skrining"));
     assert.ok(container.includes("Jenis Form Skrining"));
@@ -239,22 +247,66 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(container.includes("bg-primary/10 text-primary"), "Ikon hijau modal ekspor wajib selaras dengan primary");
     assert.ok(!container.includes("bg-green-600"), "Tab form aktif tidak boleh lagi memakai bg-green-600");
     assert.ok(!container.includes("border-green-600"), "Aksen aktif tidak boleh lagi memakai border-green-600");
+    assert.ok(container.includes("useMemo(\n    () => (detailTarget ? toWargaWithDerived(detailTarget.warga) : null),"), "Objek warga modal detail wajib dimemoisasi");
+    assert.ok(container.includes("useMemo(\n    () => (editTarget ? toWargaWithDerived(editTarget.warga) : null),"), "Objek warga modal edit wajib dimemoisasi");
+    assert.ok(!container.includes("warga={toWargaWithDerived("), "Tidak boleh membentuk objek warga baru inline setiap render");
+    assert.ok(container.includes("isAnyModalOpenRef"), "Polling wajib ditunda ketika modal detail/edit terbuka");
+    assert.ok(container.includes("if (isBackground && isAnyModalOpenRef.current)"), "fetchData background wajib melewati eksekusi saat modal terbuka");
+    assert.ok(container.includes("if (isTabVisibleRef.current && !isAnyModalOpenRef.current)"), "Timer polling wajib menahan refresh saat modal terbuka");
+    assert.ok(container.includes("onSaved={handleEditSaved}"), "Refresh tetap berjalan setelah perubahan disimpan");
 
-    // UI Tabel Hasil Skrining
+    // UI Tabel Hasil Skrining (tooltip portal seragam untuk 3 tombol kolom Aksi tanpa title bawaan)
     const table = readRepoFile("src/components/bidan/master-warga/hasil-skrining-table.tsx");
     assert.ok(table.includes("Ekspor Form Individu"), "Tooltip Ekspor Form Individu wajib ada");
-    assert.ok(table.includes("createPortal"), "Tooltip tombol ekspor wajib dirender via portal agar bebas stacking context & overflow");
+    assert.ok(table.includes('"Lihat Rincian Skrining"'), "Tooltip Lihat Rincian Skrining wajib ada");
+    assert.ok(table.includes('"Edit Hasil Skrining"'), "Tooltip Edit Hasil Skrining wajib ada");
+    assert.ok(table.includes('"Lihat (Edit terkunci — periode bulan lalu)"'), "Tooltip Edit terkunci bulan lalu wajib ada");
+    assert.ok(table.includes("createPortal"), "Tooltip tombol aksi wajib dirender via portal agar bebas stacking context & overflow");
     assert.ok(table.includes("z-[100]"), "Tooltip portal wajib berada di lapisan paling atas");
+    assert.ok(table.includes("font-medium leading-snug text-white shadow-lg"), "Gaya font tooltip portal wajib seragam");
     assert.ok(!table.includes("title={tooltipText}"), "Tidak boleh ada tooltip ganda bawaan browser pada tombol ekspor individu");
+    assert.ok(!table.includes('title="Lihat Rincian Skrining"'), "Tidak boleh ada atribut title bawaan browser pada tombol Lihat Rincian Skrining");
+    assert.ok(!table.includes("title={\n                                isLockedPast"), "Tidak boleh ada atribut title bawaan browser pada tombol Edit Hasil Skrining");
+    assert.ok(table.includes("action-tooltip-${activeTooltip.rowId}-${activeTooltip.action}"), "Tooltip portal wajib mendukung ketiga tombol aksi per baris");
+    assert.ok(table.includes("aria-describedby={isViewTooltipActive ? viewTooltipId : undefined}"), "Tombol Lihat wajib memiliki aria-describedby");
+    assert.ok(table.includes("aria-describedby={isEditTooltipActive ? editTooltipId : undefined}"), "Tombol Edit wajib memiliki aria-describedby");
+    assert.ok(table.includes("aria-describedby={isExportTooltipActive ? exportTooltipId : undefined}"), "Tombol Ekspor wajib memiliki aria-describedby");
     assert.ok(table.includes("aria-label="), "Aksesibilitas aria-label wajib tetap ada");
     assert.ok(table.includes('addEventListener("scroll", hideTooltip, true)'), "Tooltip wajib otomatis hilang saat halaman/tabel digulir");
+    assert.ok(table.includes('addEventListener("resize", hideTooltip)'), "Tooltip wajib otomatis hilang saat ukuran layar berubah");
+    assert.ok(table.includes('e.key === "Escape"'), "Tooltip wajib otomatis hilang saat tombol Esc ditekan");
     assert.ok(table.includes("min-w-[136px]"), "Lebar kolom aksi sticky harus cukup untuk 3 tombol ikon");
     assert.ok(!table.includes("• 1 baris = 1 kunjungan"), "Teks footer • 1 baris = 1 kunjungan wajib dihapus");
+    const aksiSection = table.slice(table.indexOf("Sticky Aksi Kanan"));
+    assert.ok(!/\btitle=/.test(aksiSection), "Tidak boleh ada atribut title bawaan browser tersisa pada seluruh tombol di kolom Sticky Aksi Kanan");
 
-    // UI Modal Detail Skrining Bidan
+    // UI Modal Detail Skrining Bidan (stabilisasi primitif & blok 8 form ditahan saat loading)
     const modal = readRepoFile("src/components/bidan/master-warga/modal-detail-skrining-bidan.tsx");
     assert.ok(modal.includes("HASIL_SKRINING_FORMS.map"), "Seluruh 8 form skrining wajib selalu ditampilkan di bagian ekspor individu");
     assert.ok(modal.includes("Ekspor Excel Individu (8 Form Skrining)"));
+    assert.ok(
+      modal.includes("[isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory, fetchExportAvailability]"),
+      "Modal Detail wajib memantau kunci primitif wargaId, bukan referensi objek warga",
+    );
+    assert.ok(
+      modal.includes("{!isLoadingHistory && (\n            <div className=\"rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-3\">"),
+      "Blok Ekspor Excel Individu (8 Form Skrining) wajib ditahan selama isLoadingHistory agar tidak melompat",
+    );
+    assert.ok(
+      modal.indexOf("{!isLoadingHistory && (") < modal.indexOf("Ekspor Excel Individu (8 Form Skrining)"),
+      "Kondisi !isLoadingHistory wajib membungkus bagian Ekspor Excel Individu (8 Form Skrining)",
+    );
+
+    // UI Modal Edit Skrining Bidan (stabilisasi primitif agar input tidak di-reset / berkedip)
+    const editModal = readRepoFile("src/components/bidan/master-warga/modal-edit-skrining-bidan.tsx");
+    assert.ok(
+      editModal.includes("[isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory]"),
+      "Modal Edit wajib memantau kunci primitif wargaId, bukan referensi objek warga",
+    );
+    assert.ok(
+      editModal.includes("if (controller.signal.aborted) return;"),
+      "Modal Edit wajib mengabaikan respons fetch yang sudah dibatalkan",
+    );
   });
 
   await t.test("3. Pengujian penuh sorting, Excel massal, Excel individu (bulanan & tahunan), serta blokir/tooltip di sida_mukti_test", async () => {
@@ -873,6 +925,69 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
         }),
         "Hasil_Skrining_Individu_Kesehatan-Jiwa_Siti_Aminah_Tahunan_2025-2026.xlsx",
       );
+
+      // ── F. Verifikasi nama warga sangat panjang tetap membesarkan baris Nama Warga otomatis tanpa terpotong ──
+      const nikNamaPanjang = `3303990505${suffix}`;
+      const namaPanjang = `ZZ_HS_TEST_NAMA_PANJANG_UJI_WRAP_OTOMATIS_TANPA_TERPOTONG_${suffix}_PANJANG_SEKALI`;
+      testNiks.push(nikNamaPanjang);
+      const wargaNamaPanjang = await prisma.master_warga.create({
+        data: {
+          nik: nikNamaPanjang,
+          nama: namaPanjang,
+          jenis_kelamin: "PEREMPUAN",
+          tanggal_lahir: new Date(Date.UTC(1990, 0, 15)),
+          no_kk: `3303880505${suffix}`,
+          status_keluarga: "ISTRI",
+          status_pernikahan: "KAWIN",
+          rt_rw: "01/01",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(wargaNamaPanjang.id);
+      const regNamaPanjang = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaNamaPanjang.id,
+          rt_rw_saat_daftar: "01/01",
+          nomor_antrean: "K3-99",
+          sasaran_saat_daftar: "Dewasa",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: new Date(Date.UTC(2026, 11, 10)),
+        },
+      });
+      createdPendaftaranIds.push(regNamaPanjang.id);
+      const hsNamaPanjang = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: regNamaPanjang.id,
+          warga_id: wargaNamaPanjang.id,
+          tanggal_kunjungan: new Date(Date.UTC(2026, 11, 10)),
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 55, rujuk: "Tidak" },
+          kesimpulan_rujukan: false,
+          indikator_tbc_positif: false,
+        },
+      });
+      createdSkriningIds.push(hsNamaPanjang.id);
+
+      const indNamaPanjang = await buildIndividualHasilSkriningExcelWorkbook({
+        wargaId: wargaNamaPanjang.id,
+        kategoriForm: "Form Dewasa/Lansia",
+      });
+      const bufIndPanjang = await indNamaPanjang.workbook.xlsx.writeBuffer();
+      const loadedIndPanjang = new ExcelJS.Workbook();
+      await loadedIndPanjang.xlsx.load(bufIndPanjang);
+      const wsPanjang = loadedIndPanjang.getWorksheet("2026")!;
+      assert.ok(
+        (wsPanjang.getRow(5).height ?? 0) > 18,
+        "Baris Nama Warga yang sangat panjang wajib membesar otomatis agar teks tidak terpotong",
+      );
+      for (const rNum of [6, 7, 8, 9, 10, 11, 12]) {
+        assert.equal(
+          wsPanjang.getRow(rNum).height,
+          18,
+          `Baris identitas ${rNum} bernilai 1 baris wajib tetap seragam 18`,
+        );
+      }
     } finally {
       if (createdSkriningIds.length > 0) {
         await prisma.hasil_skrining.deleteMany({ where: { id: { in: createdSkriningIds } } });

@@ -1702,7 +1702,7 @@ function renderIndividualIdentityBlock(options: {
       valCell.numFmt = "@";
     }
 
-    const labelLines = estimateWrappedLines(labelText, columnWidths[0] ?? 16);
+    const labelLines = estimateWrappedLines(labelText, columnWidths[0] ?? 20);
     const valLines = estimateWrappedLines(item.value, Math.max(24, valWidth));
     const maxLines = Math.max(labelLines, valLines);
     ws.getRow(rowNum).height = Math.max(18, maxLines * 14 + 4);
@@ -1744,7 +1744,7 @@ function populateIndividualSheet(options: {
   });
 
   const fixedCols: Array<{ header: string; width: number }> = [
-    { header: isAnnual ? "Tahun" : "Bulan", width: 16 },
+    { header: isAnnual ? "Tahun" : "Bulan", width: 20 },
     { header: "Tgl Kunjungan", width: 15 },
     { header: "Sasaran Saat Daftar", width: 18 },
     { header: "Rujukan", width: 14 },

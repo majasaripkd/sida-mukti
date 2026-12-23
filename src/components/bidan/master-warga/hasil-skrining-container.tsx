@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Activity,
   AlertCircle,
@@ -190,6 +190,16 @@ export function HasilSkriningContainer({
   const [editTarget, setEditTarget] = useState<HasilSkriningRowItem | null>(null);
   const [exportingRowId, setExportingRowId] = useState<number | null>(null);
 
+  const isAnyModalOpen = detailTarget !== null || editTarget !== null;
+  const detailWarga = useMemo(
+    () => (detailTarget ? toWargaWithDerived(detailTarget.warga) : null),
+    [detailTarget],
+  );
+  const editWarga = useMemo(
+    () => (editTarget ? toWargaWithDerived(editTarget.warga) : null),
+    [editTarget],
+  );
+
   // ── Modal Ekspor Excel States ──
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [exportScope, setExportScope] = useState<"all" | "selected">("all");
@@ -211,6 +221,8 @@ export function HasilSkriningContainer({
   const lastUserActivityRef = useRef<number>(Date.now());
   const isTabVisibleRef = useRef<boolean>(true);
   const isFirstRenderRef = useRef<boolean>(true);
+  const isAnyModalOpenRef = useRef<boolean>(isAnyModalOpen);
+  isAnyModalOpenRef.current = isAnyModalOpen;
 
   const activeMeta = getScreeningFormMeta(activeForm);
   const isAnnual = isAnnualScreeningForm(activeForm);
@@ -220,6 +232,9 @@ export function HasilSkriningContainer({
   // ── Fetch Data ──
   const fetchData = useCallback(
     async (resetOffset = true, isBackground = false) => {
+      if (isBackground && isAnyModalOpenRef.current) {
+        return;
+      }
       if (isBackground && typeof navigator !== "undefined" && navigator.onLine === false) {
         setIsOnline(false);
         return;
@@ -379,7 +394,7 @@ export function HasilSkriningContainer({
       if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
       timeoutIdRef.current = setTimeout(async () => {
         if (!isMounted) return;
-        if (isTabVisibleRef.current) {
+        if (isTabVisibleRef.current && !isAnyModalOpenRef.current) {
           await fetchData(true, true);
         }
         if (!isMounted) return;
@@ -394,7 +409,9 @@ export function HasilSkriningContainer({
       retryCountRef.current = 0;
       backoffDelayRef.current = INITIAL_BACKOFF_MS;
       lastUserActivityRef.current = Date.now();
-      fetchData(true, true);
+      if (!isAnyModalOpenRef.current) {
+        fetchData(true, true);
+      }
       if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
     };
     const handleOffline = () => setIsOnline(false);
@@ -403,7 +420,9 @@ export function HasilSkriningContainer({
       isTabVisibleRef.current = visible;
       if (visible) {
         lastUserActivityRef.current = Date.now();
-        fetchData(true, true);
+        if (!isAnyModalOpenRef.current) {
+          fetchData(true, true);
+        }
         if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
       }
     };
@@ -411,7 +430,9 @@ export function HasilSkriningContainer({
       const wasIdle = Date.now() - lastUserActivityRef.current > IDLE_TIMEOUT_MS;
       lastUserActivityRef.current = Date.now();
       if (wasIdle && isTabVisibleRef.current) {
-        fetchData(true, true);
+        if (!isAnyModalOpenRef.current) {
+          fetchData(true, true);
+        }
         if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
       }
     };
@@ -453,6 +474,18 @@ export function HasilSkriningContainer({
     retryCountRef.current = 0;
     backoffDelayRef.current = INITIAL_BACKOFF_MS;
     lastUserActivityRef.current = Date.now();
+    fetchData(true);
+  }, [fetchData]);
+
+  const handleCloseDetailModal = useCallback(() => {
+    setDetailTarget(null);
+  }, []);
+
+  const handleCloseEditModal = useCallback(() => {
+    setEditTarget(null);
+  }, []);
+
+  const handleEditSaved = useCallback(() => {
     fetchData(true);
   }, [fetchData]);
 
@@ -1088,27 +1121,25 @@ export function HasilSkriningContainer({
       </div>
 
       {/* ── Modal Detail Hasil Skrining Individu (komponen existing) ── */}
-      {detailTarget && (
+      {detailTarget && detailWarga && (
         <ModalDetailSkriningBidan
           isOpen={true}
-          onClose={() => setDetailTarget(null)}
-          warga={toWargaWithDerived(detailTarget.warga)}
+          onClose={handleCloseDetailModal}
+          warga={detailWarga}
           initialForm={detailTarget.kategoriForm}
           initialHasilSkriningId={detailTarget.hasilSkriningId}
         />
       )}
 
       {/* ── Modal Edit Hasil Skrining Individu (komponen existing) ── */}
-      {editTarget && (
+      {editTarget && editWarga && (
         <ModalEditSkriningBidan
           isOpen={true}
-          onClose={() => setEditTarget(null)}
-          warga={toWargaWithDerived(editTarget.warga)}
+          onClose={handleCloseEditModal}
+          warga={editWarga}
           initialForm={editTarget.kategoriForm}
           initialHasilSkriningId={editTarget.hasilSkriningId}
-          onSaved={() => {
-            fetchData(true);
-          }}
+          onSaved={handleEditSaved}
         />
       )}
 

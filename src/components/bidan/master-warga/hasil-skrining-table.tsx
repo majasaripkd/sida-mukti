@@ -61,8 +61,11 @@ function isPastPeriodVisit(tanggalIso: string): boolean {
   return vYear < curYear || (vYear === curYear && vMonth < curMonth);
 }
 
-interface ActiveExportTooltip {
+type ActionTooltipKey = "view" | "edit" | "export";
+
+interface ActiveActionTooltip {
   rowId: number;
+  action: ActionTooltipKey;
   text: string;
   anchorEl: HTMLElement;
   preferBelow: boolean;
@@ -93,7 +96,7 @@ export function HasilSkriningTable({
   const hasTbcIndicator = meta?.hasTbcIndicator ?? false;
   const sentinelRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const [activeTooltip, setActiveTooltip] = useState<ActiveExportTooltip | null>(null);
+  const [activeTooltip, setActiveTooltip] = useState<ActiveActionTooltip | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number } | null>(null);
 
   const hideTooltip = useCallback(() => {
@@ -101,20 +104,27 @@ export function HasilSkriningTable({
     setTooltipPos(null);
   }, []);
 
-  const hideTooltipForRow = useCallback((rowId: number) => {
+  const hideTooltipForAction = useCallback((rowId: number, action: ActionTooltipKey) => {
     setActiveTooltip((prev) => {
-      if (prev?.rowId !== rowId) return prev;
+      if (prev?.rowId !== rowId || prev?.action !== action) return prev;
       setTooltipPos(null);
       return null;
     });
   }, []);
 
   const showTooltip = useCallback(
-    (rowId: number, text: string, anchorEl: HTMLElement, preferBelow: boolean) => {
+    (
+      rowId: number,
+      action: ActionTooltipKey,
+      text: string,
+      anchorEl: HTMLElement,
+      preferBelow: boolean,
+    ) => {
       setActiveTooltip((prev) => {
         if (
           prev &&
           prev.rowId === rowId &&
+          prev.action === action &&
           prev.text === text &&
           prev.anchorEl === anchorEl &&
           prev.preferBelow === preferBelow
@@ -122,7 +132,7 @@ export function HasilSkriningTable({
           return prev;
         }
         setTooltipPos(null);
-        return { rowId, text, anchorEl, preferBelow };
+        return { rowId, action, text, anchorEl, preferBelow };
       });
     },
     [],
@@ -548,54 +558,135 @@ export function HasilSkriningTable({
                         const isAnyExporting = exportingRowId !== null;
                         const disabledReason = getExportDisabledReason?.(row) ?? null;
                         const isExportDisabled = Boolean(disabledReason) || isAnyExporting;
-                        const tooltipText = disabledReason || "Ekspor Form Individu";
-                        const tooltipId = `export-individu-tooltip-${row.hasilSkriningId}`;
-                        const isTooltipActiveForRow = activeTooltip?.rowId === row.hasilSkriningId;
+                        const viewTooltipText = "Lihat Rincian Skrining";
+                        const editTooltipText = isLockedPast
+                          ? "Lihat (Edit terkunci — periode bulan lalu)"
+                          : "Edit Hasil Skrining";
+                        const exportTooltipText = disabledReason || "Ekspor Form Individu";
+                        const viewTooltipId = `action-tooltip-${row.hasilSkriningId}-view`;
+                        const editTooltipId = `action-tooltip-${row.hasilSkriningId}-edit`;
+                        const exportTooltipId = `action-tooltip-${row.hasilSkriningId}-export`;
+                        const isViewTooltipActive =
+                          activeTooltip?.rowId === row.hasilSkriningId &&
+                          activeTooltip?.action === "view";
+                        const isEditTooltipActive =
+                          activeTooltip?.rowId === row.hasilSkriningId &&
+                          activeTooltip?.action === "edit";
+                        const isExportTooltipActive =
+                          activeTooltip?.rowId === row.hasilSkriningId &&
+                          activeTooltip?.action === "export";
 
                         return (
                           <div className="inline-flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onViewRow(row)}
-                              title="Lihat Rincian Skrining"
-                              aria-label={`Lihat rincian skrining ${row.warga.nama}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:border-green-400 hover:bg-green-50 hover:text-green-700 transition-colors"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onEditRow(row)}
-                              title={
-                                isLockedPast
-                                  ? "Lihat (Edit terkunci — periode bulan lalu)"
-                                  : "Edit Hasil Skrining"
-                              }
-                              aria-label={`Edit hasil skrining ${row.warga.nama}`}
-                              className={cn(
-                                "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white transition-colors",
-                                isLockedPast
-                                  ? "text-amber-600 hover:border-amber-300 hover:bg-amber-50"
-                                  : "text-gray-600 hover:border-green-400 hover:bg-green-50 hover:text-green-700",
-                              )}
-                            >
-                              {isLockedPast ? (
-                                <Lock className="h-3.5 w-3.5" />
-                              ) : (
-                                <Edit className="h-4 w-4" />
-                              )}
-                            </button>
                             <div
                               className="relative inline-flex"
                               onMouseEnter={(e) =>
                                 showTooltip(
                                   row.hasilSkriningId,
-                                  tooltipText,
+                                  "view",
+                                  viewTooltipText,
                                   e.currentTarget,
                                   idx === 0,
                                 )
                               }
-                              onMouseLeave={() => hideTooltipForRow(row.hasilSkriningId)}
+                              onMouseLeave={() =>
+                                hideTooltipForAction(row.hasilSkriningId, "view")
+                              }
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hideTooltip();
+                                  onViewRow(row);
+                                }}
+                                onFocus={(e) => {
+                                  const anchor = e.currentTarget.parentElement ?? e.currentTarget;
+                                  showTooltip(
+                                    row.hasilSkriningId,
+                                    "view",
+                                    viewTooltipText,
+                                    anchor,
+                                    idx === 0,
+                                  );
+                                }}
+                                onBlur={() =>
+                                  hideTooltipForAction(row.hasilSkriningId, "view")
+                                }
+                                aria-describedby={isViewTooltipActive ? viewTooltipId : undefined}
+                                aria-label={`Lihat rincian skrining ${row.warga.nama}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:border-green-400 hover:bg-green-50 hover:text-green-700 transition-colors"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
+                            </div>
+                            <div
+                              className="relative inline-flex"
+                              onMouseEnter={(e) =>
+                                showTooltip(
+                                  row.hasilSkriningId,
+                                  "edit",
+                                  editTooltipText,
+                                  e.currentTarget,
+                                  idx === 0,
+                                )
+                              }
+                              onMouseLeave={() =>
+                                hideTooltipForAction(row.hasilSkriningId, "edit")
+                              }
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hideTooltip();
+                                  onEditRow(row);
+                                }}
+                                onFocus={(e) => {
+                                  const anchor = e.currentTarget.parentElement ?? e.currentTarget;
+                                  showTooltip(
+                                    row.hasilSkriningId,
+                                    "edit",
+                                    editTooltipText,
+                                    anchor,
+                                    idx === 0,
+                                  );
+                                }}
+                                onBlur={() =>
+                                  hideTooltipForAction(row.hasilSkriningId, "edit")
+                                }
+                                aria-describedby={isEditTooltipActive ? editTooltipId : undefined}
+                                aria-label={
+                                  isLockedPast
+                                    ? `Lihat hasil skrining ${row.warga.nama} (edit terkunci — periode bulan lalu)`
+                                    : `Edit hasil skrining ${row.warga.nama}`
+                                }
+                                className={cn(
+                                  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white transition-colors",
+                                  isLockedPast
+                                    ? "text-amber-600 hover:border-amber-300 hover:bg-amber-50"
+                                    : "text-gray-600 hover:border-green-400 hover:bg-green-50 hover:text-green-700",
+                                )}
+                              >
+                                {isLockedPast ? (
+                                  <Lock className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Edit className="h-4 w-4" />
+                                )}
+                              </button>
+                            </div>
+                            <div
+                              className="relative inline-flex"
+                              onMouseEnter={(e) =>
+                                showTooltip(
+                                  row.hasilSkriningId,
+                                  "export",
+                                  exportTooltipText,
+                                  e.currentTarget,
+                                  idx === 0,
+                                )
+                              }
+                              onMouseLeave={() =>
+                                hideTooltipForAction(row.hasilSkriningId, "export")
+                              }
                             >
                               <button
                                 type="button"
@@ -607,14 +698,17 @@ export function HasilSkriningTable({
                                   const anchor = e.currentTarget.parentElement ?? e.currentTarget;
                                   showTooltip(
                                     row.hasilSkriningId,
-                                    tooltipText,
+                                    "export",
+                                    exportTooltipText,
                                     anchor,
                                     idx === 0,
                                   );
                                 }}
-                                onBlur={() => hideTooltipForRow(row.hasilSkriningId)}
+                                onBlur={() =>
+                                  hideTooltipForAction(row.hasilSkriningId, "export")
+                                }
                                 disabled={isExportDisabled}
-                                aria-describedby={isTooltipActiveForRow ? tooltipId : undefined}
+                                aria-describedby={isExportTooltipActive ? exportTooltipId : undefined}
                                 aria-label={
                                   disabledReason
                                     ? `Ekspor Form Individu ${row.warga.nama} nonaktif: ${disabledReason}`
@@ -682,7 +776,7 @@ export function HasilSkriningTable({
         createPortal(
           <div
             ref={tooltipRef}
-            id={`export-individu-tooltip-${activeTooltip.rowId}`}
+            id={`action-tooltip-${activeTooltip.rowId}-${activeTooltip.action}`}
             role="tooltip"
             style={{
               top: tooltipPos ? `${tooltipPos.top}px` : "0px",

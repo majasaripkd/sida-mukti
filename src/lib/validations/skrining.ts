@@ -238,9 +238,8 @@ export type SubPayloadAksInput = z.infer<typeof subPayloadAksSchema>;
  * §14.6 Conditional bypass:
  *   - Apabila sudah_terisi_kj_tahun_ini = true, validasi payload_kesehatan_jiwa
  *     di-bypass. Form utama K2 tetap dapat disimpan.
- *   - Apabila usia_frontend < 18, validasi payload_kesehatan_jiwa di-bypass.
- *     Ini adalah frontend check saja; backend tetap memvalidasi ulang usia
- *     server-side (§7.2 security override).
+ *   - Apabila usia_frontend < 18 (batas default; backend selalu memvalidasi
+ *     ulang terhadap aturan Status Usia aktif), validasi payload_kesehatan_jiwa di-bypass.
  *   - Bypass tidak memblokir proses Simpan form utama K2 (§14.6).
  *   - Bypass tidak menghapus, mengubah, atau menggantikan hasil Form KJ
  *     yang telah tersimpan pada hasil_skrining (§14.6).
@@ -278,7 +277,8 @@ export const splitPayloadK2Schema = z
       .nullable(),
   })
   .superRefine((data) => {
-    // §14.6 — Tentukan apakah validasi Form KJ di-bypass
+    // §14.6 — Tentukan apakah validasi Form KJ di-bypass (default canonical < 18;
+    // backend selalu memvalidasi ulang terhadap aturan Status Usia aktif).
     const bypassKj =
       data.sudah_terisi_kj_tahun_ini === true ||
       (data.usia_frontend !== undefined && data.usia_frontend < 18);
@@ -306,11 +306,11 @@ export type SplitPayloadK2Output = z.output<typeof splitPayloadK2Schema>;
  * Struktur:
  *   - payload_utama         : Form Dewasa/Lansia (form utama K3, bulanan).
  *   - payload_kesehatan_jiwa: Opsional. Form KJ tahunan.
- *   - payload_skilas        : Opsional. Form SKILAS tahunan (usia ≥ 60).
- *   - payload_aks           : Opsional. Form AKS tahunan (usia ≥ 60).
+ *   - payload_skilas        : Opsional. Form SKILAS tahunan (usia ≥ batas bawah Lansia aktif, default 60).
+ *   - payload_aks           : Opsional. Form AKS tahunan (usia ≥ batas bawah Lansia aktif, default 60).
  *
  * §14.6 Conditional bypass (sama dengan K2):
- *   - Apabila sudah_terisi_kj_tahun_ini = true atau usia_frontend < 18,
+ *   - Apabila sudah_terisi_kj_tahun_ini = true atau usia_frontend < batas bawah Dewasa aktif (default 18),
  *     validasi payload_kesehatan_jiwa di-bypass.
  *   - Bypass tidak memblokir Simpan form utama K3.
  *
@@ -362,7 +362,8 @@ export const splitPayloadK3Schema = z
     payload_aks: subPayloadAksSchema.optional().nullable(),
   })
   .superRefine((data) => {
-    // §14.6 — Bypass validasi Form KJ
+    // §14.6 — Bypass validasi Form KJ (default canonical < 18; backend selalu
+    // memvalidasi ulang terhadap aturan Status Usia aktif).
     const bypassKj =
       data.sudah_terisi_kj_tahun_ini === true ||
       (data.usia_frontend !== undefined && data.usia_frontend < 18);

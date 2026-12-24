@@ -47,6 +47,7 @@ import type {
   StatusMedisWargaItem,
   PaginatedStatusMedisResult,
 } from "@/server/warga";
+import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 
 const STATUS_MEDIS_SASARAN_OPTIONS = [
   { value: "", label: "Semua Sasaran" },
@@ -119,6 +120,9 @@ export function StatusMedisContainer({
   );
   const [totalWarga, setTotalWarga] = useState<number>(initialWargaResult.total);
   const [hasMore, setHasMore] = useState<boolean>(initialWargaResult.hasMore);
+  const [aturanStatusUsia, setAturanStatusUsia] = useState<
+    AturanStatusUsiaItem[] | undefined
+  >(initialWargaResult.aturan_status_usia);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
@@ -221,6 +225,9 @@ export function StatusMedisContainer({
 
           setTotalWarga(json.total);
           setHasMore(Boolean(json.hasMore));
+          if (Array.isArray(json.aturan_status_usia)) {
+            setAturanStatusUsia(json.aturan_status_usia);
+          }
         }
 
         if (resetOffset) {
@@ -810,6 +817,7 @@ export function StatusMedisContainer({
         <StatusMedisModal
           isOpen={selectedWarga !== null}
           warga={selectedWarga}
+          aturanStatusUsia={aturanStatusUsia}
           onClose={() => setSelectedWarga(null)}
           onUpdated={() => {
             fetchStatusMedisData(true);

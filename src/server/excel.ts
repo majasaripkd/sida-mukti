@@ -51,6 +51,7 @@ import {
 } from "./laporan";
 import {
   buildStatusUsiaLabels,
+  getAmbangUsia,
   type AturanStatusUsiaItem,
 } from "@/lib/status-usia-config";
 
@@ -1299,7 +1300,10 @@ export function getTreeRekapitulasiAnakRemaja(
  * §10.2 — Kolom Rekapitulasi Dewasa/Lansia
  * §18.22: Tabel Rekapitulasi K3 Dewasa/Lansia TIDAK menampilkan kolom Datang/Tidak Datang.
  */
-export function getTreeRekapitulasiDewasaLansia(): KolomTree<RekapitulasiDewasaLansia>[] {
+export function getTreeRekapitulasiDewasaLansia(
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): KolomTree<RekapitulasiDewasaLansia>[] {
+  const ambang = getAmbangUsia(aturan);
   return [
     {
       header: "Bulan dan Tahun",
@@ -1414,7 +1418,7 @@ export function getTreeRekapitulasiDewasaLansia(): KolomTree<RekapitulasiDewasaL
           ],
         },
         {
-          header: "Skrining kesehatan Jiwa (Usia >=18 tahun)",
+          header: `Skrining kesehatan Jiwa (Usia >=${ambang.dewasaMinTahun} tahun)`,
           children: [
             {
               header: "Kesehatan Jiwa",
@@ -1469,7 +1473,7 @@ export function getTreeRekapitulasiDewasaLansia(): KolomTree<RekapitulasiDewasaL
           ],
         },
         {
-          header: "Lansia",
+          header: `Lansia (>=${ambang.lansiaMinTahun} tahun)`,
           children: [
             {
               header: "Tingkat Ketergantungan (AKS)",
@@ -1965,7 +1969,7 @@ async function renderWorksheetRekapitulasi(
       tree = getTreeRekapitulasiAnakRemaja(options.aturan);
       break;
     case NAMA_OUTPUT_LAPORAN.DEWASA_LANSIA:
-      tree = getTreeRekapitulasiDewasaLansia();
+      tree = getTreeRekapitulasiDewasaLansia(options.aturan);
       break;
     default:
       throw new Error(`Output rekapitulasi tidak didukung: ${output}`);

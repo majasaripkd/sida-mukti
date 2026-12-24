@@ -634,8 +634,10 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
       "Dropdown status medis wajib tetap nonaktif untuk warga tidak memenuhi syarat/dalam antrean",
     );
     assert.ok(
-      modalFile.includes("Status medis tidak dapat diperbarui bagi warga berusia < 10 tahun atau ≥ 60 tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai)."),
-      "Modal wajib menampilkan pesan lengkap alasan tidak dapat diperbarui di bawah dropdown",
+      modalFile.includes(
+        "Status medis tidak dapat diperbarui bagi warga berusia < ${ambang.statusMedisMinTahun} tahun atau ≥ ${ambang.lansiaMinTahun} tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai).",
+      ),
+      "Modal wajib menampilkan pesan dinamis lengkap alasan tidak dapat diperbarui di bawah dropdown",
     );
     assert.ok(
       modalFile.includes("isIneligible ?"),

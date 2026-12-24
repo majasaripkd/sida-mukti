@@ -41,16 +41,18 @@ import {
   safeAbortController,
 } from "@/lib/fetch-client";
 import {
+  CROSS_FORM_UPPER_BOUND_CODES,
   LABEL_KELOMPOK_FORM,
-  TAHAP_1_LOCKED_BOUNDS,
   URUTAN_STATUS_USIA,
   applyBatasAtasDraft,
   cloneAturanStatusUsia,
   cloneDefaultAturanStatusUsia,
+  detectPerubahanLintasForm,
   formatAturanChangesSummary,
   formatRentangUsia,
+  getAmbangUsia,
   getBatasAtasAllowedRange,
-  validateAturanStatusUsiaTahap1,
+  validateAturanStatusUsia,
   type AturanStatusUsiaItem,
   type KodeStatusUsia,
 } from "@/lib/status-usia-config";
@@ -237,7 +239,8 @@ export function StatusUsiaContainer({
   );
   const [isPreviewLoading, setIsPreviewLoading] = useState<boolean>(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState<boolean>(false);
+  const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
+  const [crossFormAck, setCrossFormAck] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -261,8 +264,18 @@ export function StatusUsiaContainer({
   const hasDirtyChanges = draftChanges.length > 0;
   const isQueueLocked = statusKunci.terkunci;
   const validation = useMemo(
-    () => validateAturanStatusUsiaTahap1(draftRules),
+    () => validateAturanStatusUsia(draftRules),
     [draftRules],
+  );
+  const ambangDraft = useMemo(() => getAmbangUsia(draftRules), [draftRules]);
+  const perubahanLintasForm = useMemo(
+    () => detectPerubahanLintasForm(savedRules, draftRules),
+    [savedRules, draftRules],
+  );
+  const dampakLintasForm = previewData?.dampak_lintas_form ?? null;
+  const isCrossFormChange = Boolean(
+    perubahanLintasForm.ada_perubahan_lintas_form ||
+      dampakLintasForm?.ada_perubahan_lintas_form,
   );
   const isDefaultDraft = useMemo(() => {
     const def = cloneDefaultAturanStatusUsia();
@@ -471,11 +484,31 @@ export function StatusUsiaContainer({
     const rule = draftRules.find((r) => r.kode === kode);
     if (!rule || rule.batas_atas === null) return;
     setFeedback(null);
-    setDraftRules((prev) => applyBatasAtasDraft(prev, kode, rule.batas_atas! + delta));
+    setDraftRules((prev) =>
+      applyBatasAtasDraft(prev, kode, rule.batas_atas! + delta, {
+        snapAprasToMultiple12: kode === "Apras",
+      }),
+    );
+  };
+
+  const handleOpenSaveFlow = () => {
+    if (isQueueLocked || !hasDirtyChanges || !validation.valid || isSaving) {
+      return;
+    }
+    setCrossFormAck(false);
+    setConfirmStep(1);
+  };
+
+  const handleCloseConfirmModals = () => {
+    if (isSaving) return;
+    setConfirmStep(0);
+    setCrossFormAck(false);
   };
 
   const handleResetDraft = () => {
     setFeedback(null);
+    setConfirmStep(0);
+    setCrossFormAck(false);
     setDraftRules(cloneAturanStatusUsia(savedRulesRef.current));
   };
 
@@ -485,8 +518,12 @@ export function StatusUsiaContainer({
     setDraftRules(cloneDefaultAturanStatusUsia());
   };
 
-  const handleConfirmSave = async () => {
+  const handleConfirmSave = async (konfirmasiLintasForm: boolean) => {
     if (isQueueLocked || !hasDirtyChanges || !validation.valid || isSaving) {
+      return;
+    }
+    if (isCrossFormChange && !konfirmasiLintasForm) {
+      setConfirmStep(2);
       return;
     }
 
@@ -499,6 +536,7 @@ export function StatusUsiaContainer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           aturan: serializeRulesForPayload(draftRules),
+          konfirmasi_lintas_form: konfirmasiLintasForm,
         }),
         retries: 0,
         timeoutMs: 25_000,
@@ -522,7 +560,8 @@ export function StatusUsiaContainer({
 
       if (!res.ok || !json?.success || !json.data) {
         if (res.status === 409 || json?.code === "QUEUE_ACTIVE_LOCK") {
-          setIsConfirmModalOpen(false);
+          setConfirmStep(0);
+          setCrossFormAck(false);
           await fetchOverview(false);
           setFeedback({
             type: "error",
@@ -532,16 +571,23 @@ export function StatusUsiaContainer({
           });
           return;
         }
+        if (res.status === 400 && json?.code === "CROSS_FORM_CONFIRMATION_REQUIRED") {
+          setCrossFormAck(false);
+          setConfirmStep(2);
+          return;
+        }
         setFeedback({
           type: "error",
           message:
             json?.error ?? "Gagal menyimpan perubahan aturan Status Usia.",
         });
-        setIsConfirmModalOpen(false);
+        setConfirmStep(0);
+        setCrossFormAck(false);
         return;
       }
 
-      setIsConfirmModalOpen(false);
+      setConfirmStep(0);
+      setCrossFormAck(false);
       setSavedRules(cloneAturanStatusUsia(json.data.aturan));
       setDraftRules(cloneAturanStatusUsia(json.data.aturan));
       setUsingDefaultFallback(false);
@@ -559,7 +605,8 @@ export function StatusUsiaContainer({
 
       await fetchOverview(false);
     } catch {
-      setIsConfirmModalOpen(false);
+      setConfirmStep(0);
+      setCrossFormAck(false);
       setFeedback({
         type: "error",
         message: "Terjadi gangguan jaringan saat menyimpan aturan Status Usia.",
@@ -584,27 +631,34 @@ export function StatusUsiaContainer({
     previewData?.total_status_medis_dikecualikan ?? baselineStatusMedis;
   const displayedTotalBerubah = previewData?.total_warga_berubah ?? 0;
 
-  // Proporsi segmen pada Continuity Bar (total 100%, dikelompokkan rapi:
-  // K2 Bulan 30%, K2 Tahun 22%, K3 Tahun 48% agar semua label selalu terbaca).
+  // Proporsi segmen pada Continuity Bar (total 100%, mengikuti batas aktif draft).
   const timelineSegments = useMemo(() => {
     const bayi = draftRules.find((r) => r.kode === "Bayi")!;
     const balita = draftRules.find((r) => r.kode === "Balita")!;
     const apras = draftRules.find((r) => r.kode === "Apras")!;
     const anak = draftRules.find((r) => r.kode === "Anak")!;
     const remaja = draftRules.find((r) => r.kode === "Remaja")!;
+    const dewasa = draftRules.find((r) => r.kode === "Dewasa")!;
 
-    const spanBulan = 72; // 0..71
     const bayiLen = Math.max(1, (bayi.batas_atas ?? 11) - bayi.batas_bawah + 1);
     const balitaLen = Math.max(1, (balita.batas_atas ?? 59) - balita.batas_bawah + 1);
     const aprasLen = Math.max(1, (apras.batas_atas ?? 71) - apras.batas_bawah + 1);
+    const spanBulan = Math.max(1, bayiLen + balitaLen + aprasLen);
 
-    const spanAnakRemaja = 12; // 6..17
     const anakLen = Math.max(1, (anak.batas_atas ?? 9) - anak.batas_bawah + 1);
     const remajaLen = Math.max(1, (remaja.batas_atas ?? 17) - remaja.batas_bawah + 1);
+    const spanAnakRemaja = Math.max(1, anakLen + remajaLen);
 
-    const k2BulanWeight = 38;
-    const k2TahunWeight = 24;
-    const dewasaWeight = 23;
+    const dewasaLen = Math.max(1, (dewasa.batas_atas ?? 59) - dewasa.batas_bawah + 1);
+    const totalTahunShown = Math.max(1, spanAnakRemaja + dewasaLen);
+
+    const k2BulanWeight = 36;
+    const tahunPoolWeight = 49;
+    const k2TahunWeight = Math.max(
+      14,
+      Math.min(34, (spanAnakRemaja / totalTahunShown) * tahunPoolWeight),
+    );
+    const dewasaWeight = Math.max(15, tahunPoolWeight - k2TahunWeight);
     const lansiaWeight = 15;
 
     return [
@@ -664,7 +718,7 @@ export function StatusUsiaContainer({
           })}
         </div>
 
-        {/* ── 2. Banner Informasi, Guardrail Tahap 1, & Feedback ── */}
+        {/* ── 2. Banner Informasi, Guardrail Tahap 2, & Feedback ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal space-y-3"
@@ -724,16 +778,16 @@ export function StatusUsiaContainer({
             </div>
           )}
 
-          {/* Banner Info & Batasan Tahap 1 */}
+          {/* Banner Info & Guardrail Tahap 2 */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             <div className="flex items-start gap-2.5 rounded-2xl border border-blue-100 bg-blue-50/60 p-3.5 text-xs text-blue-900">
               <Info className="h-4 w-4 shrink-0 text-blue-600 mt-0.5" />
               <div className="space-y-1 leading-relaxed">
                 <p className="font-semibold text-blue-950">
-                  Mode Edit Berantai Tahap 1 (Intra-Form)
+                  Mode Edit Berantai Tahap 2 (Intra-Form &amp; Lintas-Form)
                 </p>
                 <p className="text-blue-800">
-                  Anda dapat menyesuaikan batas <strong>Bayi ↔ Balita ↔ Apras</strong> (total 0–71 bulan) dan <strong>Anak ↔ Remaja</strong> (total 6–17 tahun). Batas lintas-form/kluster (6 thn, 18 thn, 60 thn) serta batas Status Medis (10–59 thn) dikunci sementara dan akan dibuka pada Tahap 2.
+                  Seluruh batas transisi kini dapat diubah, termasuk batas kritis <strong>Apras ↔ Anak</strong> (wajib kelipatan 12 bulan dikurangi 1, mis. 59/71/83 bln), <strong>Remaja ↔ Dewasa</strong>, dan <strong>Dewasa ↔ Lansia</strong>. Perubahan lintas-form memerlukan konfirmasi ganda.
                 </p>
               </div>
             </div>
@@ -742,10 +796,10 @@ export function StatusUsiaContainer({
               <HeartPulse className="h-4 w-4 shrink-0 text-pink-600 mt-0.5" />
               <div className="space-y-1 leading-relaxed">
                 <p className="font-semibold text-gray-900">
-                  Status Medis Dikecualikan &amp; Arsip Aman
+                  Ambang Otomatis &amp; Arsip Bulan Lampau Aman
                 </p>
                 <p className="text-gray-600">
-                  Kategori <strong>Ibu Hamil, Ibu Nifas, dan Ibu Menyusui</strong> tidak dipengaruhi halaman ini. Arsip laporan bulan lampau tetap terkunci (tidak berubah); hanya bulan berjalan yang disinkronkan saat disimpan.
+                  Batas bawah Status Medis terkunci minimal <strong>10 tahun</strong> (atau ikut batas bawah Remaja bila lebih tinggi); batas atas mengikuti <strong>&lt; {ambangDraft.lansiaMinTahun} tahun</strong>. Arsip laporan bulan lampau tetap tidak berubah.
                 </p>
               </div>
             </div>
@@ -761,7 +815,7 @@ export function StatusUsiaContainer({
           )}
         </div>
 
-        {/* ── 3. Garis Waktu / Continuity Bar Live (0 bln → ≥ 60 thn) ── */}
+        {/* ── 3. Garis Waktu / Continuity Bar Live ── */}
         <section
           style={revealStyle(OP_REVEAL_DELAY.statsBase)}
           className="op-reveal rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm space-y-3"
@@ -769,7 +823,7 @@ export function StatusUsiaContainer({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">
-                Garis Waktu Rentang Usia (0 bln → ≥ 60 thn)
+                Garis Waktu Rentang Usia (0 bln → ≥ {ambangDraft.lansiaMinTahun} thn)
               </h2>
               <p className="text-[11px] text-gray-500">
                 Proporsi otomatis bergeser mengikuti perubahan batas atas Anda.
@@ -837,6 +891,27 @@ export function StatusUsiaContainer({
               );
             })}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-gray-100">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-pink-50/60 border border-pink-100 px-3 py-2 text-[11px]">
+              <span className="text-pink-800 font-medium">Status Medis (P)</span>
+              <span className="font-bold text-pink-900 tabular-nums">
+                {ambangDraft.statusMedisMinTahun}–{ambangDraft.statusMedisMaxTahun} thn
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-sky-50/60 border border-sky-100 px-3 py-2 text-[11px]">
+              <span className="text-sky-800 font-medium">Form Kesehatan Jiwa</span>
+              <span className="font-bold text-sky-900 tabular-nums">
+                ≥ {ambangDraft.dewasaMinTahun} thn
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-orange-50/60 border border-orange-100 px-3 py-2 text-[11px]">
+              <span className="text-orange-800 font-medium">SKILAS &amp; AKS</span>
+              <span className="font-bold text-orange-900 tabular-nums">
+                ≥ {ambangDraft.lansiaMinTahun} thn
+              </span>
+            </div>
+          </div>
         </section>
 
         {/* ── 4. Editor 7 Aturan Usia Berantai ── */}
@@ -870,20 +945,40 @@ export function StatusUsiaContainer({
               const visual = KATEGORI_VISUAL[rule.kode];
               const Icon = visual.icon;
               const allowedRange = getBatasAtasAllowedRange(draftRules, rule.kode);
-              const isStage1Locked = !rule.editable_tahap_1;
-              const isInputDisabled = isStage1Locked || isQueueLocked;
+              const isOpenEnded = rule.batas_atas === null;
+              const isEditable =
+                (rule.editable_tahap_2 ?? rule.kode !== "Lansia") && !isOpenEnded;
+              const isCrossFormBoundary = CROSS_FORM_UPPER_BOUND_CODES.has(rule.kode);
+              const isInputDisabled = !isEditable || isQueueLocked;
+              const stepSize = allowedRange?.step ?? 1;
+              const isAprasInvalidStep =
+                rule.kode === "Apras" &&
+                rule.batas_atas !== null &&
+                (rule.batas_atas + 1) % 12 !== 0;
               const countNow = displayedCountsSaatIni[rule.kode] ?? 0;
               const countEst = displayedCountsEstimasi[rule.kode] ?? 0;
               const delta = displayedDelta ? displayedDelta[rule.kode] ?? 0 : countEst - countNow;
               const unitLabel = rule.satuan === "bulan" ? "bln" : "thn";
               const inputId = `input-batas-atas-${rule.kode.toLowerCase()}`;
+              const crossFormHint =
+                rule.kode === "Apras"
+                  ? "Wajib kelipatan 12 bln dikurangi 1 (59, 71, 83) • sambung ke Anak"
+                  : rule.kode === "Remaja"
+                    ? "Menggeser ambang Dewasa/Lansia & Kesehatan Jiwa"
+                    : rule.kode === "Dewasa"
+                      ? "Menggeser batas atas Status Medis & ambang SKILAS/AKS"
+                      : null;
 
               return (
                 <div
                   key={rule.kode}
                   className={cn(
                     "grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 items-center px-4 py-3.5 transition-colors",
-                    isStage1Locked ? "bg-gray-50/40" : "bg-white hover:bg-green-50/20",
+                    isOpenEnded
+                      ? "bg-gray-50/40"
+                      : isCrossFormBoundary
+                        ? "bg-amber-50/20 hover:bg-amber-50/40"
+                        : "bg-white hover:bg-green-50/20",
                   )}
                 >
                   {/* Kolom 1: Nama & Badge Kelompok */}
@@ -909,6 +1004,12 @@ export function StatusUsiaContainer({
                         >
                           {rule.satuan === "bulan" ? "Satuan Bulan" : "Satuan Tahun"}
                         </span>
+                        {isCrossFormBoundary && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                            Lintas-Form
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-gray-500 truncate">
                         {rule.kluster} • {LABEL_KELOMPOK_FORM[rule.kelompok_form]}
@@ -933,17 +1034,22 @@ export function StatusUsiaContainer({
                       className="text-[10.5px] font-medium text-gray-500 flex items-center gap-1"
                     >
                       <span>Batas Atas</span>
-                      {isStage1Locked && (
+                      {isOpenEnded && (
                         <span className="inline-flex items-center gap-0.5 text-gray-400">
                           <Lock className="h-3 w-3" />
-                          <span>Tahap 2</span>
+                          <span>Otomatis</span>
+                        </span>
+                      )}
+                      {isCrossFormBoundary && (
+                        <span className="text-[10px] font-semibold text-amber-700">
+                          (Batas Kritis)
                         </span>
                       )}
                     </label>
 
                     {rule.batas_atas === null ? (
                       <div
-                        title="Dikunci sementara — akan dibuka pada Tahap 2"
+                        title="Mengikuti batas atas Dewasa + 1 secara otomatis"
                         className="inline-flex items-center justify-between gap-2 rounded-lg border border-dashed border-gray-300 bg-gray-100/80 px-3 py-1.5 text-xs font-medium text-gray-500"
                       >
                         <span>≥ {rule.batas_bawah} {unitLabel} (tanpa batas atas)</span>
@@ -955,27 +1061,25 @@ export function StatusUsiaContainer({
                         title={
                           isQueueLocked
                             ? lockTooltip
-                            : isStage1Locked
-                              ? "Batas ini dikunci sementara di Tahap 1 dan akan dibuka pada Tahap 2."
-                              : allowedRange
-                                ? `Rentang yang diizinkan: ${allowedRange.min}–${allowedRange.max} ${unitLabel}`
-                                : undefined
+                            : allowedRange
+                              ? rule.kode === "Apras"
+                                ? `Kelipatan 12 bln dikurangi 1 dalam rentang ${allowedRange.min}–${allowedRange.max} ${unitLabel}`
+                                : `Rentang yang diizinkan: ${allowedRange.min}–${allowedRange.max} ${unitLabel}`
+                              : undefined
                         }
                       >
-                        {!isStage1Locked && (
-                          <button
-                            type="button"
-                            aria-label={`Kurangi batas atas ${rule.nama}`}
-                            disabled={
-                              isInputDisabled ||
-                              (allowedRange !== null && rule.batas_atas <= allowedRange.min)
-                            }
-                            onClick={() => handleStepBatasAtas(rule.kode, -1)}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          aria-label={`Kurangi batas atas ${rule.nama}`}
+                          disabled={
+                            isInputDisabled ||
+                            (allowedRange !== null && rule.batas_atas <= allowedRange.min)
+                          }
+                          onClick={() => handleStepBatasAtas(rule.kode, -stepSize)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
 
                         <div className="relative flex-1 min-w-0">
                           <input
@@ -984,16 +1088,22 @@ export function StatusUsiaContainer({
                             inputMode="numeric"
                             min={allowedRange?.min}
                             max={allowedRange?.max}
+                            step={allowedRange?.step ?? 1}
                             value={rule.batas_atas}
                             disabled={isInputDisabled}
                             onChange={(e) =>
                               handleChangeBatasAtas(rule.kode, e.target.value)
                             }
+                            aria-invalid={isAprasInvalidStep || undefined}
                             className={cn(
                               "h-8 w-full rounded-lg border px-2.5 pr-9 text-xs font-semibold tabular-nums transition-colors focus:outline-none",
                               isInputDisabled
                                 ? "border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed"
-                                : "border-gray-300 bg-white text-gray-900 focus:border-green-500 focus:ring-2 focus:ring-green-500/20",
+                                : isAprasInvalidStep
+                                  ? "border-red-400 bg-red-50/40 text-red-900 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
+                                  : isCrossFormBoundary
+                                    ? "border-amber-300 bg-white text-gray-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                                    : "border-gray-300 bg-white text-gray-900 focus:border-green-500 focus:ring-2 focus:ring-green-500/20",
                             )}
                           />
                           <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10.5px] font-medium text-gray-400">
@@ -1001,33 +1111,43 @@ export function StatusUsiaContainer({
                           </span>
                         </div>
 
-                        {!isStage1Locked && (
-                          <button
-                            type="button"
-                            aria-label={`Tambah batas atas ${rule.nama}`}
-                            disabled={
-                              isInputDisabled ||
-                              (allowedRange !== null && rule.batas_atas >= allowedRange.max)
-                            }
-                            onClick={() => handleStepBatasAtas(rule.kode, 1)}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          aria-label={`Tambah batas atas ${rule.nama}`}
+                          disabled={
+                            isInputDisabled ||
+                            (allowedRange !== null && rule.batas_atas >= allowedRange.max)
+                          }
+                          onClick={() => handleStepBatasAtas(rule.kode, stepSize)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     )}
 
-                    {isStage1Locked ? (
+                    {isOpenEnded ? (
                       <p className="text-[10px] text-gray-400">
-                        Dikunci sementara — dibuka pada Tahap 2
+                        Mengikuti batas atas Dewasa + 1 secara otomatis
+                      </p>
+                    ) : isAprasInvalidStep ? (
+                      <p className="text-[10px] font-medium text-red-600">
+                        Harus kelipatan 12 bulan dikurangi 1 (mis. 59, 71, 83 bln).
                       </p>
                     ) : (
-                      allowedRange && (
-                        <p className="text-[10px] text-gray-400 tabular-nums">
-                          Rentang aman: {allowedRange.min}–{allowedRange.max} {unitLabel}
-                        </p>
-                      )
+                      <div className="space-y-0.5">
+                        {allowedRange && (
+                          <p className="text-[10px] text-gray-400 tabular-nums">
+                            Rentang aman: {allowedRange.min}–{allowedRange.max} {unitLabel}
+                            {rule.kode === "Apras" ? " (kelipatan 12)" : ""}
+                          </p>
+                        )}
+                        {crossFormHint && (
+                          <p className="text-[10px] text-amber-700 leading-snug">
+                            {crossFormHint}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -1079,14 +1199,14 @@ export function StatusUsiaContainer({
                     </p>
                   </div>
                 </div>
-                <div className="md:col-span-5 flex items-center gap-2 text-xs text-gray-600">
+                <div className="md:col-span-5 flex flex-wrap items-center gap-2 text-xs text-gray-600">
                   <span className="inline-flex items-center gap-1 rounded-lg border border-dashed border-pink-200 bg-white px-2.5 py-1 text-xs font-medium text-pink-700">
                     <Lock className="h-3 w-3 shrink-0" />
-                    {TAHAP_1_LOCKED_BOUNDS.STATUS_MEDIS_MIN_TAHUN}–
-                    {TAHAP_1_LOCKED_BOUNDS.STATUS_MEDIS_MAX_TAHUN} tahun (Perempuan)
+                    {ambangDraft.statusMedisMinTahun}–
+                    {ambangDraft.statusMedisMaxTahun} tahun (Perempuan)
                   </span>
-                  <span className="text-[10.5px] text-gray-500 hidden sm:inline">
-                    Dikunci sementara — Tahap 2
+                  <span className="text-[10.5px] text-gray-500">
+                    Batas bawah dikunci medis; atas ikut &lt; {ambangDraft.lansiaMinTahun} thn
                   </span>
                 </div>
                 <div className="md:col-span-3 md:text-right text-xs text-gray-700">
@@ -1101,6 +1221,32 @@ export function StatusUsiaContainer({
 
           {/* ── Action Bar: Reset Draft, Kembalikan Default, Simpan ── */}
           <div className="flex flex-col gap-3 px-4 py-3.5 border-t border-gray-100 bg-gray-50/70">
+            {!validation.valid && validation.errors.length > 0 && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-800"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600 mt-0.5" />
+                <div className="space-y-0.5">
+                  {validation.errors.map((err, idx) => (
+                    <p key={idx} className="font-medium leading-snug">
+                      {err}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {isCrossFormChange && validation.valid && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5" />
+                <p className="leading-snug">
+                  <strong>Perubahan Lintas-Form terdeteksi:</strong>{" "}
+                  {perubahanLintasForm.label_batas_berubah.join("; ")}. Saat menyimpan, sistem akan menampilkan konfirmasi ganda.
+                </p>
+              </div>
+            )}
+
             {isQueueLocked && (
               <p className="text-[11px] font-medium text-amber-800 flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -1147,7 +1293,7 @@ export function StatusUsiaContainer({
                 id="btn-simpan-status-usia"
                 variant="default"
                 size="sm"
-                onClick={() => setIsConfirmModalOpen(true)}
+                onClick={handleOpenSaveFlow}
                 disabled={
                   isQueueLocked ||
                   !hasDirtyChanges ||
@@ -1157,9 +1303,11 @@ export function StatusUsiaContainer({
                 title={
                   isQueueLocked
                     ? lockTooltip
-                    : !hasDirtyChanges
-                      ? "Belum ada perubahan rentang usia untuk disimpan"
-                      : "Simpan perubahan aturan Status Usia"
+                    : !validation.valid
+                      ? validation.errors[0]
+                      : !hasDirtyChanges
+                        ? "Belum ada perubahan rentang usia untuk disimpan"
+                        : "Simpan perubahan aturan Status Usia"
                 }
                 className="gap-1.5 w-full sm:w-auto justify-center"
               >
@@ -1300,6 +1448,108 @@ export function StatusUsiaContainer({
             </div>
           )}
 
+          {/* Ringkasan Dampak Lintas-Form & Kelayakan Layanan */}
+          {dampakLintasForm && (
+            <div
+              className={cn(
+                "rounded-xl border p-3.5 space-y-3",
+                dampakLintasForm.ada_perubahan_lintas_form
+                  ? "border-amber-200 bg-amber-50/40"
+                  : "border-gray-100 bg-gray-50/50",
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-gray-800 flex items-center gap-1.5">
+                  {dampakLintasForm.ada_perubahan_lintas_form && (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                  )}
+                  <span>Dampak Lintas-Form &amp; Kelayakan Layanan</span>
+                </p>
+                {dampakLintasForm.ada_perubahan_lintas_form && (
+                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                    Konfirmasi Ganda Wajib
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+                <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1">
+                  <p className="font-semibold text-gray-600">Pindah Kluster (K2 ↔ K3)</p>
+                  <p className="text-base font-bold text-gray-900 tabular-nums">
+                    {dampakLintasForm.total_berpindah_kluster.toLocaleString("id-ID")} warga
+                  </p>
+                  {dampakLintasForm.perpindahan_kluster.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {dampakLintasForm.perpindahan_kluster.map((item) => (
+                        <span
+                          key={`${item.dari}-${item.ke}`}
+                          className="inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                        >
+                          {item.dari} → {item.ke}: {item.jumlah.toLocaleString("id-ID")}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-gray-400">Tidak ada perpindahan kluster</p>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1">
+                  <p className="font-semibold text-gray-600">Status Medis</p>
+                  <p className="text-[10px] text-gray-500 tabular-nums">
+                    {dampakLintasForm.status_medis_terdampak.label_lama} →{" "}
+                    {dampakLintasForm.status_medis_terdampak.label_baru}
+                  </p>
+                  <div className="flex flex-wrap gap-x-2 gap-y-0.5 tabular-nums font-medium">
+                    <span className="text-emerald-700">
+                      +{dampakLintasForm.status_medis_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak
+                    </span>
+                    <span className="text-rose-700">
+                      -{dampakLintasForm.status_medis_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                    </span>
+                  </div>
+                  {dampakLintasForm.status_medis_terdampak.status_medis_aktif_keluar_rentang > 0 && (
+                    <p className="text-[10px] font-semibold text-red-700">
+                      {dampakLintasForm.status_medis_terdampak.status_medis_aktif_keluar_rentang.toLocaleString("id-ID")} ibu berstatus aktif keluar rentang!
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1">
+                  <p className="font-semibold text-gray-600">Form Kesehatan Jiwa</p>
+                  <p className="text-[10px] text-gray-500 tabular-nums">
+                    {dampakLintasForm.kesehatan_jiwa_terdampak.label_lama} →{" "}
+                    {dampakLintasForm.kesehatan_jiwa_terdampak.label_baru}
+                  </p>
+                  <div className="flex flex-wrap gap-x-2 gap-y-0.5 tabular-nums font-medium">
+                    <span className="text-emerald-700">
+                      +{dampakLintasForm.kesehatan_jiwa_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak
+                    </span>
+                    <span className="text-rose-700">
+                      -{dampakLintasForm.kesehatan_jiwa_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-gray-200 bg-white p-2.5 space-y-1">
+                  <p className="font-semibold text-gray-600">Form SKILAS &amp; AKS</p>
+                  <p className="text-[10px] text-gray-500 tabular-nums">
+                    {dampakLintasForm.skilas_aks_terdampak.label_lama} →{" "}
+                    {dampakLintasForm.skilas_aks_terdampak.label_baru}
+                  </p>
+                  <div className="flex flex-wrap gap-x-2 gap-y-0.5 tabular-nums font-medium">
+                    <span className="text-emerald-700">
+                      +{dampakLintasForm.skilas_aks_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak
+                    </span>
+                    <span className="text-rose-700">
+                      -{dampakLintasForm.skilas_aks_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Tabel Ringkas Delta 7 Kategori */}
           <div className="overflow-x-auto rounded-xl border border-gray-100">
             <table className="w-full min-w-[540px] text-xs">
@@ -1433,14 +1683,20 @@ export function StatusUsiaContainer({
           )}
         </section>
 
-        {/* ── Modal Konfirmasi Simpan Perubahan ── */}
+        {/* ── Modal Konfirmasi Langkah 1: Ringkasan Perubahan ── */}
         <Modal
-          isOpen={isConfirmModalOpen}
-          onClose={() => {
-            if (!isSaving) setIsConfirmModalOpen(false);
-          }}
-          title="Konfirmasi Perubahan Status Usia"
-          description="Periksa ringkasan perubahan rentang usia sebelum menyimpan."
+          isOpen={confirmStep === 1}
+          onClose={handleCloseConfirmModals}
+          title={
+            isCrossFormChange
+              ? "Konfirmasi Perubahan Status Usia (Langkah 1 dari 2)"
+              : "Konfirmasi Perubahan Status Usia"
+          }
+          description={
+            isCrossFormChange
+              ? "Perubahan ini menyentuh batas lintas-form/kluster. Periksa ringkasan terlebih dahulu sebelum konfirmasi akhir."
+              : "Periksa ringkasan perubahan rentang usia sebelum menyimpan."
+          }
           size="md"
           closeOnBackdropClick={!isSaving}
           closeOnEsc={!isSaving}
@@ -1451,31 +1707,49 @@ export function StatusUsiaContainer({
                 variant="outline"
                 size="sm"
                 disabled={isSaving}
-                onClick={() => setIsConfirmModalOpen(false)}
+                onClick={handleCloseConfirmModals}
               >
                 Batal
               </Button>
-              <Button
-                type="button"
-                id="btn-konfirmasi-simpan-status-usia"
-                variant="default"
-                size="sm"
-                disabled={isSaving || isQueueLocked}
-                onClick={handleConfirmSave}
-                className="gap-1.5"
-              >
-                {isSaving ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Menyimpan...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="h-3.5 w-3.5" />
-                    <span>Ya, Simpan Perubahan</span>
-                  </>
-                )}
-              </Button>
+              {isCrossFormChange ? (
+                <Button
+                  type="button"
+                  id="btn-lanjut-konfirmasi-lintas-form"
+                  variant="default"
+                  size="sm"
+                  disabled={isSaving || isQueueLocked}
+                  onClick={() => {
+                    setCrossFormAck(false);
+                    setConfirmStep(2);
+                  }}
+                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>Lanjut ke Konfirmasi Akhir</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  id="btn-konfirmasi-simpan-status-usia"
+                  variant="default"
+                  size="sm"
+                  disabled={isSaving || isQueueLocked}
+                  onClick={() => handleConfirmSave(false)}
+                  className="gap-1.5"
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-3.5 w-3.5" />
+                      <span>Ya, Simpan Perubahan</span>
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           }
         >
@@ -1493,7 +1767,14 @@ export function StatusUsiaContainer({
                   {draftChanges.map((change) => (
                     <tr key={change.kode}>
                       <td className="px-3 py-2 font-semibold text-gray-900">
-                        {change.nama}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{change.nama}</span>
+                          {change.lintas_form && (
+                            <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800">
+                              Lintas-Form
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="px-3 py-2 text-gray-500 tabular-nums">
                         {change.label_lama}
@@ -1517,6 +1798,129 @@ export function StatusUsiaContainer({
                 Snapshot sasaran <strong>bulan berjalan</strong> akan disinkronkan secara otomatis. Arsip laporan bulan lampau tetap tidak berubah.
               </p>
             </div>
+          </div>
+        </Modal>
+
+        {/* ── Modal Konfirmasi Langkah 2 (Khusus Perubahan Lintas-Form) ── */}
+        <Modal
+          isOpen={confirmStep === 2}
+          onClose={handleCloseConfirmModals}
+          title="Konfirmasi Akhir Perubahan Lintas-Form (2 dari 2)"
+          description="Perubahan batas lintas-form memengaruhi jalur skrining, kewajiban tahunan, dan batas usia Status Medis."
+          size="md"
+          closeOnBackdropClick={!isSaving}
+          closeOnEsc={!isSaving}
+          footer={
+            <div className="flex items-center justify-between gap-2 w-full">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isSaving}
+                onClick={() => setConfirmStep(1)}
+              >
+                Kembali
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isSaving}
+                  onClick={handleCloseConfirmModals}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  id="btn-konfirmasi-simpan-status-usia"
+                  variant="default"
+                  size="sm"
+                  disabled={isSaving || isQueueLocked || !crossFormAck}
+                  onClick={() => handleConfirmSave(true)}
+                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-3.5 w-3.5" />
+                      <span>Konfirmasi &amp; Simpan</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-1.5 text-amber-950">
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                Batas Kritis yang Diubah
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-amber-900">
+                {perubahanLintasForm.label_batas_berubah.map((lbl, i) => (
+                  <li key={i}>{lbl}</li>
+                ))}
+              </ul>
+            </div>
+
+            {dampakLintasForm && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                  <p className="font-semibold text-gray-700">Berpindah Kluster (K2 ↔ K3)</p>
+                  <p className="font-bold text-gray-900 tabular-nums mt-0.5">
+                    {dampakLintasForm.total_berpindah_kluster.toLocaleString("id-ID")} warga
+                  </p>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                  <p className="font-semibold text-gray-700">Status Medis</p>
+                  <p className="text-gray-800 tabular-nums mt-0.5">
+                    +{dampakLintasForm.status_medis_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak / -
+                    {dampakLintasForm.status_medis_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                  </p>
+                  {dampakLintasForm.status_medis_terdampak.status_medis_aktif_keluar_rentang > 0 && (
+                    <p className="text-[10px] font-semibold text-red-700 mt-0.5">
+                      {dampakLintasForm.status_medis_terdampak.status_medis_aktif_keluar_rentang.toLocaleString("id-ID")} warga berstatus medis aktif berada di luar rentang baru.
+                    </p>
+                  )}
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                  <p className="font-semibold text-gray-700">Form Kesehatan Jiwa</p>
+                  <p className="text-gray-800 tabular-nums mt-0.5">
+                    +{dampakLintasForm.kesehatan_jiwa_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak / -
+                    {dampakLintasForm.kesehatan_jiwa_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                  </p>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                  <p className="font-semibold text-gray-700">Form SKILAS &amp; AKS</p>
+                  <p className="text-gray-800 tabular-nums mt-0.5">
+                    +{dampakLintasForm.skilas_aks_terdampak.mendapat_kelayakan.toLocaleString("id-ID")} layak / -
+                    {dampakLintasForm.skilas_aks_terdampak.kehilangan_kelayakan.toLocaleString("id-ID")} keluar
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <label
+              htmlFor="checkbox-konfirmasi-lintas-form"
+              className="flex items-start gap-2.5 rounded-xl border border-gray-200 bg-white p-3 cursor-pointer hover:border-amber-300"
+            >
+              <input
+                id="checkbox-konfirmasi-lintas-form"
+                type="checkbox"
+                checked={crossFormAck}
+                onChange={(e) => setCrossFormAck(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+              />
+              <span className="text-[11px] text-gray-700 leading-relaxed">
+                Saya memahami perubahan batas lintas-form ini langsung berlaku mulai hari ini untuk penentuan form skrining, kewajiban tahunan, dan batas usia Status Medis. Arsip laporan bulan lampau tetap tidak berubah.
+              </span>
+            </label>
           </div>
         </Modal>
       </div>

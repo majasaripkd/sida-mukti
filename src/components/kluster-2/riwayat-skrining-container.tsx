@@ -120,6 +120,8 @@ function formatWaktuSelesai(timestamp: string | null): string {
   }
 }
 
+import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
+
 export interface RiwayatSkriningKluster2ContainerProps {
   /** Tab awal saat mode tidak terkontrol (default: "riwayat-hari-ini"). */
   initialTab?: RiwayatSkriningTabId;
@@ -127,12 +129,15 @@ export interface RiwayatSkriningKluster2ContainerProps {
   activeTab?: RiwayatSkriningTabId;
   /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
   hideTabBar?: boolean;
+  /** Opsional: aturan Status Usia aktif untuk penentuan form awal modal. */
+  initialAturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 export function RiwayatSkriningKluster2Container({
   initialTab = "riwayat-hari-ini",
   activeTab: controlledActiveTab,
   hideTabBar = false,
+  initialAturanStatusUsia,
 }: Readonly<RiwayatSkriningKluster2ContainerProps> = {}) {
   const router = useRouter();
   const [internalActiveTab, setInternalActiveTab] = useState<RiwayatSkriningTabId>(initialTab);
@@ -1250,6 +1255,7 @@ export function RiwayatSkriningKluster2Container({
           setSelectedDetailItem(null);
         }}
         initialItem={selectedDetailItem}
+        aturanStatusUsia={initialAturanStatusUsia}
       />
 
       {/* Modal Edit Skrining (§2.9, §3.7) */}
@@ -1260,6 +1266,7 @@ export function RiwayatSkriningKluster2Container({
           setSelectedEditItem(null);
         }}
         initialItem={selectedEditItem}
+        aturanStatusUsia={initialAturanStatusUsia}
         onSaved={() => fetchData(pageRef.current, false, true)}
       />
 

@@ -20,6 +20,10 @@ import {
 } from "@/lib/validations/schema";
 import type { WargaWithDerived } from "@/server/data";
 import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import {
   extractResponseErrorMessage,
   fetchClient,
   getFriendlyErrorMessage,
@@ -31,6 +35,7 @@ interface TambahWargaModalProps {
   isOpen: boolean;
   onClose: () => void;
   onWargaCreated: (newWarga: WargaWithDerived) => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 interface FormData extends Omit<CreateWargaMejaPendaftaranInput, "nik"> {
@@ -135,7 +140,7 @@ function hitungAutoFillRelasi(
 
 /**
  * Helper untuk menghitung estimasi usia secara reaktif pada UI
- * untuk menentukan eligibility Status Medis (Perempuan usia < 60 tahun).
+ * untuk menentukan eligibility Status Medis mengikuti aturan Status Usia aktif.
  */
 function calculateAgeYears(dateStr: string): number | null {
   if (!dateStr) return null;
@@ -174,6 +179,7 @@ export function TambahWargaModal({
   isOpen,
   onClose,
   onWargaCreated,
+  aturanStatusUsia,
 }: TambahWargaModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -229,7 +235,8 @@ export function TambahWargaModal({
   const prevStatusKeluargaRef = useRef<string>(statusKeluargaValue);
   const prevJenisKelaminRef = useRef<string>(jenisKelaminValue);
 
-  // Evaluasi kelayakan status medis: Perempuan & usia minimal 10 s.d. 59 tahun (§8.6 & _Global/02.md §1.17)
+  // Evaluasi kelayakan status medis mengikuti aturan Status Usia aktif (§8.6 & _Global/02.md §1.17)
+  const ambang = getAmbangUsia(aturanStatusUsia);
   const estimatedAge = useMemo(
     () => calculateAgeYears(tanggalLahirValue),
     [tanggalLahirValue],
@@ -237,8 +244,8 @@ export function TambahWargaModal({
   const isStatusMedisEligible =
     jenisKelaminValue === "Perempuan" &&
     estimatedAge !== null &&
-    estimatedAge >= 10 &&
-    estimatedAge < 60;
+    estimatedAge >= ambang.statusMedisMinTahun &&
+    estimatedAge < ambang.lansiaMinTahun;
 
   // Register custom date fields for react-hook-form validation
   useEffect(() => {
@@ -887,9 +894,11 @@ export function TambahWargaModal({
                 </label>
                 {!isStatusMedisEligible && (
                   <span className="text-[10px] text-gray-400">
-                    {jenisKelaminValue === "Perempuan" && estimatedAge !== null && estimatedAge < 10
-                      ? "(Terkunci untuk anak < 10 th)"
-                      : "(Khusus perempuan usia 10–59 th)"}
+                    {jenisKelaminValue === "Perempuan" &&
+                    estimatedAge !== null &&
+                    estimatedAge < ambang.statusMedisMinTahun
+                      ? `(Terkunci untuk anak < ${ambang.statusMedisMinTahun} th)`
+                      : `(Khusus perempuan usia ${ambang.statusMedisMinTahun}–${ambang.statusMedisMaxTahun} th)`}
                   </span>
                 )}
               </div>

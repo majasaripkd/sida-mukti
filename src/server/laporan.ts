@@ -80,7 +80,7 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { type Prisma } from "@prisma/client";
 import { hitungUsia, hitungUsiaBulan, hitungDerivedWarga } from "@/lib/usia";
-import { getAturanMap, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAmbangUsia, getAturanMap, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { buatSnapshotBatch } from "./snapshot";
 import {
@@ -3481,8 +3481,11 @@ export function hitungRekapitulasiDewasaLansia(
     kesimpulan_rujukan: boolean;
     indikator_tbc_positif: boolean;
   }>,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): RekapitulasiDewasaLansia {
   const isMasaDepan = isBulanMasaDepan(bulan, tahun);
+  const isPastMonth = !isBulanBerjalan(bulan, tahun) && !isMasaDepan;
+  const ambang = getAmbangUsia(aturan);
   const bulanTahun = `${NAMA_BULAN_INDONESIA[bulan - 1]} ${tahun}`;
   const refDate = { year: tahun, month: bulan, day: 1 };
 
@@ -3701,9 +3704,9 @@ export function hitungRekapitulasiDewasaLansia(
     // Kumpulkan seluruh warga unik yang mengisi Form KJ pada bulan ini
     const jiwaPerWarga = new Map<number, Record<string, unknown>>();
 
-    // a. Dari sasaran Dewasa/Lansia snapshot usia >= 18
+    // a. Dari sasaran Dewasa/Lansia snapshot mengikuti ambang Dewasa aktif
     for (const item of rowsWithAge) {
-      if (item.usiaTahun < USIA_MINIMAL_FORM_KJ) continue;
+      if (item.usiaTahun < ambang.dewasaMinTahun) continue;
       const scr = skriningPerWarga.get(item.row.warga_id);
       if (scr) {
         const kjScr = scr.find(
@@ -3769,11 +3772,12 @@ export function hitungRekapitulasiDewasaLansia(
       }),
   );
 
-  // 7. Lansia (Usia >= 60 tahun / Sasaran Lansia)
-  const lansiaItems = rowsWithAge.filter(
-    (item) =>
-      item.usiaTahun >= 60 ||
-      item.row.sasaran_individu_snapshot === "Lansia",
+  // 7. Lansia (mengikuti batas bawah Lansia aktif; arsip bulan lampau tetap immutable)
+  const lansiaItems = rowsWithAge.filter((item) =>
+    isPastMonth && !aturan
+      ? item.row.sasaran_individu_snapshot === "Lansia"
+      : item.usiaTahun >= ambang.lansiaMinTahun ||
+        item.row.sasaran_individu_snapshot === "Lansia",
   );
 
   // a. Tingkat Ketergantungan (AKS)
@@ -5054,6 +5058,11 @@ export async function _buildLaporanPeriodeInTx(
       indikator_tbc_positif: boolean;
     }> = [];
 
+    const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: tx });
+    const useDynamicAturanK3 =
+      isBulanBerjalan(parameter.bulan, parameter.tahun) || isMasaDepan;
+    const ambangK3 = getAmbangUsia(useDynamicAturanK3 ? aturanAktifK3 : null);
+
     if (!isMasaDepan && snapshotRows.length > 0) {
       const semuaWargaIds = snapshotRows.map((r) => r.warga_id);
       hasilSkriningList = await queryHasilSkriningPeriode(
@@ -5064,7 +5073,7 @@ export async function _buildLaporanPeriodeInTx(
       );
 
       // §10.1 poin 5 & §7.1: Query Form Kesehatan Jiwa sebagai shared component K2
-      // untuk Ibu Hamil, Ibu Nifas, Ibu Menyusui usia ≥18 tahun pada RW dan bulan yang sama
+      // untuk Ibu Hamil, Ibu Nifas, Ibu Menyusui sesuai ambang Dewasa aktif pada RW dan bulan yang sama
       const bulanTahun = new Date(
         Date.UTC(parameter.tahun, parameter.bulan - 1, 1),
       );
@@ -5089,7 +5098,7 @@ export async function _buildLaporanPeriodeInTx(
         .filter(
           (r) =>
             hitungUsia(r.tanggal_lahir_snapshot, refDate) >=
-            USIA_MINIMAL_FORM_KJ,
+            ambangK3.dewasaMinTahun,
         )
         .map((r) => r.warga_id);
 
@@ -5111,6 +5120,7 @@ export async function _buildLaporanPeriodeInTx(
         parameter.bulan,
         parameter.tahun,
         sharedKjHasilSkriningList,
+        useDynamicAturanK3 ? aturanAktifK3 : null,
       );
       rekapitulasiK3 = {
         tipe: "Dewasa/Lansia",

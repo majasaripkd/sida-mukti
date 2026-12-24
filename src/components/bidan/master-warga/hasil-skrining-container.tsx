@@ -63,6 +63,7 @@ import type {
   ListHasilSkriningResult,
 } from "@/server/hasil-skrining";
 import type { WargaWithDerived } from "@/server/data";
+import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 
 const PAGE_LIMIT = 25;
 
@@ -152,6 +153,7 @@ export interface HasilSkriningContainerProps {
   initialData: ListHasilSkriningResult;
   initialTahun: number;
   initialBulan: number;
+  initialAturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
   title?: string;
 }
 
@@ -159,6 +161,7 @@ export function HasilSkriningContainer({
   initialData,
   initialTahun,
   initialBulan,
+  initialAturanStatusUsia,
   title = "Hasil Skrining",
 }: HasilSkriningContainerProps) {
   const currentWib = getCurrentWibYearMonthClient();
@@ -1072,6 +1075,7 @@ export function HasilSkriningContainer({
           warga={detailWarga}
           initialForm={detailTarget.kategoriForm}
           initialHasilSkriningId={detailTarget.hasilSkriningId}
+          aturanStatusUsia={initialAturanStatusUsia}
         />
       )}
 
@@ -1083,6 +1087,7 @@ export function HasilSkriningContainer({
           warga={editWarga}
           initialForm={editTarget.kategoriForm}
           initialHasilSkriningId={editTarget.hasilSkriningId}
+          aturanStatusUsia={initialAturanStatusUsia}
           onSaved={handleEditSaved}
         />
       )}
@@ -1093,6 +1098,7 @@ export function HasilSkriningContainer({
           isOpen={true}
           onClose={handleCloseExportModal}
           warga={exportWarga}
+          aturanStatusUsia={initialAturanStatusUsia}
         />
       )}
 

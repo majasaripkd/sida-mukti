@@ -56,7 +56,7 @@ import { kirimNotifikasiBidan } from "@/server/notifikasi";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { getOperationalDate } from "@/server/queue";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
   type Prisma,
   type jenis_kelamin,
@@ -160,8 +160,8 @@ export const ACTIVE_QUEUE_STATUSES_FOR_STATUS_MEDIS_LOCK = [
 export type StatusMedisDisabledReason =
   | "Status Meninggal"
   | "Status Pindah"
-  | "Usia < 10 thn"
-  | "Lansia ≥ 60 thn"
+  | `Usia < ${number} thn`
+  | `Lansia ≥ ${number} thn`
   | "Dalam Antrean";
 
 export type StatusMedisActorModule = "Bidan" | "Meja Pendaftaran";
@@ -182,6 +182,7 @@ export interface PaginatedStatusMedisResult {
   total: number;
   hasMore: boolean;
   version: number;
+  aturan_status_usia?: AturanStatusUsiaItem[];
 }
 
 export interface RiwayatStatusMedisItem {
@@ -412,6 +413,8 @@ export async function createWarga(
     }
 
     // Validasi status_medis jika disertakan (§1.17, §4.2, §8.6)
+    const aturanAktifCreate = await getAturanStatusUsiaAktif({ db: tx });
+    const ambangCreate = getAmbangUsia(aturanAktifCreate);
     let statusMedisVal: status_medis | null = null;
     if (validated.status_medis) {
       const { usia } = hitungDerivedWarga(
@@ -419,15 +422,16 @@ export async function createWarga(
         null,
         null,
         validated.jenis_kelamin,
+        aturanAktifCreate,
       );
       if (validated.jenis_kelamin !== "Perempuan") {
         throw new Error("Status medis hanya dapat ditetapkan kepada sasaran berjenis kelamin Perempuan.");
       }
-      if (usia < 10) {
-        throw new Error("Status medis tidak berlaku untuk warga berusia di bawah 10 tahun.");
+      if (usia < ambangCreate.statusMedisMinTahun) {
+        throw new Error(`Status medis tidak berlaku untuk warga berusia di bawah ${ambangCreate.statusMedisMinTahun} tahun.`);
       }
-      if (usia >= 60) {
-        throw new Error("Status medis hanya dapat ditetapkan kepada sasaran berusia di bawah 60 tahun.");
+      if (usia > ambangCreate.statusMedisMaxTahun) {
+        throw new Error(`Status medis hanya dapat ditetapkan kepada sasaran berusia di bawah ${ambangCreate.lansiaMinTahun} tahun.`);
       }
       statusMedisVal = toPrismaStatusMedis[validated.status_medis] ?? (validated.status_medis as status_medis);
     }
@@ -1603,18 +1607,20 @@ export async function getActiveQueueMapForWargaIds(
 export function resolveStatusMedisDisabledReason(
   warga: { status_keaktifan_warga: string; usia: number },
   sedangDalamAntrean: boolean,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): StatusMedisDisabledReason | null {
+  const ambang = getAmbangUsia(aturan);
   if (warga.status_keaktifan_warga === "Meninggal") {
     return "Status Meninggal";
   }
   if (warga.status_keaktifan_warga === "Pindah") {
     return "Status Pindah";
   }
-  if (warga.usia < 10) {
-    return "Usia < 10 thn";
+  if (warga.usia < ambang.statusMedisMinTahun) {
+    return `Usia < ${ambang.statusMedisMinTahun} thn`;
   }
-  if (warga.usia >= 60) {
-    return "Lansia ≥ 60 thn";
+  if (warga.usia > ambang.statusMedisMaxTahun) {
+    return `Lansia ≥ ${ambang.lansiaMinTahun} thn`;
   }
   if (sedangDalamAntrean) {
     return "Dalam Antrean";
@@ -1629,12 +1635,15 @@ export function resolveStatusMedisDisabledReason(
 export async function listStatusMedisWargaPaginated(
   filter: Omit<ListWargaFilter, "jenis_kelamin" | "searchNamaNikOnly"> = {},
 ): Promise<PaginatedStatusMedisResult> {
-  const result = await listWargaPaginated({
-    ...filter,
-    jenis_kelamin: "Perempuan",
-    searchNamaNikOnly: true,
-    status_keaktifan_warga: filter.status_keaktifan_warga || "Semua",
-  });
+  const [result, aturanAktif] = await Promise.all([
+    listWargaPaginated({
+      ...filter,
+      jenis_kelamin: "Perempuan",
+      searchNamaNikOnly: true,
+      status_keaktifan_warga: filter.status_keaktifan_warga || "Semua",
+    }),
+    getAturanStatusUsiaAktif(),
+  ]);
 
   const activeQueueMap = await getActiveQueueMapForWargaIds(
     result.warga.map((w) => w.id),
@@ -1650,6 +1659,7 @@ export async function listStatusMedisWargaPaginated(
       status_medis_disabled_reason: resolveStatusMedisDisabledReason(
         warga,
         sedangDalamAntrean,
+        aturanAktif,
       ),
     };
   });
@@ -1657,6 +1667,7 @@ export async function listStatusMedisWargaPaginated(
   return {
     ...result,
     warga: enriched,
+    aturan_status_usia: aturanAktif,
   };
 }
 
@@ -1719,24 +1730,26 @@ export async function updateStatusMedis(
     }
 
     // Validasi ketat eligibility pada backend untuk modul Bidan (termasuk saat reset ke null).
+    const ambangSm = getAmbangUsia(aturanAktif);
     if (actorModule === "Bidan") {
       if (warga.jenis_kelamin !== "Perempuan") {
         throw new Error(
           "Status medis hanya dapat diperbarui untuk warga berjenis kelamin Perempuan.",
         );
       }
-      if (warga.usia < 10) {
-        throw new Error("Status medis tidak berlaku untuk warga berusia di bawah 10 tahun.");
+      if (warga.usia < ambangSm.statusMedisMinTahun) {
+        throw new Error(`Status medis tidak berlaku untuk warga berusia di bawah ${ambangSm.statusMedisMinTahun} tahun.`);
       }
-      if (warga.usia >= 60) {
-        throw new Error("Status medis tidak berlaku untuk warga berusia 60 tahun atau lebih.");
+      if (warga.usia > ambangSm.statusMedisMaxTahun) {
+        throw new Error(`Status medis tidak berlaku untuk warga berusia ${ambangSm.lansiaMinTahun} tahun atau lebih.`);
       }
     }
 
-    // Terapkan superRefine backend (§1.17)
+    // Terapkan superRefine backend (§1.17) mengikuti aturan aktif
     const refinedSchema = createStatusMedisRefinedSchema(
       warga.jenis_kelamin,
       warga.usia,
+      aturanAktif,
     );
     const validated = refinedSchema.parse(payload);
 

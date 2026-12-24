@@ -28,6 +28,8 @@ import {
   type ScreeningTableColumnDef,
 } from "@/lib/screening-form-definitions";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { formatJenisKelamin } from "@/lib/utils";
 import {
   canUseStatusMedis,
@@ -1460,6 +1462,7 @@ export interface IndividualFormAvailabilityResult {
     status_medis: string | null;
   };
   forms: IndividualFormAvailabilityItem[];
+  aturan_status_usia?: AturanStatusUsiaItem[];
 }
 
 function buildDisabledReasonForForm(options: {
@@ -1469,8 +1472,12 @@ function buildDisabledReasonForForm(options: {
   usia: number;
   usiaBulan: number;
   isEligible: boolean;
+  aturan?: readonly AturanStatusUsiaItem[] | null;
 }): string {
-  const { canonical, label, jenisKelamin, usia, usiaBulan, isEligible } = options;
+  const { canonical, label, jenisKelamin, usia, usiaBulan, isEligible, aturan } = options;
+  const ambang = getAmbangUsia(aturan);
+  const smRange = `${ambang.statusMedisMinTahun}–${ambang.statusMedisMaxTahun} tahun`;
+  const anakRemajaRange = `${ambang.anakMinTahun}–${ambang.remajaMaxTahun} tahun`;
   const isMale =
     jenisKelamin.toLowerCase().includes("laki") ||
     jenisKelamin.trim().toLowerCase() === "l";
@@ -1478,13 +1485,13 @@ function buildDisabledReasonForForm(options: {
   if (canonical === "Form Ibu Hamil" || canonical === "Form Ibu Nifas/Menyusui") {
     const peruntukan = canonical === "Form Ibu Hamil" ? "ibu hamil" : "ibu nifas/menyusui";
     if (isMale) {
-      return `Tidak tersedia untuk warga laki-laki. Form ${label} khusus untuk ${peruntukan} (perempuan usia 10–59 tahun) dan belum memiliki riwayat data.`;
+      return `Tidak tersedia untuk warga laki-laki. Form ${label} khusus untuk ${peruntukan} (perempuan usia ${smRange}) dan belum memiliki riwayat data.`;
     }
-    if (!canUseStatusMedis(jenisKelamin, usia)) {
-      if (usia < 10) {
-        return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus perempuan usia 10–59 tahun) dan belum memiliki riwayat ${label}.`;
+    if (!canUseStatusMedis(jenisKelamin, usia, aturan)) {
+      if (usia < ambang.statusMedisMinTahun) {
+        return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus perempuan usia ${smRange}) dan belum memiliki riwayat ${label}.`;
       }
-      return `Tidak tersedia untuk usia ${usia} tahun (khusus perempuan usia 10–59 tahun) karena warga belum memiliki riwayat ${label}.`;
+      return `Tidak tersedia untuk usia ${usia} tahun (khusus perempuan usia ${smRange}) karena warga belum memiliki riwayat ${label}.`;
     }
     if (isEligible) {
       return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
@@ -1493,32 +1500,32 @@ function buildDisabledReasonForForm(options: {
   }
 
   if (canonical === "Form Dewasa/Lansia" || canonical === "Form Kesehatan Jiwa") {
-    if (usia < 18) {
-      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus usia ≥ 18 tahun) dan belum memiliki riwayat ${label}.`;
+    if (usia < ambang.dewasaMinTahun) {
+      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus usia ≥ ${ambang.dewasaMinTahun} tahun) dan belum memiliki riwayat ${label}.`;
     }
     return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
   }
 
   if (canonical === "Form SKILAS" || canonical === "Form AKS") {
-    if (usia < 60) {
-      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus lansia usia ≥ 60 tahun) dan belum memiliki riwayat ${label}.`;
+    if (usia < ambang.lansiaMinTahun) {
+      return `Belum tersedia karena usia warga saat ini ${usia} tahun (khusus lansia usia ≥ ${ambang.lansiaMinTahun} tahun) dan belum memiliki riwayat ${label}.`;
     }
     return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
   }
 
   if (canonical === "Form Bayi/Balita/Apras") {
-    if (usiaBulan > 71) {
-      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang 0–71 bulan) dan belum memiliki riwayat ${label}.`;
+    if (usiaBulan > ambang.aprasMaxBulan) {
+      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang 0–${ambang.aprasMaxBulan} bulan) dan belum memiliki riwayat ${label}.`;
     }
     return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
   }
 
   if (canonical === "Form Anak/Remaja") {
-    if (usiaBulan <= 71) {
-      return `Belum tersedia karena usia warga saat ini ${usiaBulan} bulan (khusus usia 6–17 tahun) dan belum memiliki riwayat ${label}.`;
+    if (usiaBulan <= ambang.aprasMaxBulan) {
+      return `Belum tersedia karena usia warga saat ini ${usiaBulan} bulan (khusus usia ${anakRemajaRange}) dan belum memiliki riwayat ${label}.`;
     }
-    if (usia >= 18) {
-      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang 6–17 tahun) dan belum memiliki riwayat ${label}.`;
+    if (usia >= ambang.dewasaMinTahun) {
+      return `Tidak tersedia karena usia warga saat ini ${usia} tahun (di atas rentang ${anakRemajaRange}) dan belum memiliki riwayat ${label}.`;
     }
     return `Warga belum memiliki riwayat hasil skrining ${label} yang dapat diunduh.`;
   }
@@ -1534,13 +1541,14 @@ function buildDisabledReasonForForm(options: {
 export async function getIndividualFormAvailability(
   wargaId: number,
 ): Promise<IndividualFormAvailabilityResult | null> {
-  const [warga, groupedCounts] = await Promise.all([
+  const [warga, groupedCounts, aturanAktif] = await Promise.all([
     prisma.master_warga.findUnique({ where: { id: wargaId } }),
     prisma.hasil_skrining.groupBy({
       by: ["kategori_form_skrining"],
       where: { warga_id: wargaId },
       _count: { _all: true },
     }),
+    getAturanStatusUsiaAktif(),
   ]);
 
   if (!warga) return null;
@@ -1552,17 +1560,21 @@ export async function getIndividualFormAvailability(
     warga.tanggal_meninggal,
     statusMedisRaw,
     jenisKelamin === "Perempuan" ? "Perempuan" : "Laki-laki",
+    aturanAktif,
   );
-  const statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia);
+  const statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia, aturanAktif);
   const statusMedisValid = isStatusMedis(statusMedisRaw) ? statusMedisRaw : null;
 
-  const eligibleForms = getFormEligible({
-    usia: derived.usia,
-    jenis_kelamin: jenisKelamin,
-    status_usia: statusUsia,
-    sasaran_individu: derived.sasaran_individu,
-    status_medis: statusMedisValid,
-  });
+  const eligibleForms = getFormEligible(
+    {
+      usia: derived.usia,
+      jenis_kelamin: jenisKelamin,
+      status_usia: statusUsia,
+      sasaran_individu: derived.sasaran_individu,
+      status_medis: statusMedisValid,
+    },
+    aturanAktif,
+  );
   const eligibleSet = new Set<string>(eligibleForms.map((f) => f.jenis_form));
 
   const countMap = new Map<string, number>();
@@ -1585,6 +1597,7 @@ export async function getIndividualFormAvailability(
           usia: derived.usia,
           usiaBulan: derived.usia_bulan,
           isEligible,
+          aturan: aturanAktif,
         });
     const tooltip = canExport
       ? `Unduh Excel riwayat ${form.canonical} (${recordCount} kunjungan)`

@@ -18,6 +18,10 @@ import { cn, formatJenisKelamin } from "@/lib/utils";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 import { updateStatusMedisAction } from "@/server/actions";
 import type { WargaWithDerived } from "@/server/data";
+import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 interface KonfirmasiIdentitasModalProps {
   isOpen: boolean;
@@ -26,6 +30,7 @@ interface KonfirmasiIdentitasModalProps {
   onDaftarWarga?: (warga: WargaWithDerived) => void;
   onWargaUpdated?: (warga: WargaWithDerived) => void;
   isProcessing?: boolean;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 function formatDate(date: Date | string | null | undefined): string {
@@ -91,7 +96,9 @@ export function KonfirmasiIdentitasModal({
   onDaftarWarga,
   onWargaUpdated,
   isProcessing = false,
+  aturanStatusUsia,
 }: KonfirmasiIdentitasModalProps) {
+  const ambang = getAmbangUsia(aturanStatusUsia);
   const [currentWarga, setCurrentWarga] = useState<WargaWithDerived | null>(warga);
   const [selectedStatusMedis, setSelectedStatusMedis] = useState<string>("Tidak ada");
   const [isUpdatingStatusMedis, setIsUpdatingStatusMedis] = useState<boolean>(false);
@@ -102,15 +109,16 @@ export function KonfirmasiIdentitasModal({
 
   useEffect(() => {
     setCurrentWarga(warga);
-    const isWargaUnder10 =
-      warga?.jenis_kelamin === "Perempuan" && warga.usia < 10;
+    const isWargaUnderMin =
+      warga?.jenis_kelamin === "Perempuan" &&
+      warga.usia < ambang.statusMedisMinTahun;
     setSelectedStatusMedis(
-      isWargaUnder10 ? "Tidak ada" : (warga?.status_medis ?? "Tidak ada"),
+      isWargaUnderMin ? "Tidak ada" : (warga?.status_medis ?? "Tidak ada"),
     );
     setStatusMedisSuccessMessage(null);
     setStatusMedisErrorMessage(null);
     setShowStatusMedisTooltip(false);
-  }, [warga]);
+  }, [warga, ambang.statusMedisMinTahun]);
 
   useEffect(() => {
     return () => {
@@ -131,16 +139,17 @@ export function KonfirmasiIdentitasModal({
   // §8.1 Eligibility UI Status Medis:
   // Dropdown hanya ditampilkan untuk sasaran yang memenuhi eligibility Status Medis:
   // - Sasaran perempuan (§8.6)
-  // - Sasaran yang belum mencapai usia 60 tahun (§8.6, usia 0–59 tahun)
+  // - Sasaran yang belum mencapai batas usia Lansia (mengikuti aturan Status Usia aktif)
   // - Warga bukan Meninggal
   const isEligibleStatusMedis =
     currentWarga.jenis_kelamin === "Perempuan" &&
-    currentWarga.usia < 60 &&
+    currentWarga.usia < ambang.lansiaMinTahun &&
     currentWarga.status_keaktifan_warga !== "Meninggal";
 
-  // Opsi dropdown Status Medis di-disable dan dikunci ke "Tidak ada" untuk warga perempuan berusia di bawah 10 tahun (bayi/balita/apras)
+  // Opsi dropdown Status Medis di-disable dan dikunci ke "Tidak ada" untuk warga perempuan di bawah batas bawah Status Medis
   const isUnder10 =
-    currentWarga.jenis_kelamin === "Perempuan" && currentWarga.usia < 10;
+    currentWarga.jenis_kelamin === "Perempuan" &&
+    currentWarga.usia < ambang.statusMedisMinTahun;
 
   const handleStatusMedisChange = async (newValue: string) => {
     if (isUnder10) return;
@@ -267,7 +276,7 @@ export function KonfirmasiIdentitasModal({
         >
           <Info className="h-3.5 w-3.5 text-amber-400 shrink-0" />
           <span>
-            Status medis dikunci ke &apos;Tidak ada&apos; untuk warga perempuan berusia di bawah 10 tahun.
+            {`Status medis dikunci ke 'Tidak ada' untuk warga perempuan berusia di bawah ${ambang.statusMedisMinTahun} tahun.`}
           </span>
         </div>
       )}

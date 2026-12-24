@@ -25,10 +25,12 @@ import {
   safeAbortController,
 } from "@/lib/fetch-client";
 import type { WargaWithDerived, PaginatedWargaResult } from "@/server/data";
+import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 
 interface PendaftaranContainerProps {
   initialWargaResult: PaginatedWargaResult;
   initialRegisteredNiks?: string[];
+  initialAturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 /**
@@ -49,6 +51,7 @@ interface PendaftaranContainerProps {
 export function PendaftaranContainer({
   initialWargaResult,
   initialRegisteredNiks,
+  initialAturanStatusUsia,
 }: PendaftaranContainerProps) {
   // State data warga
   const [wargaList, setWargaList] = useState<WargaWithDerived[]>(
@@ -847,6 +850,7 @@ export function PendaftaranContainer({
         isOpen={isTambahModalOpen}
         onClose={() => setIsTambahModalOpen(false)}
         onWargaCreated={handleWargaCreated}
+        aturanStatusUsia={initialAturanStatusUsia}
       />
 
       {/* Pop-up Daftar Pilihan Hasil Pencarian Ganda (§3.3) */}
@@ -870,6 +874,7 @@ export function PendaftaranContainer({
         onWargaUpdated={handleWargaUpdated}
         isProcessing={isAllocatingQueue}
         onDaftarWarga={handleDaftarWarga}
+        aturanStatusUsia={initialAturanStatusUsia}
       />
 
       {/* Pop-up Struk Antrean (§11.2, §12.1, §12.2, §13.1, §13.2) */}

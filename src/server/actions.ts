@@ -32,6 +32,7 @@ import {
   type PaginatedLogResult,
 } from "@/server/log-aktivitas";
 import {
+  AturanStatusUsiaCrossFormConfirmationError,
   AturanStatusUsiaLockedError,
   AturanStatusUsiaValidationError,
   simpanAturanStatusUsia,
@@ -629,6 +630,8 @@ export async function updateAturanStatusUsiaAction(
     const rules = hydrateAturanFromInput(parsed.data.aturan);
     const saved = await simpanAturanStatusUsia(rules, {
       actorModule: session.user.module,
+      konfirmasiLintasForm: parsed.data.konfirmasi_lintas_form,
+      requireCrossFormConfirmation: true,
     });
     return {
       success: true,
@@ -639,6 +642,12 @@ export async function updateAturanStatusUsiaAction(
       return {
         success: false,
         locked: true,
+        error: error.message,
+      };
+    }
+    if (error instanceof AturanStatusUsiaCrossFormConfirmationError) {
+      return {
+        success: false,
         error: error.message,
       };
     }

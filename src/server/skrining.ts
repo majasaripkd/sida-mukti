@@ -65,7 +65,7 @@ import {
 import { advanceSynchronizationVersion, getOperationalDate, formatQueueNumber } from "@/server/queue";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { hitungStatusUsia, hitungDerivedWarga, TIMEZONE_CANONICAL, getCalendarDateInJakarta } from "@/lib/usia";
-import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import {
   splitPayloadK2Schema,
@@ -121,13 +121,16 @@ export function resolveEligibilityWarga(
   const statusMedis = warga.status_medis as StatusMedis | null;
 
   return {
-    forms: getFormEligible({
-      usia: warga.usia,
-      jenis_kelamin: warga.jenis_kelamin,
-      status_usia: statusUsia,
-      sasaran_individu: sasaranIndividu,
-      status_medis: statusMedis,
-    }),
+    forms: getFormEligible(
+      {
+        usia: warga.usia,
+        jenis_kelamin: warga.jenis_kelamin,
+        status_usia: statusUsia,
+        sasaran_individu: sasaranIndividu,
+        status_medis: statusMedis,
+      },
+      aturan,
+    ),
     kategori_pelayanan_utama: getKategoriPelayananUtama(sasaranIndividu),
     status_usia: statusUsia,
   };
@@ -612,13 +615,17 @@ export async function simpanHasilSkriningK2(
                 ? "Ibu Menyusui"
                 : (masterWarga?.status_medis as StatusMedis | null);
         const aturanAktifRec = await getAturanStatusUsiaAktif({ db: tx });
-        const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_2", {
-          usia: derivedWarga.usia,
-          jenis_kelamin: jenisKelamin,
-          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifRec),
-          sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
-          status_medis: statusMedis,
-        });
+        const formsEligible = getFormYangDiizinkanUntukMeja(
+          "KLUSTER_2",
+          {
+            usia: derivedWarga.usia,
+            jenis_kelamin: jenisKelamin,
+            status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifRec),
+            sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
+            status_medis: statusMedis,
+          },
+          aturanAktifRec,
+        );
         const isKjEligible = formsEligible.some((f) => f.jenis_form === "Form Kesehatan Jiwa");
         const kjSudahTerisi = isKjEligible ? await cekRiwayatKesehatanJiwa(payload_utama.warga_id, tahunBerjalan, tx) : true;
         const skippedSet = new Set(options?.skippedAnnualForms ?? []);
@@ -677,13 +684,17 @@ export async function simpanHasilSkriningK2(
 
     const aturanAktifK2 = await getAturanStatusUsiaAktif({ db: tx });
     const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK2);
-    const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_2", {
-      usia: derivedWarga.usia,
-      jenis_kelamin: jenisKelamin,
-      status_usia: statusUsia,
-      sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
-      status_medis: statusMedis,
-    });
+    const formsEligible = getFormYangDiizinkanUntukMeja(
+      "KLUSTER_2",
+      {
+        usia: derivedWarga.usia,
+        jenis_kelamin: jenisKelamin,
+        status_usia: statusUsia,
+        sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
+        status_medis: statusMedis,
+      },
+      aturanAktifK2,
+    );
     if (!formsEligible.some((f) => f.jenis_form === payload_utama.kategori_form_skrining)) {
       throw new Error("Sasaran tidak memenuhi syarat (eligibility) untuk form skrining ini.");
     }
@@ -1145,13 +1156,17 @@ export async function simpanHasilSkriningK3(
                 ? "Ibu Menyusui"
                 : (masterWarga?.status_medis as StatusMedis | null);
         const aturanAktifK3Rec = await getAturanStatusUsiaAktif({ db: tx });
-        const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_3", {
-          usia: derivedWarga.usia,
-          jenis_kelamin: jenisKelamin,
-          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK3Rec),
-          sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
-          status_medis: statusMedis,
-        });
+        const formsEligible = getFormYangDiizinkanUntukMeja(
+          "KLUSTER_3",
+          {
+            usia: derivedWarga.usia,
+            jenis_kelamin: jenisKelamin,
+            status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK3Rec),
+            sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
+            status_medis: statusMedis,
+          },
+          aturanAktifK3Rec,
+        );
         const isAksEligible = formsEligible.some((f) => f.jenis_form === "Form AKS");
         const aksSudahTerisi = isAksEligible ? await cekRiwayatAks(payload_utama.warga_id, tahunBerjalan, tx) : true;
         const isSkilasEligible = formsEligible.some((f) => f.jenis_form === "Form SKILAS");
@@ -1185,9 +1200,11 @@ export async function simpanHasilSkriningK3(
     const derivedWarga = await hitungUsiaServerSide(payload_utama.warga_id, tx);
     const usiaServerSide = derivedWarga.usia;
 
-    if (usiaServerSide < 18) {
+    const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: tx });
+    const ambangK3 = getAmbangUsia(aturanAktifK3);
+    if (usiaServerSide < ambangK3.dewasaMinTahun) {
       throw new Error(
-        "Form Dewasa/Lansia hanya dapat diisi untuk sasaran berusia 18 tahun ke atas.",
+        `Form Dewasa/Lansia hanya dapat diisi untuk sasaran berusia ${ambangK3.dewasaMinTahun} tahun ke atas.`,
       );
     }
 
@@ -1213,15 +1230,18 @@ export async function simpanHasilSkriningK3(
             ? "Ibu Menyusui"
             : (masterWarga.status_medis as StatusMedis | null);
 
-    const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: tx });
     const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK3);
-    const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_3", {
-      usia: derivedWarga.usia,
-      jenis_kelamin: jenisKelamin,
-      status_usia: statusUsia,
-      sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
-      status_medis: statusMedis,
-    });
+    const formsEligible = getFormYangDiizinkanUntukMeja(
+      "KLUSTER_3",
+      {
+        usia: derivedWarga.usia,
+        jenis_kelamin: jenisKelamin,
+        status_usia: statusUsia,
+        sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
+        status_medis: statusMedis,
+      },
+      aturanAktifK3,
+    );
     if (!formsEligible.some((f) => f.jenis_form === payload_utama.kategori_form_skrining)) {
       throw new Error("Sasaran tidak memenuhi syarat (eligibility) untuk form skrining ini.");
     }
@@ -1719,21 +1739,24 @@ export async function cekKewajibanSkriningTahunanK2(
       ? "Perempuan"
       : "Laki-laki";
 
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: options?.tx });
+  const ambang = getAmbangUsia(aturanAktif);
+
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     normalizedStatusMedis,
     normalizedJenisKelamin,
+    aturanAktif,
   );
 
   // §11.2.1 Meja Kluster 2 hanya memproses Form Kesehatan Jiwa sebagai form tahunan
-  // khusus untuk Ibu Hamil, Ibu Nifas, Ibu Menyusui yang berusia 18 tahun ke atas.
-  // §4.6 Batas atas maksimal hingga usia 59 tahun untuk status medis perempuan.
+  // khusus untuk Ibu Hamil, Ibu Nifas, Ibu Menyusui sesuai ambang Dewasa & batas atas Status Medis aktif.
   const isEligibleKj =
     normalizedStatusMedis !== null &&
     normalizedJenisKelamin === "Perempuan" &&
-    derived.usia >= 18 &&
-    derived.usia <= 59;
+    derived.usia >= ambang.dewasaMinTahun &&
+    derived.usia <= ambang.statusMedisMaxTahun;
 
   if (!isEligibleKj) {
     return {
@@ -1820,15 +1843,19 @@ export async function cekKewajibanSkriningTahunanK3(
       ? "Perempuan"
       : "Laki-laki";
 
+  const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: options?.tx });
+  const ambangK3 = getAmbangUsia(aturanAktifK3);
+
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     null,
-    normalizedJenisKelamin
+    normalizedJenisKelamin,
+    aturanAktifK3,
   );
 
-  // Usia minimal K3: 18 tahun
-  if (derived.usia < 18) {
+  // Usia minimal K3 mengikuti batas bawah Dewasa aktif
+  if (derived.usia < ambangK3.dewasaMinTahun) {
     return {
       hasPendingAnnualScreening: false,
       pendingForms: [],
@@ -1837,10 +1864,10 @@ export async function cekKewajibanSkriningTahunanK3(
   }
 
   // Tentukan form tahunan yang eligible:
-  // Dewasa (18–59): Form Kesehatan Jiwa (1x/tahun)
-  // Lansia (≥ 60): Form Kesehatan Jiwa (1x/tahun), Form SKILAS (1x/tahun), Form AKS (1x/tahun)
+  // Dewasa: Form Kesehatan Jiwa (1x/tahun)
+  // Lansia: Form Kesehatan Jiwa, Form SKILAS, Form AKS (1x/tahun)
   const annualForms: string[] = ["Form Kesehatan Jiwa"];
-  if (derived.usia >= 60) {
+  if (derived.usia >= ambangK3.lansiaMinTahun) {
     annualForms.push("Form SKILAS", "Form AKS");
   }
 
@@ -2154,8 +2181,9 @@ export async function getRiwayatSkriningK2(
   }
 
   // 7. Evaluasi Kewajiban Tahunan secara efisien
-  // Tentukan warga yang eligible untuk form tahunan (Ibu Hamil/Nifas/Menyusui usia 18–59 tahun)
-  // §4.6 & §11.2.1
+  // Tentukan warga yang eligible untuk form tahunan (Ibu Hamil/Nifas/Menyusui sesuai aturan aktif)
+  const aturanAktifListK2 = await getAturanStatusUsiaAktif();
+  const ambangListK2 = getAmbangUsia(aturanAktifListK2);
   const eligibleWargaIds: number[] = [];
   for (const r of records) {
     const rawSm = r.master_warga.status_medis as string | null;
@@ -2181,9 +2209,13 @@ export async function getRiwayatSkriningK2(
         r.master_warga.tanggal_lahir,
         r.master_warga.tanggal_meninggal,
         null,
-        "Perempuan"
+        "Perempuan",
+        aturanAktifListK2,
       );
-      if (derived.usia >= 18 && derived.usia <= 59) {
+      if (
+        derived.usia >= ambangListK2.dewasaMinTahun &&
+        derived.usia <= ambangListK2.statusMedisMaxTahun
+      ) {
         eligibleWargaIds.push(r.master_warga.id);
       }
     }
@@ -2985,6 +3017,9 @@ export async function getRiwayatSkriningK3(
     }
   }
 
+  const aturanAktifListK3 = await getAturanStatusUsiaAktif();
+  const ambangListK3 = getAmbangUsia(aturanAktifListK3);
+
   // 10. Susun item hasil
   const items: RiwayatSkriningK3Item[] = records.map((r) => {
     const rawJk = r.master_warga.jenis_kelamin as string;
@@ -2996,16 +3031,17 @@ export async function getRiwayatSkriningK3(
       r.master_warga.tanggal_lahir,
       r.master_warga.tanggal_meninggal,
       null,
-      jk
+      jk,
+      aturanAktifListK3,
     );
 
     const completedSet = completedMap.get(r.master_warga.id) ?? new Set<string>();
 
-    // Mapping kewajiban tahunan:
-    // Dewasa (18–59): Form Kesehatan Jiwa (1x/tahun)
-    // Lansia (≥60): Form Kesehatan Jiwa, Form SKILAS, Form AKS (1x/tahun)
+    // Mapping kewajiban tahunan mengikuti ambang aktif:
+    // Dewasa: Form Kesehatan Jiwa (1x/tahun)
+    // Lansia: Form Kesehatan Jiwa, Form SKILAS, Form AKS (1x/tahun)
     const requiredForms: string[] = ["Form Kesehatan Jiwa"];
-    if (derived.usia >= 60) {
+    if (derived.usia >= ambangListK3.lansiaMinTahun) {
       requiredForms.push("Form SKILAS", "Form AKS");
     }
 

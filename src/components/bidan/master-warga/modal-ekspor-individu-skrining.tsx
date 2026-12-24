@@ -25,11 +25,16 @@ import {
 } from "@/lib/fetch-client";
 import type { WargaWithDerived } from "@/server/data";
 import type { IndividualFormAvailabilityItem } from "@/server/hasil-skrining";
+import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 export interface ModalEksporIndividuSkriningProps {
   isOpen: boolean;
   onClose: () => void;
   warga: WargaWithDerived | null;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 interface ActiveCardTooltip {
@@ -41,10 +46,11 @@ interface ActiveCardTooltip {
 /**
  * Menentukan apakah kartu form maternal (Ibu Hamil & Ibu Nifas/Menyusui)
  * perlu ditampilkan untuk warga yang dipilih.
- * Hanya ditampilkan untuk warga berjenis kelamin Perempuan usia >= 10 tahun.
+ * Hanya ditampilkan untuk warga berjenis kelamin Perempuan sesuai batas bawah Status Medis aktif.
  */
 export function shouldShowMaternalExportForms(
   warga: Pick<WargaWithDerived, "jenis_kelamin" | "usia">,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): boolean {
   const jk = (warga.jenis_kelamin || "").trim().toLowerCase();
   const isMale = jk.includes("laki") || jk === "l" || jk === "pria" || jk === "male";
@@ -52,18 +58,20 @@ export function shouldShowMaternalExportForms(
   const isFemale =
     jk.includes("perempuan") || jk === "p" || jk === "wanita" || jk === "female";
   if (!isFemale) return false;
-  return typeof warga.usia === "number" && warga.usia >= 10;
+  const ambang = getAmbangUsia(aturan);
+  return typeof warga.usia === "number" && warga.usia >= ambang.statusMedisMinTahun;
 }
 
 /**
  * Menyaring daftar formulir ekspor Excel individu:
- * - 6 form untuk Laki-laki (semua usia) dan Perempuan usia < 10 tahun
- * - 8 form untuk Perempuan usia >= 10 tahun
+ * - 6 form untuk Laki-laki (semua usia) dan Perempuan di bawah batas bawah Status Medis aktif
+ * - 8 form untuk Perempuan yang memenuhi batas bawah Status Medis aktif
  */
 export function getVisibleIndividualExportForms(
   warga: Pick<WargaWithDerived, "jenis_kelamin" | "usia">,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ) {
-  if (shouldShowMaternalExportForms(warga)) {
+  if (shouldShowMaternalExportForms(warga, aturan)) {
     return HASIL_SKRINING_FORMS;
   }
   return HASIL_SKRINING_FORMS.filter(
@@ -77,6 +85,7 @@ export function ModalEksporIndividuSkrining({
   isOpen,
   onClose,
   warga,
+  aturanStatusUsia,
 }: ModalEksporIndividuSkriningProps) {
   const [exportAvailability, setExportAvailability] = useState<IndividualFormAvailabilityItem[]>([]);
   const [isLoadingAvailability, setIsLoadingAvailability] = useState<boolean>(false);
@@ -327,8 +336,8 @@ export function ModalEksporIndividuSkrining({
   };
 
   const visibleForms = useMemo(
-    () => (warga ? getVisibleIndividualExportForms(warga) : []),
-    [warga],
+    () => (warga ? getVisibleIndividualExportForms(warga, aturanStatusUsia) : []),
+    [warga, aturanStatusUsia],
   );
 
   if (!isOpen || !warga) return null;

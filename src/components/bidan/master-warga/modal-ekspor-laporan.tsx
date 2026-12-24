@@ -99,6 +99,9 @@ export function getSasaranLaporanOptions(
     if (opt.id === "Anak/Remaja") {
       return { ...opt, desc: labels.anakRemajaDesc };
     }
+    if (opt.id === "Dewasa/Lansia") {
+      return { ...opt, desc: labels.dewasaLansiaDesc };
+    }
     return opt;
   });
 }

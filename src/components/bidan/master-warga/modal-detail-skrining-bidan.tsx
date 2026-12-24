@@ -20,6 +20,10 @@ import { ScreeningEditSections } from "@/components/forms/screening-edit-section
 import type { KunjunganFormItem } from "@/server/skrining";
 import type { WargaWithDerived } from "@/server/data";
 import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import {
   fetchClient,
   isAbortError,
   readJsonSafely,
@@ -34,6 +38,8 @@ export interface ModalDetailSkriningBidanProps {
   initialForm?: string;
   /** Opsional: langsung memilih kunjungan berdasarkan ID hasil_skrining. */
   initialHasilSkriningId?: number;
+  /** Opsional: aturan Status Usia aktif untuk penentuan form awal. */
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 /**
@@ -51,7 +57,11 @@ export const DROPDOWN_JENIS_FORM_BIDAN = [
   { label: "AKS", canonical: "Form AKS" },
 ] as const;
 
-function getInitialFormForWarga(w: WargaWithDerived): string {
+function getInitialFormForWarga(
+  w: WargaWithDerived,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): string {
+  const ambang = getAmbangUsia(aturan);
   const isMale = (w.jenis_kelamin || "").toLowerCase().includes("laki") || (w.jenis_kelamin || "").toLowerCase() === "l";
   const s = (w.sasaran_individu || "").toLowerCase();
   const isInfantOrChild = ["bayi", "balita", "apras"].some((item) => s.includes(item));
@@ -59,14 +69,14 @@ function getInitialFormForWarga(w: WargaWithDerived): string {
 
   if (
     isInfantOrChild ||
-    (w.usia !== undefined && w.usia < 6)
+    (w.usia !== undefined && w.usia < ambang.anakMinTahun)
   ) {
     return "Form Bayi/Balita/Apras";
   }
   if (
     s.includes("anak") ||
     s.includes("remaja") ||
-    (w.usia !== undefined && w.usia < 18)
+    (w.usia !== undefined && w.usia < ambang.dewasaMinTahun)
   ) {
     return "Form Anak/Remaja";
   }
@@ -76,10 +86,10 @@ function getInitialFormForWarga(w: WargaWithDerived): string {
   if (showMaternal && (s.includes("nifas") || s.includes("menyusui"))) {
     return "Form Ibu Nifas/Menyusui";
   }
-  if (s.includes("lansia") || (w.usia !== undefined && w.usia >= 60)) {
+  if (s.includes("lansia") || (w.usia !== undefined && w.usia >= ambang.lansiaMinTahun)) {
     return "Form Dewasa/Lansia";
   }
-  if (s.includes("dewasa") || (w.usia !== undefined && w.usia >= 18)) {
+  if (s.includes("dewasa") || (w.usia !== undefined && w.usia >= ambang.dewasaMinTahun)) {
     return "Form Dewasa/Lansia";
   }
   return "Form Bayi/Balita/Apras";
@@ -91,6 +101,7 @@ export function ModalDetailSkriningBidan({
   warga,
   initialForm,
   initialHasilSkriningId,
+  aturanStatusUsia,
 }: ModalDetailSkriningBidanProps) {
   const [mounted, setMounted] = useState(false);
   const [selectedForm, setSelectedForm] = useState<string>("Form Bayi/Balita/Apras");
@@ -106,6 +117,10 @@ export function ModalDetailSkriningBidan({
   const wargaId = warga?.id ?? null;
   const wargaRef = useRef<WargaWithDerived | null>(warga);
   wargaRef.current = warga;
+  const aturanStatusUsiaRef = useRef<readonly AturanStatusUsiaItem[] | null | undefined>(
+    aturanStatusUsia,
+  );
+  aturanStatusUsiaRef.current = aturanStatusUsia;
 
   const fetchFormHistory = useCallback(
     async (wargaId: number, canonicalForm: string, targetHasilSkriningId?: number) => {
@@ -170,7 +185,8 @@ export function ModalDetailSkriningBidan({
     if (!isOpen || wargaId === null) return;
     const activeWarga = wargaRef.current;
     if (!activeWarga) return;
-    const formAwal = initialForm || getInitialFormForWarga(activeWarga);
+    const formAwal =
+      initialForm || getInitialFormForWarga(activeWarga, aturanStatusUsiaRef.current);
     setSelectedForm(formAwal);
     fetchFormHistory(wargaId, formAwal, initialHasilSkriningId);
   }, [isOpen, wargaId, initialForm, initialHasilSkriningId, fetchFormHistory]);

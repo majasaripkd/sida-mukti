@@ -1,17 +1,14 @@
 /**
- * Service Layer — aturan_status_usia & riwayat_aturan_status_usia (Tahap 1)
+ * Service Layer — aturan_status_usia & riwayat_aturan_status_usia (Tahap 1 & Tahap 2)
  * server-only: import ini tidak boleh digunakan pada client components.
  *
- * Prinsip arsitektur:
- *   - Sumber aturan tunggal untuk 7 sasaran berbasis usia (Bayi..Lansia).
- *   - Fallback aman ke aturan default canonical Posyandu ILP bila tabel belum
- *     dimigrasi, kosong, atau tidak lengkap.
- *   - Kunci otomatis apabila pada tanggal operasional hari ini (Asia/Jakarta)
- *     masih ada minimal 1 antrean dengan status selain Selesai.
- *   - Tidak pernah mengubah arsip snapshot_sasaran_bulanan bulan lampau.
- *   - Saat aturan disimpan di tengah bulan, menyinkronkan sasaran_individu_snapshot
- *     khusus bulan berjalan secara atomik + mencatat audit log & log_aktivitas +
- *     menginvalidasi cache sasaran.
+ * Tahap 2:
+ *   - Membuka edit seluruh batas usia (termasuk lintas-form: Apras↔Anak, Remaja↔Dewasa, Dewasa↔Lansia).
+ *   - Transisi Apras↔Anak wajib kelipatan 12 bulan dikurangi 1.
+ *   - Preview dampak mencakup perpindahan kluster (K2↔K3) serta dampak kelayakan
+ *     Status Medis, Form Kesehatan Jiwa, SKILAS, dan AKS.
+ *   - Perubahan lintas-form wajib melalui konfirmasi ganda di UI & server.
+ *   - Kunci antrean aktif global & immutability arsip bulan lampau tetap ditegakkan penuh.
  */
 
 import "server-only";
@@ -30,14 +27,17 @@ import {
   buildRingkasanPerubahanText,
   cloneAturanStatusUsia,
   cloneDefaultAturanStatusUsia,
+  detectPerubahanLintasForm,
   formatAturanChangesSummary,
-  validateAturanStatusUsiaTahap1,
+  getAmbangUsia,
+  validateAturanStatusUsia,
   type AturanStatusUsiaChange,
   type AturanStatusUsiaItem,
   type KodeStatusUsia,
+  type PerubahanLintasFormInfo,
 } from "@/lib/status-usia-config";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
-import { isStatusMedis } from "@/lib/skrining";
+import { getKategoriPelayananUtama, isStatusMedis } from "@/lib/skrining";
 import { type Prisma, type domisili, type status_antrean } from "@prisma/client";
 
 // ─── Constants & Errors ───────────────────────────────────────────────────────
@@ -96,6 +96,19 @@ export class AturanStatusUsiaValidationError extends Error {
   }
 }
 
+export class AturanStatusUsiaCrossFormConfirmationError extends Error {
+  readonly statusCode = 400;
+  readonly dampakLintasForm: DampakLintasFormSummary;
+
+  constructor(dampakLintasForm: DampakLintasFormSummary) {
+    super(
+      "Perubahan menyentuh batas lintas-form/kluster. Harap selesaikan konfirmasi ganda sebelum menyimpan.",
+    );
+    this.name = "AturanStatusUsiaCrossFormConfirmationError";
+    this.dampakLintasForm = dampakLintasForm;
+  }
+}
+
 export function buildPesanKunciAntreanAktif(jumlahAntreanAktif: number): string {
   return `Pengaturan status usia sementara dikunci karena masih ada ${jumlahAntreanAktif} antrean yang aktif hari ini. Perubahan dapat dilakukan kembali setelah seluruh antrean hari ini berstatus Selesai.`;
 }
@@ -118,6 +131,30 @@ export interface PerpindahanSasaranItem {
   jumlah: number;
 }
 
+export interface PerpindahanKlusterItem {
+  dari: "K2" | "K3";
+  ke: "K2" | "K3";
+  jumlah: number;
+}
+
+export interface DampakKelayakanItem {
+  kehilangan_kelayakan: number;
+  mendapat_kelayakan: number;
+  label_lama: string;
+  label_baru: string;
+}
+
+export interface DampakLintasFormSummary extends PerubahanLintasFormInfo {
+  perpindahan_kluster: PerpindahanKlusterItem[];
+  total_berpindah_kluster: number;
+  status_medis_terdampak: DampakKelayakanItem & {
+    /** Jumlah perempuan yang saat ini memiliki status_medis aktif namun keluar dari rentang. */
+    status_medis_aktif_keluar_rentang: number;
+  };
+  kesehatan_jiwa_terdampak: DampakKelayakanItem;
+  skilas_aks_terdampak: DampakKelayakanItem;
+}
+
 export interface StatusUsiaPreviewFilter {
   rw?: string;
   domisili?: string;
@@ -134,6 +171,7 @@ export interface StatusUsiaPreviewResult {
   total_status_medis_dikecualikan: number;
   total_warga_berubah: number;
   perpindahan: PerpindahanSasaranItem[];
+  dampak_lintas_form: DampakLintasFormSummary;
   status_kunci: StatusKunciAntreanAktif;
   filter: {
     rw: string;
@@ -167,6 +205,7 @@ export interface SaveAturanStatusUsiaResult {
   changed: boolean;
   aturan: AturanStatusUsiaItem[];
   perubahan: AturanStatusUsiaChange[];
+  dampak_lintas_form: DampakLintasFormSummary;
   jumlah_warga_dampak: number;
   jumlah_snapshot_disinkronkan: number;
   status_kunci: StatusKunciAntreanAktif;
@@ -219,7 +258,7 @@ function isMissingTableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
     message.includes("does not exist") ||
-    message.includes("aturan_status_usia") && message.includes("relation")
+    (message.includes("aturan_status_usia") && message.includes("relation"))
   );
 }
 
@@ -323,10 +362,6 @@ export async function getAturanStatusUsiaAktif(options?: {
 
 // ─── Active Queue Lock Check (Global, Asia/Jakarta) ───────────────────────────
 
-/**
- * Memeriksa apakah terdapat minimal 1 antrean aktif (status selain Selesai)
- * pada tanggal operasional hari ini (`Asia/Jakarta`).
- */
 export async function getStatusKunciAntreanAktif(
   db: Pick<typeof prisma, "antrean"> | Prisma.TransactionClient = prisma,
 ): Promise<StatusKunciAntreanAktif> {
@@ -439,7 +474,7 @@ function normalizeFilterLabels(filter?: StatusUsiaPreviewFilter): {
   return { rw, domisili: domisiliLabel };
 }
 
-// ─── Count & Impact Simulation ────────────────────────────────────────────────
+// ─── Count & Impact Simulation (Including Cross-Form / Kluster Impact) ────────
 
 async function hitungDistribusiSasaranUsia(
   aturanLama: readonly AturanStatusUsiaItem[],
@@ -454,6 +489,7 @@ async function hitungDistribusiSasaranUsia(
   total_status_medis_dikecualikan: number;
   total_warga_berubah: number;
   perpindahan: PerpindahanSasaranItem[];
+  dampak_lintas_form: DampakLintasFormSummary;
 }> {
   const whereClause = buildActiveWargaWhereForPreview(filter);
   const rows = await db.master_warga.findMany({
@@ -466,13 +502,27 @@ async function hitungDistribusiSasaranUsia(
     },
   });
 
+  const ambangLama = getAmbangUsia(aturanLama);
+  const ambangBaru = getAmbangUsia(aturanBaru);
+  const crossInfo = detectPerubahanLintasForm(aturanLama, aturanBaru);
+
   const saatIni = createZeroCounts();
   const estimasi = createZeroCounts();
   const transitionMap = new Map<string, PerpindahanSasaranItem>();
+  const clusterMap = new Map<string, PerpindahanKlusterItem>();
   const defaultRefDate = getRefDate(null);
 
   let totalStatusMedis = 0;
   let totalBerubah = 0;
+  let totalBerpindahKluster = 0;
+
+  let smHilang = 0;
+  let smDapat = 0;
+  let smAktifKeluarRentang = 0;
+  let kjHilang = 0;
+  let kjDapat = 0;
+  let skilasHilang = 0;
+  let skilasDapat = 0;
 
   for (const row of rows) {
     const jk = FROM_PRISMA_JK[row.jenis_kelamin] ?? String(row.jenis_kelamin);
@@ -485,6 +535,36 @@ async function hitungDistribusiSasaranUsia(
       : defaultRefDate;
     const usia = hitungUsia(row.tanggal_lahir, refDate);
     const usiaBulan = hitungUsiaBulan(row.tanggal_lahir, refDate);
+
+    // Dampak kelayakan Status Medis (khusus Perempuan)
+    if (jk === "Perempuan") {
+      const smLamaEligible =
+        usia >= ambangLama.statusMedisMinTahun &&
+        usia <= ambangLama.statusMedisMaxTahun;
+      const smBaruEligible =
+        usia >= ambangBaru.statusMedisMinTahun &&
+        usia <= ambangBaru.statusMedisMaxTahun;
+      if (smLamaEligible && !smBaruEligible) {
+        smHilang += 1;
+        if (sm != null && isStatusMedis(sm)) {
+          smAktifKeluarRentang += 1;
+        }
+      } else if (!smLamaEligible && smBaruEligible) {
+        smDapat += 1;
+      }
+    }
+
+    // Dampak kelayakan Form Kesehatan Jiwa (mengikuti batas bawah Dewasa)
+    const kjLamaEligible = usia >= ambangLama.dewasaMinTahun;
+    const kjBaruEligible = usia >= ambangBaru.dewasaMinTahun;
+    if (kjLamaEligible && !kjBaruEligible) kjHilang += 1;
+    else if (!kjLamaEligible && kjBaruEligible) kjDapat += 1;
+
+    // Dampak kelayakan Form SKILAS & AKS (mengikuti batas bawah Lansia)
+    const skLamaEligible = usia >= ambangLama.lansiaMinTahun;
+    const skBaruEligible = usia >= ambangBaru.lansiaMinTahun;
+    if (skLamaEligible && !skBaruEligible) skilasHilang += 1;
+    else if (!skLamaEligible && skBaruEligible) skilasDapat += 1;
 
     const sasaranLama = hitungSasaranIndividu(
       usiaBulan,
@@ -501,8 +581,40 @@ async function hitungDistribusiSasaranUsia(
       aturanBaru,
     );
 
-    if (isStatusMedis(sasaranLama) || isStatusMedis(sasaranBaru)) {
+    // Perpindahan jalur kluster K2 ↔ K3
+    const klusterLama = getKategoriPelayananUtama(sasaranLama);
+    const klusterBaru = getKategoriPelayananUtama(sasaranBaru);
+    if (klusterLama !== klusterBaru) {
+      totalBerpindahKluster += 1;
+      const ck = `${klusterLama}__${klusterBaru}`;
+      const existingCluster = clusterMap.get(ck);
+      if (existingCluster) {
+        existingCluster.jumlah += 1;
+      } else {
+        clusterMap.set(ck, { dari: klusterLama, ke: klusterBaru, jumlah: 1 });
+      }
+    }
+
+    const oldIsSm = isStatusMedis(sasaranLama);
+    const newIsSm = isStatusMedis(sasaranBaru);
+    if (oldIsSm && newIsSm) {
       totalStatusMedis += 1;
+      continue;
+    }
+
+    if (oldIsSm && !newIsSm) {
+      // Ibu dengan status medis lama keluar rentang sehingga kembali ke status usia
+      totalStatusMedis += 1;
+      estimasi[sasaranBaru as KodeStatusUsia] += 1;
+      totalBerubah += 1;
+      continue;
+    }
+
+    if (!oldIsSm && newIsSm) {
+      // Perempuan dengan status_medis tersimpan yang sebelumnya di luar rentang kini kembali eligible
+      saatIni[sasaranLama as KodeStatusUsia] += 1;
+      totalStatusMedis += 1;
+      totalBerubah += 1;
       continue;
     }
 
@@ -531,6 +643,34 @@ async function hitungDistribusiSasaranUsia(
   const perpindahan = Array.from(transitionMap.values()).sort(
     (a, b) => b.jumlah - a.jumlah || a.dari.localeCompare(b.dari),
   );
+  const perpindahan_kluster = Array.from(clusterMap.values()).sort(
+    (a, b) => b.jumlah - a.jumlah || a.dari.localeCompare(b.dari),
+  );
+
+  const dampak_lintas_form: DampakLintasFormSummary = {
+    ...crossInfo,
+    perpindahan_kluster,
+    total_berpindah_kluster: totalBerpindahKluster,
+    status_medis_terdampak: {
+      kehilangan_kelayakan: smHilang,
+      mendapat_kelayakan: smDapat,
+      status_medis_aktif_keluar_rentang: smAktifKeluarRentang,
+      label_lama: `${ambangLama.statusMedisMinTahun}–${ambangLama.statusMedisMaxTahun} thn`,
+      label_baru: `${ambangBaru.statusMedisMinTahun}–${ambangBaru.statusMedisMaxTahun} thn`,
+    },
+    kesehatan_jiwa_terdampak: {
+      kehilangan_kelayakan: kjHilang,
+      mendapat_kelayakan: kjDapat,
+      label_lama: `≥ ${ambangLama.dewasaMinTahun} thn`,
+      label_baru: `≥ ${ambangBaru.dewasaMinTahun} thn`,
+    },
+    skilas_aks_terdampak: {
+      kehilangan_kelayakan: skilasHilang,
+      mendapat_kelayakan: skilasDapat,
+      label_lama: `≥ ${ambangLama.lansiaMinTahun} thn`,
+      label_baru: `≥ ${ambangBaru.lansiaMinTahun} thn`,
+    },
+  };
 
   return {
     saat_ini: saatIni,
@@ -540,7 +680,45 @@ async function hitungDistribusiSasaranUsia(
     total_status_medis_dikecualikan: totalStatusMedis,
     total_warga_berubah: totalBerubah,
     perpindahan,
+    dampak_lintas_form,
   };
+}
+
+function buildRingkasanDenganDampakLintasForm(
+  perubahan: readonly AturanStatusUsiaChange[],
+  dampak: DampakLintasFormSummary,
+): string {
+  const baseText = buildRingkasanPerubahanText(perubahan);
+  if (!dampak.ada_perubahan_lintas_form) {
+    return baseText;
+  }
+
+  const notes: string[] = [];
+  if (dampak.total_berpindah_kluster > 0) {
+    notes.push(`K2↔K3: ${dampak.total_berpindah_kluster} warga`);
+  }
+  const totalSm =
+    dampak.status_medis_terdampak.kehilangan_kelayakan +
+    dampak.status_medis_terdampak.mendapat_kelayakan;
+  if (totalSm > 0) {
+    notes.push(`Status Medis: ${totalSm} perempuan`);
+  }
+  const totalKj =
+    dampak.kesehatan_jiwa_terdampak.kehilangan_kelayakan +
+    dampak.kesehatan_jiwa_terdampak.mendapat_kelayakan;
+  if (totalKj > 0) {
+    notes.push(`Kesehatan Jiwa: ${totalKj} warga`);
+  }
+  const totalSk =
+    dampak.skilas_aks_terdampak.kehilangan_kelayakan +
+    dampak.skilas_aks_terdampak.mendapat_kelayakan;
+  if (totalSk > 0) {
+    notes.push(`SKILAS/AKS: ${totalSk} warga`);
+  }
+
+  return notes.length > 0
+    ? `${baseText} | [Lintas-Form] ${notes.join(", ")}`
+    : `${baseText} | [Lintas-Form]`;
 }
 
 /**
@@ -551,7 +729,7 @@ export async function previewDampakAturanStatusUsia(
   draftRules: readonly AturanStatusUsiaItem[],
   filter?: StatusUsiaPreviewFilter,
 ): Promise<StatusUsiaPreviewResult> {
-  const validation = validateAturanStatusUsiaTahap1(draftRules);
+  const validation = validateAturanStatusUsia(draftRules);
   if (!validation.valid) {
     throw new AturanStatusUsiaValidationError(validation.errors);
   }
@@ -604,9 +782,6 @@ function parseSnapshotArray(raw: Prisma.JsonValue): AturanStatusUsiaItem[] {
   return buildAturanFromRawRows(rows);
 }
 
-/**
- * Mengambil riwayat perubahan aturan Status Usia (terbaru → terlama).
- */
 export async function getRiwayatAturanStatusUsia(
   limit = 30,
 ): Promise<RiwayatAturanStatusUsiaItem[]> {
@@ -640,9 +815,6 @@ export async function getRiwayatAturanStatusUsia(
 
 // ─── Overview for Submenu Page ────────────────────────────────────────────────
 
-/**
- * Mengambil seluruh data awal untuk halaman submenu Status Usia.
- */
 export async function getStatusUsiaOverview(): Promise<StatusUsiaOverview> {
   const [{ aturan, usingFallback }, statusKunci, riwayat] = await Promise.all([
     fetchAturanWithMeta({ bypassCache: true }),
@@ -666,10 +838,6 @@ export async function getStatusUsiaOverview(): Promise<StatusUsiaOverview> {
 
 // ─── Save Rules Atomically ────────────────────────────────────────────────────
 
-/**
- * Menyinkronkan `sasaran_individu_snapshot` khusus **bulan berjalan** saja.
- * Arsip `snapshot_sasaran_bulanan` bulan lampau tetap immutable dan TIDAK disentuh.
- */
 async function sinkronkanSnapshotBulanBerjalanDenganAturan(
   nextRules: readonly AturanStatusUsiaItem[],
   tx: Prisma.TransactionClient,
@@ -742,7 +910,6 @@ async function sinkronkanSnapshotBulanBerjalanDenganAturan(
       const res = await tx.snapshot_sasaran_bulanan.updateMany({
         where: {
           id: { in: chunk },
-          // Pengaman ganda: pastikan tidak pernah menyentuh bulan lampau
           bulan_tahun: bulanTahunBerjalan,
         },
         data: {
@@ -759,23 +926,18 @@ async function sinkronkanSnapshotBulanBerjalanDenganAturan(
 export interface SaveAturanStatusUsiaOptions {
   actorModule?: string;
   namaAktorSnapshot?: string;
+  konfirmasiLintasForm?: boolean;
+  requireCrossFormConfirmation?: boolean;
 }
 
 /**
- * Menyimpan perubahan 7 aturan Status Usia secara atomik:
- *   1. Validasi ketat Tahap 1 (anti gap, anti overlap, batas lintas-form terkunci).
- *   2. Kunci transaksi (advisory lock) + verifikasi ulang tidak ada antrean aktif hari ini.
- *   3. Hitung dampak warga aktif.
- *   4. Upsert 7 baris `aturan_status_usia`.
- *   5. Sinkronkan `snapshot_sasaran_bulanan.sasaran_individu_snapshot` khusus bulan berjalan.
- *   6. Catat `riwayat_aturan_status_usia`.
- *   7. Invalidasi cache aturan, cache sasaran warga, cache beranda, dan catat `log_aktivitas`.
+ * Menyimpan perubahan 7 aturan Status Usia secara atomik (Tahap 1 & Tahap 2).
  */
 export async function simpanAturanStatusUsia(
   draftRules: readonly AturanStatusUsiaItem[],
   options: SaveAturanStatusUsiaOptions = {},
 ): Promise<SaveAturanStatusUsiaResult> {
-  const validation = validateAturanStatusUsiaTahap1(draftRules);
+  const validation = validateAturanStatusUsia(draftRules);
   if (!validation.valid) {
     throw new AturanStatusUsiaValidationError(validation.errors);
   }
@@ -784,12 +946,10 @@ export async function simpanAturanStatusUsia(
 
   const txResult = await prisma.$transaction(
     async (tx) => {
-      // Cegah race condition antar penyimpanan aturan secara paralel
       if (typeof tx.$queryRaw === "function") {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${STATUS_USIA_ADVISORY_LOCK_KEY})::text`;
       }
 
-      // Wajib cek ulang antrean aktif di dalam transaksi (anti race condition)
       const statusKunci = await getStatusKunciAntreanAktif(tx);
       if (statusKunci.terkunci) {
         throw new AturanStatusUsiaLockedError(statusKunci.jumlah_antrean_aktif);
@@ -801,11 +961,19 @@ export async function simpanAturanStatusUsia(
       });
 
       const perubahan = formatAturanChangesSummary(aturanLama, draftRules);
+      const distribusi = await hitungDistribusiSasaranUsia(
+        aturanLama,
+        draftRules,
+        undefined,
+        tx,
+      );
+
       if (perubahan.length === 0) {
         return {
           changed: false,
           aturan: aturanLama,
           perubahan: [],
+          dampak_lintas_form: distribusi.dampak_lintas_form,
           jumlah_warga_dampak: 0,
           jumlah_snapshot_disinkronkan: 0,
           status_kunci: statusKunci,
@@ -815,15 +983,17 @@ export async function simpanAturanStatusUsia(
         };
       }
 
-      // Hitung dampak warga aktif dalam transaksi yang sama
-      const distribusi = await hitungDistribusiSasaranUsia(
-        aturanLama,
-        draftRules,
-        undefined,
-        tx,
-      );
+      // Wajib konfirmasi ganda pada server bila perubahan menyentuh batas lintas-form
+      if (
+        options.requireCrossFormConfirmation &&
+        distribusi.dampak_lintas_form.ada_perubahan_lintas_form &&
+        options.konfirmasiLintasForm !== true
+      ) {
+        throw new AturanStatusUsiaCrossFormConfirmationError(
+          distribusi.dampak_lintas_form,
+        );
+      }
 
-      // Resolusi nama aktor dari sesi/database (bukan input bebas client)
       let namaAktorSnapshot = options.namaAktorSnapshot?.trim() || "";
       if (!namaAktorSnapshot) {
         const bidan = await tx.bidan.findFirst({
@@ -833,7 +1003,6 @@ export async function simpanAturanStatusUsia(
         namaAktorSnapshot = bidan?.nama_bidan?.trim() || "Bidan Desa";
       }
 
-      // Upsert 7 baris aturan secara atomik
       for (const rule of draftRules) {
         await tx.aturan_status_usia.upsert({
           where: { kode: rule.kode },
@@ -861,11 +1030,13 @@ export async function simpanAturanStatusUsia(
         });
       }
 
-      // Sinkronkan snapshot sasaran khusus bulan berjalan (arsip bulan lampau tetap immutable)
       const jumlahSnapshotDisinkronkan =
         await sinkronkanSnapshotBulanBerjalanDenganAturan(draftRules, tx);
 
-      const ringkasan = buildRingkasanPerubahanText(perubahan);
+      const ringkasan = buildRingkasanDenganDampakLintasForm(
+        perubahan,
+        distribusi.dampak_lintas_form,
+      );
 
       const riwayatRow = await tx.riwayat_aturan_status_usia.create({
         data: {
@@ -895,6 +1066,7 @@ export async function simpanAturanStatusUsia(
         changed: true,
         aturan: cloneAturanStatusUsia(draftRules),
         perubahan,
+        dampak_lintas_form: distribusi.dampak_lintas_form,
         jumlah_warga_dampak: distribusi.total_warga_berubah,
         jumlah_snapshot_disinkronkan: jumlahSnapshotDisinkronkan,
         status_kunci: statusKunci,
@@ -909,11 +1081,9 @@ export async function simpanAturanStatusUsia(
     },
   );
 
-  // Invalidasi cache & pencatatan log aktivitas setelah transaksi commit
   if (txResult.changed) {
     invalidateAturanStatusUsiaCache();
 
-    // Import dinamis untuk menghindari circular dependency module level
     try {
       const { invalidateSasaranCache } = await import("@/server/warga");
       invalidateSasaranCache();
@@ -941,6 +1111,7 @@ export async function simpanAturanStatusUsia(
     changed: txResult.changed,
     aturan: txResult.aturan,
     perubahan: txResult.perubahan,
+    dampak_lintas_form: txResult.dampak_lintas_form,
     jumlah_warga_dampak: txResult.jumlah_warga_dampak,
     jumlah_snapshot_disinkronkan: txResult.jumlah_snapshot_disinkronkan,
     status_kunci: txResult.status_kunci,

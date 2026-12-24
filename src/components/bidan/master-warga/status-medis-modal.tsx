@@ -30,6 +30,10 @@ import type {
   StatusMedisWargaItem,
   RiwayatStatusMedisItem,
 } from "@/server/warga";
+import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 const NONE_VALUE = "__NONE__";
 
@@ -43,6 +47,7 @@ const STATUS_MEDIS_SELECT_OPTIONS = [
 interface StatusMedisModalProps {
   isOpen: boolean;
   warga: StatusMedisWargaItem | null;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
   onClose: () => void;
   onUpdated: () => void;
   onRefreshList?: () => void;
@@ -87,10 +92,12 @@ function getStatusBadgeClass(status: string | null | undefined): string {
 export function StatusMedisModal({
   isOpen,
   warga,
+  aturanStatusUsia,
   onClose,
   onUpdated,
   onRefreshList,
 }: StatusMedisModalProps) {
+  const ambang = getAmbangUsia(aturanStatusUsia);
   const [selectedValue, setSelectedValue] = useState<string>(NONE_VALUE);
   const [riwayat, setRiwayat] = useState<RiwayatStatusMedisItem[]>([]);
   const [isLoadingRiwayat, setIsLoadingRiwayat] = useState<boolean>(false);
@@ -378,7 +385,7 @@ export function StatusMedisModal({
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
                   <p className="leading-relaxed min-w-0 break-words">
-                    {"Status medis tidak dapat diperbarui bagi warga berusia < 10 tahun atau ≥ 60 tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai)."}
+                    {`Status medis tidak dapat diperbarui bagi warga berusia < ${ambang.statusMedisMinTahun} tahun atau ≥ ${ambang.lansiaMinTahun} tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai).`}
                   </p>
                 </div>
               ) : (

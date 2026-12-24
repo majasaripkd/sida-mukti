@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { MenuPage } from "@/components/menu-page";
 import { listWargaPaginated } from "@/server/data";
 import { getRegistrationQueues } from "@/server/queue";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { PendaftaranContainer } from "@/components/pendaftaran/pendaftaran-container";
 
 export const dynamic = "force-dynamic";
@@ -25,14 +26,16 @@ export const metadata: Metadata = {
  * - _Global/03.md: §6.1, §6.2, §13.1, §13.2, §14.1, §14.3, §16.2, §18.1
  */
 export default async function PendaftaranPage() {
-  const [initialWargaResult, initialQueues] = await Promise.all([
-    listWargaPaginated({
-      limit: 16,
-      offset: 0,
-      sort: "a-z",
-    }),
-    getRegistrationQueues().catch(() => []),
-  ]);
+  const [initialWargaResult, initialQueues, initialAturanStatusUsia] =
+    await Promise.all([
+      listWargaPaginated({
+        limit: 16,
+        offset: 0,
+        sort: "a-z",
+      }),
+      getRegistrationQueues().catch(() => []),
+      getAturanStatusUsiaAktif(),
+    ]);
 
   const initialRegisteredNiks = initialQueues
     .map((q) => q.nik)
@@ -43,6 +46,7 @@ export default async function PendaftaranPage() {
       <PendaftaranContainer
         initialWargaResult={initialWargaResult}
         initialRegisteredNiks={initialRegisteredNiks}
+        initialAturanStatusUsia={initialAturanStatusUsia}
       />
     </MenuPage>
   );

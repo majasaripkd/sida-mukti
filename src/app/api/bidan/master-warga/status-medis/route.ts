@@ -60,6 +60,7 @@ export async function GET(request: NextRequest) {
         total: result.total,
         hasMore: result.hasMore,
         version: result.version,
+        aturan_status_usia: result.aturan_status_usia,
       },
       {
         headers: { "Cache-Control": "no-store, max-age=0" },

@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   DEFAULT_ATURAN_STATUS_USIA,
   URUTAN_STATUS_USIA,
-  validateAturanStatusUsiaTahap1,
+  validateAturanStatusUsia,
   type AturanStatusUsiaItem,
   type KodeStatusUsia,
 } from "@/lib/status-usia-config";
@@ -64,7 +64,6 @@ export const aturanStatusUsiaArraySchema = z
     "Daftar aturan status usia harus memuat tepat 7 kategori.",
   )
   .superRefine((items, ctx) => {
-    const hydrated = hydrateAturanFromInput(items);
     const orderedMatches = items.every(
       (item, idx) => item.kode === URUTAN_STATUS_USIA[idx],
     );
@@ -77,7 +76,8 @@ export const aturanStatusUsiaArraySchema = z
       return;
     }
 
-    const validation = validateAturanStatusUsiaTahap1(hydrated);
+    const hydrated = hydrateAturanFromInput(items);
+    const validation = validateAturanStatusUsia(hydrated);
     if (!validation.valid) {
       for (const msg of validation.errors) {
         ctx.addIssue({
@@ -96,6 +96,8 @@ export const previewStatusUsiaSchema = z.object({
 
 export const updateStatusUsiaSchema = z.object({
   aturan: aturanStatusUsiaArraySchema,
+  /** Wajib true jika perubahan menyentuh batas lintas-form (konfirmasi ganda Tahap 2). */
+  konfirmasi_lintas_form: z.boolean().optional(),
 });
 
 export type PreviewStatusUsiaInput = z.infer<typeof previewStatusUsiaSchema>;

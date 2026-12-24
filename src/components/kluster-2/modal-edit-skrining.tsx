@@ -23,6 +23,10 @@ import { formatJenisKelamin } from "@/lib/utils";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK2Item, KunjunganFormItem } from "@/server/skrining";
 import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import {
   extractResponseErrorMessage,
   fetchClient,
   getFriendlyErrorMessage,
@@ -36,6 +40,7 @@ export interface ModalEditSkriningProps {
   onClose: () => void;
   initialItem: RiwayatSkriningK2Item | null;
   onSaved: () => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 /**
@@ -126,6 +131,7 @@ export function ModalEditSkrining({
   onClose,
   initialItem,
   onSaved,
+  aturanStatusUsia,
 }: ModalEditSkriningProps) {
   const [mounted, setMounted] = useState(false);
   // Kontrol Navigasi Induk: Dropdown Jenis Form Skrining (§4.3, §4.4)
@@ -175,7 +181,11 @@ export function ModalEditSkrining({
     return false;
   }, [formFields, originalFields]);
 
-  function getInitialFormForKluster2(item: RiwayatSkriningK2Item): string {
+  function getInitialFormForKluster2(
+    item: RiwayatSkriningK2Item,
+    aturan?: readonly AturanStatusUsiaItem[] | null,
+  ): string {
+    const ambang = getAmbangUsia(aturan);
     const s = (item.sasaran_saat_daftar || "").toLowerCase();
     const isMale =
       (item.jenis_kelamin || "").toLowerCase().includes("laki") ||
@@ -210,10 +220,10 @@ export function ModalEditSkrining({
       }
     }
 
-    if (usia !== undefined && usia < 6) {
+    if (usia !== undefined && usia < ambang.anakMinTahun) {
       return "Form Bayi/Balita/Apras";
     }
-    if (usia !== undefined && usia < 18) {
+    if (usia !== undefined && usia < ambang.dewasaMinTahun) {
       return "Form Anak/Remaja";
     }
 
@@ -308,7 +318,10 @@ export function ModalEditSkrining({
         return true;
       });
 
-      const determinedForm = getInitialFormForKluster2(initialItem);
+      const determinedForm = getInitialFormForKluster2(
+        initialItem,
+        aturanStatusUsia,
+      );
       const formAwal =
         availableForms.find((f) => f.canonical === determinedForm)?.canonical ||
         availableForms[0]?.canonical ||
@@ -331,7 +344,7 @@ export function ModalEditSkrining({
       setPendingNavAction(null);
       setShowSuccessModal(false);
     }
-  }, [isOpen, initialItem, fetchFormHistory]);
+  }, [isOpen, initialItem, aturanStatusUsia, fetchFormHistory]);
 
   // Pergantian form fields ketika indeks kunjungan berganti
   const applyVisitIndex = useCallback((idx: number, list: KunjunganFormItem[]) => {

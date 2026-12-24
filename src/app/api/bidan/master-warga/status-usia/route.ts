@@ -6,6 +6,7 @@ import {
   updateStatusUsiaSchema,
 } from "@/lib/validations/status-usia";
 import {
+  AturanStatusUsiaCrossFormConfirmationError,
   AturanStatusUsiaLockedError,
   AturanStatusUsiaValidationError,
   getStatusUsiaOverview,
@@ -67,6 +68,8 @@ export async function PUT(request: NextRequest) {
 
     const result = await simpanAturanStatusUsia(rules, {
       actorModule: authorization.module,
+      konfirmasiLintasForm: parsed.konfirmasi_lintas_form,
+      requireCrossFormConfirmation: true,
     });
 
     return NextResponse.json(
@@ -85,6 +88,21 @@ export async function PUT(request: NextRequest) {
           success: false,
           error: error.errors[0]?.message ?? "Validasi aturan Status Usia gagal.",
           errors: error.errors.map((e) => e.message),
+        },
+        {
+          status: 400,
+          headers: { "Cache-Control": "no-store, max-age=0" },
+        },
+      );
+    }
+
+    if (error instanceof AturanStatusUsiaCrossFormConfirmationError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "CROSS_FORM_CONFIRMATION_REQUIRED",
+          error: error.message,
+          dampak_lintas_form: error.dampakLintasForm,
         },
         {
           status: 400,

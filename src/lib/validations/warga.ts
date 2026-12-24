@@ -18,6 +18,7 @@
  */
 
 import { z } from "zod";
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
 
 // ─── Helper: tanggal hari ini pada timezone Asia/Jakarta ─────────────────────
@@ -294,7 +295,9 @@ export type UpdateStatusMedisInput = z.infer<typeof updateStatusMedisSchema>;
 export function createStatusMedisRefinedSchema(
   jenisKelaminWarga: string,
   usiaWarga: number,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ) {
+  const ambang = getAmbangUsia(aturan);
   return updateStatusMedisSchema.superRefine((data, ctx) => {
     if (data.status_medis != null) {
       if (jenisKelaminWarga === "Laki-laki") {
@@ -305,19 +308,17 @@ export function createStatusMedisRefinedSchema(
           path: ["status_medis"],
         });
       }
-      if (usiaWarga < 10) {
+      if (usiaWarga < ambang.statusMedisMinTahun) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message:
-            "Status medis tidak berlaku untuk warga berusia di bawah 10 tahun.",
+          message: `Status medis tidak berlaku untuk warga berusia di bawah ${ambang.statusMedisMinTahun} tahun.`,
           path: ["status_medis"],
         });
       }
-      if (usiaWarga >= 60) {
+      if (usiaWarga > ambang.statusMedisMaxTahun) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message:
-            "Status medis tidak berlaku untuk warga berusia 60 tahun atau lebih.",
+          message: `Status medis tidak berlaku untuk warga berusia ${ambang.lansiaMinTahun} tahun atau lebih.`,
           path: ["status_medis"],
         });
       }

@@ -26,6 +26,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+
 // -----------------------------------------------------------------------------
 // 1. ENTITAS UTAMA (Section 8.1 & 8.2)
 // -----------------------------------------------------------------------------
@@ -282,7 +284,8 @@ export function getOpsiDropdownJenisForm(
 export function isEligibleSharedFormKesehatanJiwa(
   sasaran: SasaranIndividu,
   usiaTahun: number,
-  frekuensiPengisianEligible: boolean
+  frekuensiPengisianEligible: boolean,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): boolean {
   // Dependency UI thd Backend (Section 12.1 & 12.2):
   // Aturan UI tidak boleh menggantikan logika backend. Data, validasi, persistence 
@@ -292,7 +295,8 @@ export function isEligibleSharedFormKesehatanJiwa(
     sasaran === 'Ibu Nifas' || 
     sasaran === 'Ibu Menyusui';
 
-  if (isSasaranRelevan && usiaTahun >= 18 && frekuensiPengisianEligible) {
+  const ambang = getAmbangUsia(aturan);
+  if (isSasaranRelevan && usiaTahun >= ambang.dewasaMinTahun && frekuensiPengisianEligible) {
     return true;
   }
 
@@ -375,12 +379,22 @@ export function getKategoriPelayananUtama(
 }
 
 /**
- * Pilihan status medis hanya sah untuk perempuan berusia 10 sampai 59 tahun.
+ * Pilihan status medis sah untuk perempuan berusia antara `statusMedisMinTahun` (default 10)
+ * hingga `statusMedisMaxTahun` (default 59, mengikuti batas bawah Lansia).
  * Frontend menggunakan hasil ini untuk disable, sedangkan backend
  * memvalidasi ulang menggunakan usia hasil kalkulasi server.
  */
-export function canUseStatusMedis(jenisKelamin: string, usia: number): boolean {
-  return jenisKelamin === 'Perempuan' && usia >= 10 && usia <= 59;
+export function canUseStatusMedis(
+  jenisKelamin: string,
+  usia: number,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): boolean {
+  const ambang = getAmbangUsia(aturan);
+  return (
+    jenisKelamin === 'Perempuan' &&
+    usia >= ambang.statusMedisMinTahun &&
+    usia <= ambang.statusMedisMaxTahun
+  );
 }
 
 export interface KonteksEligibilitySkrining {
@@ -417,15 +431,17 @@ function includeForm(forms: FormEligible[], jenisForm: JenisFormSkrining): void 
  */
 export function getFormEligible(
   context: KonteksEligibilitySkrining,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): FormEligible[] {
   const forms: FormEligible[] = [];
+  const ambang = getAmbangUsia(aturan);
   const statusMedisValid =
     context.status_medis !== null &&
-    canUseStatusMedis(context.jenis_kelamin, context.usia);
+    canUseStatusMedis(context.jenis_kelamin, context.usia, aturan);
 
   if (statusMedisValid) {
     includeForm(forms, MAPPING_FORM_SKRINING[context.status_medis!]);
-  } else if (context.usia < 18) {
+  } else if (context.usia < ambang.dewasaMinTahun) {
     if (
       context.status_usia === 'Bayi' ||
       context.status_usia === 'Balita' ||
@@ -443,13 +459,13 @@ export function getFormEligible(
     includeForm(forms, 'Form Dewasa/Lansia');
   }
 
-  // Form Kesehatan Jiwa milik K3 dan berlaku mulai usia 18 tahun, termasuk
-  // Sasaran Individu berbasis Status Medis.
-  if (context.usia >= 18) {
+  // Form Kesehatan Jiwa milik K3 dan berlaku mulai batas bawah Dewasa aktif,
+  // termasuk Sasaran Individu berbasis Status Medis.
+  if (context.usia >= ambang.dewasaMinTahun) {
     includeForm(forms, 'Form Kesehatan Jiwa');
   }
 
-  if (context.usia >= 60) {
+  if (context.usia >= ambang.lansiaMinTahun) {
     includeForm(forms, 'Form SKILAS');
     includeForm(forms, 'Form AKS');
   }
@@ -466,15 +482,17 @@ export type MejaSkrining = 'KLUSTER_2' | 'KLUSTER_3';
 export function getFormYangDiizinkanUntukMeja(
   meja: MejaSkrining,
   context: KonteksEligibilitySkrining,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): FormEligible[] {
-  const formsEligible = getFormEligible(context);
+  const ambang = getAmbangUsia(aturan);
+  const formsEligible = getFormEligible(context, aturan);
 
   if (meja === 'KLUSTER_3') {
     return formsEligible.filter((form) => form.kategori_pelayanan === 'K3');
   }
 
   const kesehatanJiwaSharedDiizinkan =
-    context.usia >= 18 &&
+    context.usia >= ambang.dewasaMinTahun &&
     (context.sasaran_individu === 'Ibu Hamil' ||
       context.sasaran_individu === 'Ibu Nifas' ||
       context.sasaran_individu === 'Ibu Menyusui');
@@ -489,8 +507,9 @@ export function getFormYangDiizinkanUntukMeja(
 export function isEligibleForForm(
   context: KonteksEligibilitySkrining,
   jenisForm: JenisFormSkrining,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): boolean {
-  return getFormEligible(context).some(
+  return getFormEligible(context, aturan).some(
     (form) => form.jenis_form === jenisForm,
   );
 }

@@ -1,6 +1,7 @@
 import { isStatusMedis, type SasaranIndividu, type StatusUsia } from "@/lib/skrining";
 import {
   DEFAULT_ATURAN_STATUS_USIA,
+  getAmbangUsia,
   getAturanMap,
   type AturanStatusUsiaItem,
 } from "@/lib/status-usia-config";
@@ -330,13 +331,14 @@ export function hitungSasaranIndividu(
 
   // Override Status Medis hanya valid untuk:
   //   - Jenis kelamin Perempuan
-  //   - Usia >= 10 tahun dan Usia < 60 tahun
+  //   - Usia >= ambang.statusMedisMinTahun (default 10) dan <= ambang.statusMedisMaxTahun (default 59 / < Lansia)
   //   - status_medis bukan null
+  const ambang = getAmbangUsia(aturan);
   const overrideable =
     normalizedStatusMedis != null &&
     normalizedJenisKelamin === "Perempuan" &&
-    usia >= 10 &&
-    usia < 60;
+    usia >= ambang.statusMedisMinTahun &&
+    usia <= ambang.statusMedisMaxTahun;
 
   if (overrideable && isStatusMedis(normalizedStatusMedis)) {
     // Nilai statusMedis adalah DB label sesuai @map() di schema:

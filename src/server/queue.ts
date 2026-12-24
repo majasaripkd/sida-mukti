@@ -11,6 +11,7 @@ import {
 
 import prisma from "@/lib/prisma";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
+import { getAmbangUsia } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import {
   ALL_SASARAN_K2,
@@ -2038,6 +2039,7 @@ export async function getQueueScreeningContext(
       : "Laki-laki";
 
   const aturanAktif = await getAturanStatusUsiaAktif();
+  const ambangAktif = getAmbangUsia(aturanAktif);
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
@@ -2054,6 +2056,7 @@ export async function getQueueScreeningContext(
       sasaran_individu: derived.sasaran_individu,
       status_medis: normalizedStatusMedis,
     },
+    aturanAktif,
   );
 
   if (forms.length === 0) {
@@ -2514,12 +2517,12 @@ export async function getQueueScreeningContext(
     (riwayatUtamaKunjungan?.payload_jawaban as Record<string, unknown> | null) ?? null;
 
   const pendingAnnualFormsK3: string[] = [];
-  if (derived.usia >= 18) {
+  if (derived.usia >= ambangAktif.dewasaMinTahun) {
     if (!sudahTerisiKjTahunIni) {
       pendingAnnualFormsK3.push("Form Kesehatan Jiwa");
     }
   }
-  if (derived.usia >= 60) {
+  if (derived.usia >= ambangAktif.lansiaMinTahun) {
     if (!sudahTerisiSkilasTahunIni) {
       pendingAnnualFormsK3.push("Form SKILAS");
     }
@@ -2531,7 +2534,9 @@ export async function getQueueScreeningContext(
   const pendingAnnualForms =
     desk === "KLUSTER_3"
       ? pendingAnnualFormsK3
-      : (!sudahTerisiKjTahunIni && derived.usia >= 18 ? ["Form Kesehatan Jiwa"] : []);
+      : (!sudahTerisiKjTahunIni && derived.usia >= ambangAktif.dewasaMinTahun
+        ? ["Form Kesehatan Jiwa"]
+        : []);
 
   if (queue.status === status_antrean.SELESAI && pendingAnnualForms.length === 0) {
     throw new Error("Form skrining hanya dapat dibuka untuk antrean yang telah Dipanggil.");

@@ -2,10 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  AlertCircle,
   ArrowUpDown,
   ChevronDown,
-  Clock,
   Filter,
   HeartPulse,
   Home,
@@ -95,16 +93,6 @@ function getStatusKeaktifanClass(status: string): string {
   if (status === "Aktif") return "text-emerald-700";
   if (status === "Pindah") return "text-amber-700";
   return "text-red-600";
-}
-
-function getDisabledReasonBadgeClass(reason: string): string {
-  if (reason === "Dalam Antrean") {
-    return "bg-amber-50 text-amber-800 border-amber-200";
-  }
-  if (reason === "Status Meninggal") {
-    return "bg-red-50 text-red-700 border-red-200";
-  }
-  return "bg-gray-100 text-gray-600 border-gray-200";
 }
 
 interface StatusMedisContainerProps {
@@ -683,8 +671,6 @@ export function StatusMedisContainer({
               batchSize={16}
             >
               {wargaList.map((warga, index) => {
-                const disabledReason = warga.status_medis_disabled_reason;
-                const isDisabled = disabledReason !== null;
                 const isSementara =
                   warga.is_nik_sementara || warga.nik.startsWith("99");
 
@@ -698,9 +684,7 @@ export function StatusMedisContainer({
                     className={cn(
                       "op-reveal group relative flex flex-col rounded-2xl bg-white border border-gray-100/80 shadow-sm",
                       "transition-[box-shadow,transform,border-color,background-color,opacity] duration-300 ease-in-out",
-                      !isDisabled &&
-                        "hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)] hover:-translate-y-1 hover:z-10 hover:border-green-200/60",
-                      isDisabled && "bg-gray-50/40",
+                      "hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)] hover:-translate-y-1 hover:z-10 hover:border-green-200/60",
                     )}
                   >
                     {/* Header Card */}
@@ -801,47 +785,19 @@ export function StatusMedisContainer({
                       </div>
                     </div>
 
-                    {/* Footer: Keterangan alasan nonaktif + Tombol Edit Status Medis di pojok kanan bawah */}
-                    <div className="mt-auto flex flex-col items-end gap-1.5 px-2.5 pb-2.5 pt-2 sm:px-4 sm:pb-3 border-t border-gray-100/80">
-                      <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
-                        <div className="min-w-0 flex-1">
-                          {disabledReason && (
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-tight",
-                                getDisabledReasonBadgeClass(disabledReason),
-                              )}
-                            >
-                              {disabledReason === "Dalam Antrean" ? (
-                                <Clock className="h-3 w-3 shrink-0" />
-                              ) : (
-                                <AlertCircle className="h-3 w-3 shrink-0" />
-                              )}
-                              <span className="truncate">{disabledReason}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <Button
-                          id={`btn-edit-status-medis-${warga.id}`}
-                          type="button"
-                          size="sm"
-                          variant={isDisabled ? "outline" : "default"}
-                          disabled={isDisabled}
-                          onClick={() => {
-                            if (isDisabled) return;
-                            setSelectedWarga(warga);
-                          }}
-                          className={cn(
-                            "h-7 sm:h-8 rounded-lg px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold gap-1 shrink-0 ml-auto",
-                            isDisabled &&
-                              "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed opacity-70",
-                          )}
-                        >
-                          <PencilLine className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-                          <span>Edit Status Medis</span>
-                        </Button>
-                      </div>
+                    {/* Footer: Tombol Edit Status Medis di pojok kanan bawah */}
+                    <div className="mt-auto flex items-center justify-end px-2.5 pb-2.5 pt-2 sm:px-4 sm:pb-3 border-t border-gray-100/80">
+                      <Button
+                        id={`btn-edit-status-medis-${warga.id}`}
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        onClick={() => setSelectedWarga(warga)}
+                        className="h-7 sm:h-8 rounded-lg px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold gap-1 shrink-0 max-w-full"
+                      >
+                        <PencilLine className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
+                        <span className="truncate">Edit Status Medis</span>
+                      </Button>
                     </div>
                   </div>
                 );

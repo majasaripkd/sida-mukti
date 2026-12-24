@@ -625,6 +625,48 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     assert.ok(modalFile.includes("Status Telah Diperbarui"));
     assert.ok(modalFile.includes("None (Kembali ke status Usia)"));
     assert.ok(modalFile.includes("backdrop-blur-md"));
+    assert.ok(
+      modalFile.includes("warga.status_medis_disabled_reason !== null"),
+      "Modal wajib tetap membaca status_medis_disabled_reason untuk mengunci pilihan dan tombol Pilih",
+    );
+    assert.ok(
+      modalFile.includes("disabled={isSubmitting || isIneligible}"),
+      "Dropdown status medis wajib tetap nonaktif untuk warga tidak memenuhi syarat/dalam antrean",
+    );
+    assert.ok(
+      modalFile.includes("Status medis tidak dapat diperbarui bagi warga berusia < 10 tahun atau ≥ 60 tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai)."),
+      "Modal wajib menampilkan pesan lengkap alasan tidak dapat diperbarui di bawah dropdown",
+    );
+    assert.ok(
+      modalFile.includes("isIneligible ?"),
+      "Pesan nonaktif wajib menggantikan teks petunjuk perubahan ketika warga tidak memenuhi syarat/terkunci",
+    );
+    assert.ok(
+      modalFile.includes("Pilih status medis yang berbeda dari status saat ini untuk menyimpan perubahan."),
+      "Teks petunjuk perubahan wajib tetap ditampilkan untuk warga yang memenuhi syarat saat pilihan belum berubah",
+    );
+
+    const statusMedisContainer = readRepoFile("src/components/bidan/master-warga/status-medis-container.tsx");
+    assert.ok(
+      !statusMedisContainer.includes("getDisabledReasonBadgeClass"),
+      "Badge alasan nonaktif wajib sudah dihapus dari kartu depan Status Medis",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("status_medis_disabled_reason"),
+      "Kartu depan Status Medis tidak boleh mengunci atau menampilkan badge berdasarkan status_medis_disabled_reason",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("disabled={isDisabled}"),
+      "Tombol Edit Status Medis di kartu depan wajib selalu aktif untuk melihat riwayat",
+    );
+    assert.ok(
+      statusMedisContainer.includes("onClick={() => setSelectedWarga(warga)}"),
+      "Tombol Edit Status Medis wajib selalu membuka pop-up untuk seluruh warga perempuan",
+    );
+    assert.ok(
+      statusMedisContainer.includes("Edit Status Medis"),
+      "Label tombol Edit Status Medis wajib tetap dipertahankan",
+    );
 
     const pendaftaranContainer = readRepoFile("src/components/pendaftaran/pendaftaran-container.tsx");
     assert.ok(pendaftaranContainer.includes("openKonfirmasiWithFreshData"));

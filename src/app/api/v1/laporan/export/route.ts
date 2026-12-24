@@ -41,6 +41,7 @@ import {
   NAMA_BULAN_INDONESIA,
   type JenisFileLaporan,
 } from "@/server/excel";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
@@ -249,13 +250,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       tahun,
     });
 
-    // Generate Excel Buffer
+    // Generate Excel Buffer dengan header rentang usia dinamis dari aturan aktif
+    const aturanAktif = await getAturanStatusUsiaAktif();
     const buffer = await generateExcelBuffer(laporanResult, {
       jenis_file,
       output,
       rw,
       tahun,
       bulan,
+      aturan: aturanAktif,
     });
 
     return new NextResponse(new Uint8Array(buffer), {

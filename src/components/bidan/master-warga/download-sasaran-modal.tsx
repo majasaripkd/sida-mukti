@@ -38,13 +38,29 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import {
+  buildStatusUsiaLabels,
+  type AturanStatusUsiaItem,
+  type KodeStatusUsia,
+} from "@/lib/status-usia-config";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface DownloadSasaranModalProps {
   isOpen: boolean;
   onClose: () => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
+
+const USIA_SASARAN_KEYS: ReadonlySet<string> = new Set<KodeStatusUsia>([
+  "Bayi",
+  "Balita",
+  "Apras",
+  "Anak",
+  "Remaja",
+  "Dewasa",
+  "Lansia",
+]);
 
 type Step = 1 | 2 | 3 | 4 | 5;
 type FormatType = "xlsx" | "pdf";
@@ -322,10 +338,21 @@ function StepIndicator({ step }: { step: Step }) {
 function Step1Sasaran({
   selected,
   onSelect,
+  aturanStatusUsia,
 }: {
   selected: string;
   onSelect: (val: string) => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }) {
+  const labels = buildStatusUsiaLabels(aturanStatusUsia);
+  const dynamicOptions = SASARAN_OPTIONS.map((opt) =>
+    USIA_SASARAN_KEYS.has(opt.value)
+      ? {
+          ...opt,
+          description: labels.sasaranRangeLong[opt.value as KodeStatusUsia],
+        }
+      : opt,
+  );
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 mb-4">
@@ -376,7 +403,7 @@ function Step1Sasaran({
 
       {/* Grid 2-kolom untuk sasaran spesifik */}
       <div className="grid grid-cols-2 gap-2">
-        {SASARAN_OPTIONS.filter((o) => o.value !== "SEMUA").map((opt) => (
+        {dynamicOptions.filter((o) => o.value !== "SEMUA").map((opt) => (
           <button
             key={opt.value}
             type="button"
@@ -823,6 +850,7 @@ function Step5Format({
 export function DownloadSasaranModal({
   isOpen,
   onClose,
+  aturanStatusUsia,
 }: DownloadSasaranModalProps) {
   const [step, setStep] = useState<Step>(1);
   const [selectedSasaran, setSelectedSasaran] = useState<string>("SEMUA");
@@ -1292,6 +1320,7 @@ export function DownloadSasaranModal({
             <Step1Sasaran
               selected={selectedSasaran}
               onSelect={setSelectedSasaran}
+              aturanStatusUsia={aturanStatusUsia}
             />
           )}
           {step === 2 && (

@@ -55,6 +55,8 @@ import {
 import { kirimNotifikasiBidan } from "@/server/notifikasi";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { getOperationalDate } from "@/server/queue";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
   type Prisma,
   type jenis_kelamin,
@@ -319,9 +321,15 @@ export function invalidateSasaranCache(): void {
  * Mendukung opsional cachedRefDate untuk menghindari pemanggilan berulang
  * Intl.DateTimeFormat pada kalkulasi massal (ribuan warga).
  */
+function aturanFingerprint(aturan?: readonly AturanStatusUsiaItem[] | null): string {
+  if (!aturan || aturan.length === 0) return "default";
+  return aturan.map((r) => `${r.kode}:${r.batas_bawah}-${r.batas_atas ?? "inf"}`).join(",");
+}
+
 function withDerived(
   row: Awaited<ReturnType<typeof prisma.master_warga.findUniqueOrThrow>>,
   cachedRefDate?: unknown,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): WargaWithDerived {
   const jenisKelaminLabel = fromPrismaJenisKelamin[row.jenis_kelamin] ?? (row.jenis_kelamin as string);
   const statusMedisLabel = row.status_medis ? (fromPrismaStatusMedis[row.status_medis] ?? (row.status_medis as string)) : null;
@@ -347,6 +355,7 @@ function withDerived(
     usia,
     statusMedisLabel,
     jenisKelaminLabel,
+    aturan,
   );
 
   return {
@@ -505,7 +514,8 @@ export async function createWarga(
       });
     }
 
-    return withDerived(row);
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+    return withDerived(row, undefined, aturanAktif);
   }, {
     maxWait: 15000,
     timeout: 30000,
@@ -522,10 +532,11 @@ export async function createWarga(
  * @throws Error jika tidak ditemukan.
  */
 export async function getWargaById(id: number): Promise<WargaWithDerived> {
-  const row = await prisma.master_warga.findUniqueOrThrow({
-    where: { id },
-  });
-  return withDerived(row);
+  const [row, aturanAktif] = await Promise.all([
+    prisma.master_warga.findUniqueOrThrow({ where: { id } }),
+    getAturanStatusUsiaAktif(),
+  ]);
+  return withDerived(row, undefined, aturanAktif);
 }
 
 // ─── List Warga ───────────────────────────────────────────────────────────────
@@ -657,6 +668,7 @@ export async function listWarga(
   const { limit, offset = 0, sasaran_individu: sasaranFilter } = filter;
   const { whereClause, orderByClause } = buildWargaWhereAndOrder(filter);
   const defaultRefDate = getRefDate(null);
+  const aturanAktif = await getAturanStatusUsiaAktif();
 
   // Filter sasaran_individu secara post-processing (derived attribute)
   if (sasaranFilter) {
@@ -690,6 +702,7 @@ export async function listWarga(
         usia,
         statusMedisLabel,
         jenisKelaminLabel,
+        aturanAktif,
       );
 
       if (sasaran === sasaranFilter) {
@@ -712,7 +725,7 @@ export async function listWarga(
       .map((id) => pageRowMap.get(id))
       .filter((r): r is (typeof pageRows)[0] => r !== undefined);
 
-    return sortedPageRows.map((r) => withDerived(r, defaultRefDate));
+    return sortedPageRows.map((r) => withDerived(r, defaultRefDate, aturanAktif));
   }
 
   const rows = await prisma.master_warga.findMany({
@@ -722,7 +735,7 @@ export async function listWarga(
     ...(offset ? { skip: offset } : {}),
   });
 
-  return rows.map((r) => withDerived(r, defaultRefDate));
+  return rows.map((r) => withDerived(r, defaultRefDate, aturanAktif));
 }
 
 /**
@@ -740,9 +753,10 @@ export async function listWargaPaginated(
   const { limit = 16, offset = 0, sasaran_individu: sasaranFilter } = filter;
   const { whereClause, orderByClause } = buildWargaWhereAndOrder(filter);
   const defaultRefDate = getRefDate(null);
+  const aturanAktif = await getAturanStatusUsiaAktif();
 
   if (sasaranFilter) {
-    const cacheKey = `ids:${JSON.stringify(whereClause)}:${JSON.stringify(orderByClause)}:${sasaranFilter}`;
+    const cacheKey = `ids:${aturanFingerprint(aturanAktif)}:${JSON.stringify(whereClause)}:${JSON.stringify(orderByClause)}:${sasaranFilter}`;
     const now = Date.now();
     const cached = filteredIdsCache.get(cacheKey);
 
@@ -781,6 +795,7 @@ export async function listWargaPaginated(
           usia,
           statusMedisLabel,
           jenisKelaminLabel,
+          aturanAktif,
         );
 
         if (sasaran === sasaranFilter) {
@@ -818,7 +833,7 @@ export async function listWargaPaginated(
       .map((id) => pageRowMap.get(id))
       .filter((r): r is (typeof pageRows)[0] => r !== undefined);
 
-    const pageWarga = sortedPageRows.map((r) => withDerived(r, defaultRefDate));
+    const pageWarga = sortedPageRows.map((r) => withDerived(r, defaultRefDate, aturanAktif));
 
     return {
       warga: pageWarga,
@@ -838,7 +853,7 @@ export async function listWargaPaginated(
     }),
   ]);
 
-  const pageWarga = rows.map((r) => withDerived(r, defaultRefDate));
+  const pageWarga = rows.map((r) => withDerived(r, defaultRefDate, aturanAktif));
   return {
     warga: pageWarga,
     total,
@@ -857,17 +872,20 @@ export async function getWargaByExactName(
   const trimmed = nama.trim();
   if (!trimmed) return [];
 
-  const rows = await prisma.master_warga.findMany({
-    where: {
-      nama: {
-        equals: trimmed,
-        mode: "insensitive",
+  const [rows, aturanAktif] = await Promise.all([
+    prisma.master_warga.findMany({
+      where: {
+        nama: {
+          equals: trimmed,
+          mode: "insensitive",
+        },
       },
-    },
-    orderBy: { id: "asc" },
-  });
+      orderBy: { id: "asc" },
+    }),
+    getAturanStatusUsiaAktif(),
+  ]);
 
-  return rows.map((r) => withDerived(r));
+  return rows.map((r) => withDerived(r, undefined, aturanAktif));
 }
 
 // ─── Lookup Anggota Keluarga by No KK & Smart Pre-fill Relasi ─────────────────
@@ -1294,8 +1312,9 @@ export async function updateWarga(
     },
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
   invalidateSasaranCache();
-  return withDerived(row);
+  return withDerived(row, undefined, aturanAktif);
 }
 
 // ─── Validasi Keunikan NIK (§14) ─────────────────────────────────────────────
@@ -1409,7 +1428,8 @@ export async function getJumlahSasaranIndividu(
     domisiliFilter = "WARGA_LUAR" as domisili;
   }
 
-  const cacheKey = `sasaran:${rw || "ALL"}:${domisiliFilter || "ALL"}:${statusKeaktifan || "Aktif"}`;
+  const aturanAktif = await getAturanStatusUsiaAktif();
+  const cacheKey = `sasaran:${aturanFingerprint(aturanAktif)}:${rw || "ALL"}:${domisiliFilter || "ALL"}:${statusKeaktifan || "Aktif"}`;
   const now = Date.now();
   const cached = sasaranCountCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -1507,6 +1527,7 @@ export async function getJumlahSasaranIndividu(
       usia,
       statusMedisLabel,
       jenisKelaminLabel,
+      aturanAktif,
     );
 
     if (sasaran_individu in counts) {
@@ -1685,8 +1706,9 @@ export async function updateStatusMedis(
   const actorModule: StatusMedisActorModule = options.actorModule ?? "Meja Pendaftaran";
 
   const txResult = await prisma.$transaction(async (tx) => {
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
     const rawWarga = await tx.master_warga.findUniqueOrThrow({ where: { id } });
-    const warga = withDerived(rawWarga);
+    const warga = withDerived(rawWarga, undefined, aturanAktif);
 
     // Status keaktifan Meninggal dan Pindah terkunci dan tidak boleh diperbarui status medisnya.
     if (warga.status_keaktifan_warga === "Meninggal") {
@@ -1844,7 +1866,7 @@ export async function updateStatusMedis(
     }
 
     return {
-      updated: withDerived(row),
+      updated: withDerived(row, undefined, aturanAktif),
       changed: true,
       statusLamaText,
       statusBaruText,
@@ -1951,7 +1973,8 @@ export async function updateStatusKeaktifan(
       await buatSnapshotWarga(id, tx);
     }
 
-    return withDerived(row);
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+    return withDerived(row, undefined, aturanAktif);
   }, {
     maxWait: 15000,
     timeout: 30000,
@@ -2272,6 +2295,7 @@ export async function parseAndValidateImportExcel(
   const allErrors: ImportWargaErrorDetail[] = [];
   const previewRows: ImportWargaPreviewRow[] = [];
   const todayStr = getTodayJakartaString();
+  const aturanAktif = await getAturanStatusUsiaAktif();
 
   // 1. Validasi struktur per baris dengan Zod
   for (const { rowNumber, data } of extractedRows) {
@@ -2327,6 +2351,7 @@ export async function parseAndValidateImportExcel(
           null,
           null,
           data.jenis_kelamin || "Laki-Laki",
+          aturanAktif,
         );
         derivedSasaran = derived.sasaran_individu;
         usia = derived.usia;
@@ -2506,6 +2531,9 @@ export async function buatSnapshotWargaBatch(
 
   // Caching reference date hari ini untuk warga yang hidup (menghindari ribuan instansiasi Intl)
   const cachedTodayRef = getRefDate(null);
+  const aturanAktif = await getAturanStatusUsiaAktif({
+    db: tx as unknown as Prisma.TransactionClient,
+  });
 
   const dataSnapshot: Prisma.snapshot_sasaran_bulananCreateManyInput[] = wargas.map((w) => {
     const jenisKelaminLabel =
@@ -2524,6 +2552,7 @@ export async function buatSnapshotWargaBatch(
       usia,
       statusMedisLabel,
       jenisKelaminLabel,
+      aturanAktif,
     );
 
     return {

@@ -31,6 +31,7 @@ import {
   type NamaOutputLaporan,
   type ParameterLaporan,
 } from "@/server/laporan";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
@@ -154,9 +155,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     // §13.2 05.md: Engine adalah single source of truth.
     // API route hanya meneruskan parameter dan mengembalikan hasil engine.
-    const hasil = await buildLaporanPeriode(parameter);
+    const [hasil, aturanStatusUsia] = await Promise.all([
+      buildLaporanPeriode(parameter),
+      getAturanStatusUsiaAktif(),
+    ]);
 
-    return NextResponse.json(hasil, { status: 200 });
+    return NextResponse.json(
+      {
+        ...hasil,
+        aturan_status_usia: aturanStatusUsia,
+      },
+      { status: 200 },
+    );
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Terjadi kesalahan pada engine laporan.";

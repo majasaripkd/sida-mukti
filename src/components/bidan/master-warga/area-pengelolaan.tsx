@@ -14,6 +14,10 @@ import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
+import {
+  buildSasaranFilterOptions,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 export interface AreaPengelolaanProps {
   domisili?: string;
@@ -66,6 +70,16 @@ export const SASARAN_OPTIONS = [
   { value: "Ibu Nifas", label: "Ibu Nifas" },
   { value: "Ibu Menyusui", label: "Ibu Menyusui" },
 ];
+
+/**
+ * Menghasilkan opsi dropdown filter sasaran secara dinamis mengikuti aturan Status Usia aktif.
+ * Konstanta `SASARAN_OPTIONS` tetap dipertahankan untuk kompatibilitas modul/pengujian lama.
+ */
+export function getSasaranOptions(
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): Array<{ value: string; label: string }> {
+  return buildSasaranFilterOptions(aturan);
+}
 
 export const SORT_OPTIONS = [
   { value: "a-z", label: "Nama A-Z" },

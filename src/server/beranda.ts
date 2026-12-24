@@ -3,6 +3,7 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { hitungDerivedWarga } from "@/lib/usia";
 import { getKategoriPelayananUtama, type SasaranIndividu } from "@/lib/skrining";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 
 export interface JadwalTerdekatData {
   id: number;
@@ -109,11 +110,14 @@ export function clearBerandaStatsCache(): void {
 async function fetchBerandaStatsDirectly(): Promise<BerandaStatsData> {
   // 1. Total Warga Aktif & Data untuk Sasaran Individu (§3.6 & §3.12)
   // Menggunakan groupBy pada level database untuk menghindari pengambilan ribuan baris data mentah ke memori
-  const groups = await prisma.master_warga.groupBy({
-    by: ["tanggal_lahir", "jenis_kelamin", "status_medis", "tanggal_meninggal"],
-    where: { status_keaktifan_warga: "AKTIF" },
-    _count: { _all: true },
-  });
+  const [groups, aturanAktif] = await Promise.all([
+    prisma.master_warga.groupBy({
+      by: ["tanggal_lahir", "jenis_kelamin", "status_medis", "tanggal_meninggal"],
+      where: { status_keaktifan_warga: "AKTIF" },
+      _count: { _all: true },
+    }),
+    getAturanStatusUsiaAktif(),
+  ]);
 
   let totalWarga = 0;
   let k2Count = 0;
@@ -128,6 +132,7 @@ async function fetchBerandaStatsDirectly(): Promise<BerandaStatsData> {
       g.tanggal_meninggal,
       g.status_medis,
       g.jenis_kelamin,
+      aturanAktif,
     );
 
     const category = getKategoriPelayananUtama(derived.sasaran_individu as SasaranIndividu);

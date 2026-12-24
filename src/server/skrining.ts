@@ -65,6 +65,8 @@ import {
 import { advanceSynchronizationVersion, getOperationalDate, formatQueueNumber } from "@/server/queue";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { hitungStatusUsia, hitungDerivedWarga, TIMEZONE_CANONICAL, getCalendarDateInJakarta } from "@/lib/usia";
+import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import {
   splitPayloadK2Schema,
   splitPayloadK3Schema,
@@ -112,8 +114,9 @@ export interface EligibilityWarga {
  */
 export function resolveEligibilityWarga(
   warga: WargaUntukEligibility,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): EligibilityWarga {
-  const statusUsia = hitungStatusUsia(warga.usia_bulan, warga.usia);
+  const statusUsia = hitungStatusUsia(warga.usia_bulan, warga.usia, aturan);
   const sasaranIndividu = warga.sasaran_individu as SasaranIndividu;
   const statusMedis = warga.status_medis as StatusMedis | null;
 
@@ -177,11 +180,13 @@ export async function hitungUsiaServerSide(
       : "Laki-laki";
 
   // §7.2 — Kalkulasi server-side menggunakan Canonical Calendar Rule
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     statusMedis,
     jenisKelamin,
+    aturanAktif,
   );
 
   return derived;
@@ -606,10 +611,11 @@ export async function simpanHasilSkriningK2(
               : masterWarga?.status_medis === "IBU_MENYUSUI"
                 ? "Ibu Menyusui"
                 : (masterWarga?.status_medis as StatusMedis | null);
+        const aturanAktifRec = await getAturanStatusUsiaAktif({ db: tx });
         const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_2", {
           usia: derivedWarga.usia,
           jenis_kelamin: jenisKelamin,
-          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia),
+          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifRec),
           sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
           status_medis: statusMedis,
         });
@@ -669,7 +675,8 @@ export async function simpanHasilSkriningK2(
             ? "Ibu Menyusui"
             : (masterWarga.status_medis as StatusMedis | null);
 
-    const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia);
+    const aturanAktifK2 = await getAturanStatusUsiaAktif({ db: tx });
+    const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK2);
     const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_2", {
       usia: derivedWarga.usia,
       jenis_kelamin: jenisKelamin,
@@ -1137,10 +1144,11 @@ export async function simpanHasilSkriningK3(
               : masterWarga?.status_medis === "IBU_MENYUSUI"
                 ? "Ibu Menyusui"
                 : (masterWarga?.status_medis as StatusMedis | null);
+        const aturanAktifK3Rec = await getAturanStatusUsiaAktif({ db: tx });
         const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_3", {
           usia: derivedWarga.usia,
           jenis_kelamin: jenisKelamin,
-          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia),
+          status_usia: hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK3Rec),
           sasaran_individu: derivedWarga.sasaran_individu as SasaranIndividu,
           status_medis: statusMedis,
         });
@@ -1205,7 +1213,8 @@ export async function simpanHasilSkriningK3(
             ? "Ibu Menyusui"
             : (masterWarga.status_medis as StatusMedis | null);
 
-    const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia);
+    const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: tx });
+    const statusUsia = hitungStatusUsia(derivedWarga.usia_bulan, derivedWarga.usia, aturanAktifK3);
     const formsEligible = getFormYangDiizinkanUntukMeja("KLUSTER_3", {
       usia: derivedWarga.usia,
       jenis_kelamin: jenisKelamin,

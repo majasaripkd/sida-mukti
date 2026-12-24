@@ -9,6 +9,8 @@ import {
   ALL_SASARAN_K2,
   ALL_SASARAN_K3
 } from "@/lib/skrining";
+import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 
 export { ALL_SASARAN_K2, ALL_SASARAN_K3 };
 
@@ -325,7 +327,8 @@ export interface InputStatistikDashboardBidan {
  * Mengimplementasikan seluruh aturan perhitungan Stat Card sesuai Dokumen Spesifik §3, §4, §15, §16.
  */
 export function hitungStatistikDashboardBidan(
-  input: InputStatistikDashboardBidan
+  input: InputStatistikDashboardBidan,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): BidanDashboardStatistik {
   // ─── 1. STAT CARD: TOTAL WARGA (§3.1, §4, §14.1, §16.1) ───────────
   // Data utama: Jumlah seluruh warga dengan status_keaktifan_warga = "Aktif"
@@ -336,7 +339,7 @@ export function hitungStatistikDashboardBidan(
   let totalK2 = 0;
 
   for (const w of input.wargaAktifList) {
-    const derived = hitungDerivedWarga(w.tanggal_lahir, null, w.status_medis, w.jenis_kelamin);
+    const derived = hitungDerivedWarga(w.tanggal_lahir, null, w.status_medis, w.jenis_kelamin, aturan);
     wargaSasaranMap.set(w.id, derived.sasaran_individu);
     const kategori = KATEGORI_UTAMA_PER_SASARAN[derived.sasaran_individu] ?? "K3";
     if (kategori === "K2") {
@@ -525,10 +528,12 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     }
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
+
   const wargaSasaranMap = new Map<number, string>();
 
   for (const w of wargaAktifList) {
-    const derived = hitungDerivedWarga(w.tanggal_lahir, null, w.status_medis, w.jenis_kelamin);
+    const derived = hitungDerivedWarga(w.tanggal_lahir, null, w.status_medis, w.jenis_kelamin, aturanAktif);
     wargaSasaranMap.set(w.id, derived.sasaran_individu);
   }
 
@@ -625,7 +630,7 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     riwayatTahunBerjalan,
     skriningBulanBerjalan,
     pendaftaranSelesaiBulanBerjalanWargaIds
-  });
+  }, aturanAktif);
 
 
   // 4. Grafik Tren Kehadiran Tahun Berjalan (12 bulan) (§6 & §8.1)

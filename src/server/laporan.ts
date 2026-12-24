@@ -80,6 +80,8 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { type Prisma } from "@prisma/client";
 import { hitungUsia, hitungUsiaBulan, hitungDerivedWarga } from "@/lib/usia";
+import { getAturanMap, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { buatSnapshotBatch } from "./snapshot";
 import {
   hitungImtK3,
@@ -371,6 +373,7 @@ export async function rekonsiliasiSnapshotStatusMedisBulanBerjalan(
   });
 
   const snapMap = new Map<number, (typeof existingSnaps)[number]>(existingSnaps.map((s) => [s.warga_id, s]));
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
 
   for (const w of wargasPerempuan) {
     const snap = snapMap.get(w.id);
@@ -385,6 +388,7 @@ export async function rekonsiliasiSnapshotStatusMedisBulanBerjalan(
         w.tanggal_meninggal,
         w.status_medis,
         w.jenis_kelamin,
+        aturanAktif,
       );
 
       await safeTx.snapshot_sasaran_bulanan.update({
@@ -1539,6 +1543,7 @@ export type HasilEngineLaporan =
     rekapitulasi_k3?: RekapitulasiK3;
     rekapitulasi_dewasa_lansia?: RekapitulasiDewasaLansia;
     data_register?: DataRegisterResult;
+    aturan_status_usia?: AturanStatusUsiaItem[];
   }
   | {
     snapshot_tersedia: false;
@@ -2251,9 +2256,16 @@ export function hitungRekapitulasiBayiBalitaApras(
   }>,
   bulan: number,
   tahun: number,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): RekapitulasiBayiBalitaApras {
   const isMasaDepan = isBulanMasaDepan(bulan, tahun);
+  const isPastMonth = !isBulanBerjalan(bulan, tahun) && !isMasaDepan;
   const bulanTahun = `${NAMA_BULAN_INDONESIA[bulan - 1]} ${tahun}`;
+
+  const aturanMap = getAturanMap(aturan);
+  const bayiMaxBulan = aturanMap.Bayi.batas_atas ?? 11;
+  const balitaAprasMinBulan = aturanMap.Balita.batas_bawah ?? 12;
+  const balitaAprasMaxBulan = aturanMap.Apras.batas_atas ?? 71;
 
   const refDate = { year: tahun, month: bulan, day: 1 };
 
@@ -2263,9 +2275,19 @@ export function hitungRekapitulasiBayiBalitaApras(
     usiaBulan: hitungUsiaBulan(r.tanggal_lahir_snapshot, refDate),
   }));
 
-  const bayiRows = rowsWithAge.filter((item) => item.usiaBulan <= 11);
-  const balitaAprasRows = rowsWithAge.filter(
-    (item) => item.usiaBulan >= 12 && item.usiaBulan <= 71,
+  // Untuk arsip bulan lampau, pertahankan klasifikasi immutable dari snapshot_sasaran_bulanan.
+  // Untuk bulan berjalan / proyeksi, gunakan rentang usia dinamis dari aturan aktif.
+  const bayiRows = rowsWithAge.filter((item) =>
+    isPastMonth && !aturan
+      ? item.row.sasaran_individu_snapshot === "Bayi"
+      : item.usiaBulan <= bayiMaxBulan,
+  );
+  const balitaAprasRows = rowsWithAge.filter((item) =>
+    isPastMonth && !aturan
+      ? item.row.sasaran_individu_snapshot === "Balita" ||
+        item.row.sasaran_individu_snapshot === "Apras"
+      : item.usiaBulan >= balitaAprasMinBulan &&
+        item.usiaBulan <= balitaAprasMaxBulan,
   );
 
   const totalSasaranBayi = bayiRows.length;
@@ -2569,21 +2591,18 @@ export function hitungRekapitulasiBayiBalitaApras(
   );
 
   // Dirujuk
-  // Bayi (0-11 bulan): usiaBulan <= 11 yang dirujuk (rujuk = "Ya")
+  // Bayi (sesuai aturan aktif atau snapshot historis) yang dirujuk (rujuk = "Ya")
   const dirujukBayi = countWargaWithAge(
     bayiRows,
-    (scr, usiaBulan) =>
-      usiaBulan <= 11 &&
+    (scr) =>
       scr.some(
         (s) => s.payload_jawaban.rujuk === "Ya",
       ),
   );
-  // Balita & Apras (12-71 bulan): usiaBulan >= 12 && usiaBulan <= 71 yang dirujuk (rujuk = "Ya")
+  // Balita & Apras (sesuai aturan aktif atau snapshot historis) yang dirujuk (rujuk = "Ya")
   const dirujukBalitaApras = countWargaWithAge(
     balitaAprasRows,
-    (scr, usiaBulan) =>
-      usiaBulan >= 12 &&
-      usiaBulan <= 71 &&
+    (scr) =>
       scr.some(
         (s) => s.payload_jawaban.rujuk === "Ya",
       ),
@@ -2709,9 +2728,17 @@ export function hitungRekapitulasiAnakRemaja(
   }>,
   bulan: number,
   tahun: number,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): RekapitulasiAnakRemaja {
   const isMasaDepan = isBulanMasaDepan(bulan, tahun);
+  const isPastMonth = !isBulanBerjalan(bulan, tahun) && !isMasaDepan;
   const bulanTahun = `${NAMA_BULAN_INDONESIA[bulan - 1]} ${tahun}`;
+
+  const aturanMap = getAturanMap(aturan);
+  const anakMin = aturanMap.Anak.batas_bawah;
+  const anakMax = aturanMap.Anak.batas_atas ?? 9;
+  const remajaMin = aturanMap.Remaja.batas_bawah;
+  const remajaMax = aturanMap.Remaja.batas_atas ?? 17;
 
   const refDate = { year: tahun, month: bulan, day: 1 };
 
@@ -2720,11 +2747,15 @@ export function hitungRekapitulasiAnakRemaja(
     usiaTahun: hitungUsia(r.tanggal_lahir_snapshot, refDate),
   }));
 
-  const usia69Rows = rowsWithAge.filter(
-    (item) => item.usiaTahun >= 6 && item.usiaTahun <= 9,
+  const usia69Rows = rowsWithAge.filter((item) =>
+    isPastMonth && !aturan
+      ? item.row.sasaran_individu_snapshot === "Anak"
+      : item.usiaTahun >= anakMin && item.usiaTahun <= anakMax,
   );
-  const usia1017Rows = rowsWithAge.filter(
-    (item) => item.usiaTahun >= 10 && item.usiaTahun <= 17,
+  const usia1017Rows = rowsWithAge.filter((item) =>
+    isPastMonth && !aturan
+      ? item.row.sasaran_individu_snapshot === "Remaja"
+      : item.usiaTahun >= remajaMin && item.usiaTahun <= remajaMax,
   );
 
   const totalSasaran69 = usia69Rows.length;
@@ -4955,6 +4986,9 @@ export async function _buildLaporanPeriodeInTx(
       );
     }
 
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+    const useDynamicAturan = isBulanBerjalan(parameter.bulan, parameter.tahun) || isMasaDepan;
+
     if (parameter.output === NAMA_OUTPUT_LAPORAN.IBU_HAMIL_NIFAS_MENYUSUI) {
       rekapIbuHamil = hitungRekapitulasiIbuHamilNifasMenyusui(
         snapshotRows,
@@ -4974,6 +5008,7 @@ export async function _buildLaporanPeriodeInTx(
         hasilSkriningList,
         parameter.bulan,
         parameter.tahun,
+        useDynamicAturan ? aturanAktif : null,
       );
       rekapitulasiK2 = {
         tipe: "Bayi/Balita/Apras",
@@ -4986,6 +5021,7 @@ export async function _buildLaporanPeriodeInTx(
         hasilSkriningList,
         parameter.bulan,
         parameter.tahun,
+        useDynamicAturan ? aturanAktif : null,
       );
       rekapitulasiK2 = {
         tipe: "Anak/Remaja",

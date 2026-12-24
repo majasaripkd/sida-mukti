@@ -33,6 +33,8 @@ import "server-only";
 
 import prisma from "@/lib/prisma";
 import { hitungDerivedWarga } from "@/lib/usia";
+import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { type Prisma } from "@prisma/client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -98,12 +100,14 @@ function getBulanTahun(bulan?: number, tahun?: number): Date {
 function buildSnapshotData(
   warga: WargaRowForSnapshot,
   bulanTahun: Date,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): Prisma.snapshot_sasaran_bulananCreateManyInput {
   const { sasaran_individu } = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     warga.status_medis,
     warga.jenis_kelamin,
+    aturan,
   );
 
   return {
@@ -209,6 +213,8 @@ export async function buatSnapshotBatch(
       },
     });
 
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: client });
+
     const dataSnapshot = semuaWarga.map((w) =>
       buildSnapshotData(
         {
@@ -218,6 +224,7 @@ export async function buatSnapshotBatch(
           status_keaktifan_warga: w.status_keaktifan_warga as string,
         },
         bulanTahun,
+        aturanAktif,
       ),
     );
 
@@ -325,6 +332,8 @@ export async function buatSnapshotWarga(
     },
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+
   if (existingSnapshot) {
     const isPerempuan =
       warga.jenis_kelamin === "PEREMPUAN" ||
@@ -336,6 +345,7 @@ export async function buatSnapshotWarga(
         warga.tanggal_meninggal,
         warga.status_medis,
         warga.jenis_kelamin,
+        aturanAktif,
       );
 
       await tx.snapshot_sasaran_bulanan.update({
@@ -358,6 +368,7 @@ export async function buatSnapshotWarga(
       status_keaktifan_warga: warga.status_keaktifan_warga as string,
     },
     bulanTahun,
+    aturanAktif,
   );
 
   // skipDuplicates → idempotency (§4.9).
@@ -420,11 +431,14 @@ export async function sinkronkanSnapshotStatusMedisWarga(
     return;
   }
 
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+
   const { sasaran_individu } = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     warga.status_medis,
     warga.jenis_kelamin,
+    aturanAktif,
   );
 
   const existingSnapshot = await tx.snapshot_sasaran_bulanan.findUnique({
@@ -455,6 +469,7 @@ export async function sinkronkanSnapshotStatusMedisWarga(
         status_keaktifan_warga: warga.status_keaktifan_warga as string,
       },
       bulanTahun,
+      aturanAktif,
     );
     await tx.snapshot_sasaran_bulanan.create({
       data,
@@ -475,6 +490,7 @@ export async function buatSnapshotWargaBatch(
 ): Promise<void> {
   if (!wargas || wargas.length === 0) return;
   const bulanTahun = getBulanTahun();
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
 
   const dataSnapshot = wargas.map((w) =>
     buildSnapshotData(
@@ -485,6 +501,7 @@ export async function buatSnapshotWargaBatch(
         status_keaktifan_warga: w.status_keaktifan_warga as string,
       },
       bulanTahun,
+      aturanAktif,
     ),
   );
 

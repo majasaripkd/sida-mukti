@@ -18,6 +18,11 @@ import {
 import { cn } from "@/lib/utils";
 import { CountUpNumber } from "@/components/ui/count-up-number";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
+import {
+  buildStatusUsiaLabels,
+  type AturanStatusUsiaItem,
+  type KodeStatusUsia,
+} from "@/lib/status-usia-config";
 import type { JumlahSasaranIndividu } from "@/server/data";
 
 export interface SasaranConfigItem {
@@ -117,8 +122,19 @@ interface SasaranSliderProps {
   total: number;
   selectedSasaran?: string;
   onSelectSasaran?: (sasaran: string | undefined) => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
   className?: string;
 }
+
+const USIA_KEYS: ReadonlySet<string> = new Set<KodeStatusUsia>([
+  "Bayi",
+  "Balita",
+  "Apras",
+  "Anak",
+  "Remaja",
+  "Dewasa",
+  "Lansia",
+]);
 
 /**
  * SasaranSlider — §1.2, §2.1, §2.2, §2.3
@@ -130,17 +146,30 @@ interface SasaranSliderProps {
  * - Ikon outline representatif berlatar adaptif (§2.2).
  * - Penanganan nama sasaran dengan word-wrap natural (§2.3).
  * - Zero-state menampilkan angka 0 dengan CountUpNumber (§2.2, _Global/03.md §18.3).
+ * - Sub-label rentang usia mengikuti konfigurasi Status Usia aktif secara dinamis.
  */
 export function SasaranSlider({
   counts,
   total,
   selectedSasaran,
   onSelectSasaran,
+  aturanStatusUsia,
   className,
 }: SasaranSliderProps) {
   const [currentPage, setCurrentPage] = useState<number>(0);
   const [isDesktop, setIsDesktop] = useState<boolean>(true);
   const sliderRef = useRef<HTMLDivElement>(null);
+  const labels = buildStatusUsiaLabels(aturanStatusUsia);
+
+  const itemsWithDynamicSublabel: SasaranConfigItem[] = SASARAN_INDIVIDU_ITEMS.map(
+    (item) =>
+      USIA_KEYS.has(item.key)
+        ? {
+            ...item,
+            sublabel: labels.sasaranRangeLong[item.key as KodeStatusUsia],
+          }
+        : item,
+  );
 
   // Monitor screen width to determine visible items per slide (4 on desktop, 2 on tablet/mobile)
   useEffect(() => {
@@ -153,7 +182,7 @@ export function SasaranSlider({
   }, []);
 
   const itemsPerPage = isDesktop ? 4 : 2;
-  const totalPages = Math.ceil(SASARAN_INDIVIDU_ITEMS.length / itemsPerPage);
+  const totalPages = Math.ceil(itemsWithDynamicSublabel.length / itemsPerPage);
 
   // Keep currentPage within bounds if resize alters totalPages
   useEffect(() => {
@@ -171,7 +200,7 @@ export function SasaranSlider({
   };
 
   const startIndex = currentPage * itemsPerPage;
-  const visibleItems = SASARAN_INDIVIDU_ITEMS.slice(
+  const visibleItems = itemsWithDynamicSublabel.slice(
     startIndex,
     startIndex + itemsPerPage,
   );

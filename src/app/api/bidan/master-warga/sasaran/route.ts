@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getJumlahSasaranIndividu } from "@/server/data";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
@@ -22,14 +23,17 @@ export async function GET(request: NextRequest) {
     const domisili = searchParams.get("domisili") || undefined;
     const status = searchParams.get("status") || undefined;
 
-    const data = await getJumlahSasaranIndividu({
-      rw,
-      domisili,
-      status_keaktifan_warga: status,
-    });
+    const [data, aturanStatusUsia] = await Promise.all([
+      getJumlahSasaranIndividu({
+        rw,
+        domisili,
+        status_keaktifan_warga: status,
+      }),
+      getAturanStatusUsiaAktif(),
+    ]);
 
     return NextResponse.json(
-      { success: true, data },
+      { success: true, data, aturan_status_usia: aturanStatusUsia },
       {
         headers: { "Cache-Control": "no-store, max-age=0" },
       },

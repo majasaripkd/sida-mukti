@@ -34,6 +34,7 @@ import {
   type NamaOutputLaporan,
   type ParameterLaporanTahunan,
 } from "@/server/laporan";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
@@ -149,9 +150,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // API route hanya meneruskan parameter dan mengembalikan hasil engine.
     // S16: buildLaporanTahunan menerapkan time-check per bulan dan menghasilkan
     // tepat 12 entry (Januari-Desember) dengan blank untuk bulan masa depan.
-    const hasil = await buildLaporanTahunan(parameter);
+    const [hasil, aturanStatusUsia] = await Promise.all([
+      buildLaporanTahunan(parameter),
+      getAturanStatusUsiaAktif(),
+    ]);
 
-    return NextResponse.json(hasil, { status: 200 });
+    return NextResponse.json(
+      {
+        ...hasil,
+        aturan_status_usia: aturanStatusUsia,
+      },
+      { status: 200 },
+    );
   } catch (error: unknown) {
     const message =
       error instanceof Error

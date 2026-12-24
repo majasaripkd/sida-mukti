@@ -1,4 +1,9 @@
 import { isStatusMedis, type SasaranIndividu, type StatusUsia } from "@/lib/skrining";
+import {
+  DEFAULT_ATURAN_STATUS_USIA,
+  getAturanMap,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 /**
  * Canonical Calendar Rule — Single Source of Truth
@@ -249,7 +254,7 @@ export function hitungUsiaBulan(
  * Ditetapkan berdasarkan usia_bulan (untuk Bayi/Balita/Apras)
  * dan usia dalam tahun (untuk kategori lain).
  *
- * Rentang:
+ * Rentang default canonical (jika parameter `aturan` tidak diberikan):
  *   Bayi   : 0–11 bulan
  *   Balita : 12–59 bulan
  *   Apras  : 60–71 bulan
@@ -258,13 +263,26 @@ export function hitungUsiaBulan(
  *   Dewasa : 18–59 tahun
  *   Lansia : 60 tahun ke atas
  */
-export function hitungStatusUsia(usiaBulan: number, usia: number): StatusUsia {
-  if (usiaBulan <= 11) return "Bayi";
-  if (usiaBulan <= 59) return "Balita";
-  if (usiaBulan <= 71) return "Apras";
-  if (usia <= 9) return "Anak";
-  if (usia <= 17) return "Remaja";
-  if (usia <= 59) return "Dewasa";
+export function hitungStatusUsia(
+  usiaBulan: number,
+  usia: number,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): StatusUsia {
+  const map = getAturanMap(aturan ?? DEFAULT_ATURAN_STATUS_USIA);
+
+  const bayiMax = map.Bayi.batas_atas ?? 11;
+  const balitaMax = map.Balita.batas_atas ?? 59;
+  const aprasMax = map.Apras.batas_atas ?? 71;
+  const anakMax = map.Anak.batas_atas ?? 9;
+  const remajaMax = map.Remaja.batas_atas ?? 17;
+  const dewasaMax = map.Dewasa.batas_atas ?? 59;
+
+  if (usiaBulan <= bayiMax) return "Bayi";
+  if (usiaBulan <= balitaMax) return "Balita";
+  if (usiaBulan <= aprasMax) return "Apras";
+  if (usia <= anakMax) return "Anak";
+  if (usia <= remajaMax) return "Remaja";
+  if (usia <= dewasaMax) return "Dewasa";
   return "Lansia";
 }
 
@@ -284,6 +302,7 @@ export function hitungStatusUsia(usiaBulan: number, usia: number): StatusUsia {
  * @param usia         Tahun penuh dari hitungUsia()
  * @param statusMedis  Nilai enum status_medis (DB label), atau null
  * @param jenisKelamin Nilai enum jenis_kelamin (DB label): 'Laki-laki'|'Perempuan'
+ * @param aturan       Aturan rentang usia aktif (opsional; default aturan canonical)
  * @returns String sasaran_individu efektif (tidak pernah null/undefined)
  */
 export function hitungSasaranIndividu(
@@ -291,8 +310,9 @@ export function hitungSasaranIndividu(
   usia: number,
   statusMedis: string | null | undefined,
   jenisKelamin: string,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): SasaranIndividu {
-  const statusUsia = hitungStatusUsia(usiaBulan, usia);
+  const statusUsia = hitungStatusUsia(usiaBulan, usia, aturan);
 
   const normalizedJenisKelamin =
     jenisKelamin === "PEREMPUAN" || jenisKelamin === "Perempuan"
@@ -349,6 +369,7 @@ export function hitungDerivedWarga(
   tanggalMeninggal: Date | null | undefined,
   statusMedis: string | null | undefined,
   jenisKelamin: string,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
 ): DerivedWargaAttributes {
   const refDate = getRefDate(tanggalMeninggal);
   const usia = hitungUsia(tanggalLahir, refDate);
@@ -358,6 +379,7 @@ export function hitungDerivedWarga(
     usia,
     statusMedis,
     jenisKelamin,
+    aturan,
   );
 
   return { usia, usia_bulan, sasaran_individu };

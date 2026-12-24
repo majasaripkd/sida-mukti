@@ -25,6 +25,10 @@ import { Button } from "@/components/ui/button";
 import { ModalSnapshotBelumTersedia } from "@/components/laporan/modal-snapshot-belum-tersedia";
 import { cn } from "@/lib/utils";
 import {
+  buildStatusUsiaLabels,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import {
   extractResponseErrorMessage,
   fetchClient,
   getFriendlyErrorMessage,
@@ -80,6 +84,25 @@ export const SASARAN_LAPORAN_OPTIONS: SasaranLaporanOption[] = [
   },
 ];
 
+/**
+ * Menghasilkan opsi grup sasaran laporan dengan deskripsi rentang usia dinamis
+ * mengikuti aturan Status Usia aktif.
+ */
+export function getSasaranLaporanOptions(
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): SasaranLaporanOption[] {
+  const labels = buildStatusUsiaLabels(aturan);
+  return SASARAN_LAPORAN_OPTIONS.map((opt) => {
+    if (opt.id === "Bayi/Balita/Apras") {
+      return { ...opt, desc: labels.bayiBalitaAprasDesc };
+    }
+    if (opt.id === "Anak/Remaja") {
+      return { ...opt, desc: labels.anakRemajaDesc };
+    }
+    return opt;
+  });
+}
+
 export const RW_LAPORAN_OPTIONS = [
   { value: "SEMUA", label: "Semua RW" },
   { value: "01", label: "RW 01" },
@@ -123,6 +146,7 @@ const NAMA_BULAN_MAP: Record<string, string> = {
 interface ModalEksporLaporanProps {
   isOpen: boolean;
   onClose: () => void;
+  aturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 // ─── Helper Preview Nama File ────────────────────────────────────────────────
@@ -212,14 +236,16 @@ function StepperHeader({ currentStep }: { currentStep: number }) {
 export function ModalEksporLaporan({
   isOpen,
   onClose,
+  aturanStatusUsia,
 }: ModalEksporLaporanProps) {
   const currentYear = new Date().getFullYear();
+  const sasaranLaporanOptions = getSasaranLaporanOptions(aturanStatusUsia);
 
   // ── Form States ──
   const [step, setStep] = useState<number>(1);
   const [jenisFile, setJenisFile] = useState<JenisLaporan>("Tabel_Rekapitulasi");
   const [selectedSasaran, setSelectedSasaran] = useState<SasaranLaporanOption>(
-    SASARAN_LAPORAN_OPTIONS[0]!,
+    sasaranLaporanOptions[0]!,
   );
   const [rw, setRw] = useState<string>("SEMUA");
   const [tahun, setTahun] = useState<number>(currentYear);
@@ -273,7 +299,7 @@ export function ModalEksporLaporan({
     clearProgressTimer();
     setStep(1);
     setJenisFile("Tabel_Rekapitulasi");
-    setSelectedSasaran(SASARAN_LAPORAN_OPTIONS[0]!);
+    setSelectedSasaran(sasaranLaporanOptions[0]!);
     setRw("SEMUA");
     setTahun(new Date().getFullYear());
     setBulan("all");
@@ -703,7 +729,7 @@ export function ModalEksporLaporan({
           {/* ── LANGKAH 2: PILIH SASARAN ── */}
           {step === 2 && (
             <div className="space-y-2 animate-in fade-in duration-200">
-              {SASARAN_LAPORAN_OPTIONS.map((opt) => {
+              {sasaranLaporanOptions.map((opt) => {
                 const isSelected = selectedSasaran.id === opt.id;
                 const IconComponent = opt.icon;
 

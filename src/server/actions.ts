@@ -31,6 +31,16 @@ import {
   type GetLogAktivitasFilter,
   type PaginatedLogResult,
 } from "@/server/log-aktivitas";
+import {
+  AturanStatusUsiaLockedError,
+  AturanStatusUsiaValidationError,
+  simpanAturanStatusUsia,
+  type SaveAturanStatusUsiaResult,
+} from "@/server/status-usia";
+import {
+  hydrateAturanFromInput,
+  updateStatusUsiaSchema,
+} from "@/lib/validations/status-usia";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
 
 type MejaKluster = "KLUSTER_2" | "KLUSTER_3";
@@ -577,6 +587,73 @@ export async function updateStatusMedisAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : "Gagal memperbarui status medis warga.",
+    };
+  }
+}
+
+/**
+ * Server Action Update Aturan Status Usia Tahap 1 (khusus modul Bidan).
+ * Mengikuti pola hybrid serupa updateStatusMedisAction.
+ */
+export async function updateAturanStatusUsiaAction(
+  rawInput: unknown,
+): Promise<{
+  success: boolean;
+  data?: SaveAturanStatusUsiaResult;
+  error?: string;
+  locked?: boolean;
+}> {
+  const session = await auth();
+  if (!session?.user) {
+    return {
+      success: false,
+      error: "Unauthorized: Sesi tidak valid atau belum login.",
+    };
+  }
+  if (session.user.module !== "Bidan") {
+    return {
+      success: false,
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengubah aturan Status Usia.",
+    };
+  }
+
+  const parsed = updateStatusUsiaSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.errors[0]?.message ?? "Data aturan Status Usia tidak valid.",
+    };
+  }
+
+  try {
+    const rules = hydrateAturanFromInput(parsed.data.aturan);
+    const saved = await simpanAturanStatusUsia(rules, {
+      actorModule: session.user.module,
+    });
+    return {
+      success: true,
+      data: saved,
+    };
+  } catch (error) {
+    if (error instanceof AturanStatusUsiaLockedError) {
+      return {
+        success: false,
+        locked: true,
+        error: error.message,
+      };
+    }
+    if (error instanceof AturanStatusUsiaValidationError) {
+      return {
+        success: false,
+        error: error.message,
+      };
+    }
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Gagal menyimpan aturan Status Usia.",
     };
   }
 }

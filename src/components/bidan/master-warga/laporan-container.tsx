@@ -36,8 +36,13 @@ import {
   readJsonSafely,
 } from "@/lib/fetch-client";
 import {
+  buildStatusUsiaLabels,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import {
   type JenisLaporan,
   type SasaranLaporanOption,
+  getSasaranLaporanOptions,
   SASARAN_LAPORAN_OPTIONS,
   RW_LAPORAN_OPTIONS,
   BULAN_LAPORAN_OPTIONS,
@@ -191,7 +196,11 @@ interface RekapIndicatorDef {
   extract: (report: Extract<HasilEngineLaporan, { snapshot_tersedia: true }>) => NilaiLaporan<number> | undefined;
 }
 
-function getIndicatorsForOutput(outputId: string): RekapIndicatorDef[] {
+function getIndicatorsForOutput(
+  outputId: string,
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): RekapIndicatorDef[] {
+  const labels = buildStatusUsiaLabels(aturan);
   if (outputId === "Ibu Hamil/Nifas/Menyusui") {
     const r = (rep: Extract<HasilEngineLaporan, { snapshot_tersedia: true }>): RekapitulasiIbuHamilNifasMenyusui | undefined =>
       rep.rekapitulasi_ibu_hamil_nifas_menyusui;
@@ -231,12 +240,12 @@ function getIndicatorsForOutput(outputId: string): RekapIndicatorDef[] {
     const r = (rep: Extract<HasilEngineLaporan, { snapshot_tersedia: true }>): RekapitulasiBayiBalitaApras | undefined =>
       rep.rekapitulasi_bayi_balita_apras;
     return [
-      { key: "sasaran_0_5", kelompok: "Sasaran & Kehadiran", label: "Total Sasaran — Bayi (0–5 bln)", extract: (rep) => r(rep)?.jumlah_sasaran.bayi_0_5_bulan },
-      { key: "sasaran_6_71", kelompok: "Sasaran & Kehadiran", label: "Total Sasaran — Balita/Apras (6–71 bln)", extract: (rep) => r(rep)?.jumlah_sasaran.balita_apras_6_71_bulan },
-      { key: "datang_0_5", kelompok: "Sasaran & Kehadiran", label: "Datang — Bayi (0–5 bln)", extract: (rep) => r(rep)?.datang.bayi_0_5_bulan },
-      { key: "datang_6_71", kelompok: "Sasaran & Kehadiran", label: "Datang — Balita/Apras (6–71 bln)", extract: (rep) => r(rep)?.datang.balita_apras_6_71_bulan },
-      { key: "td_0_5", kelompok: "Sasaran & Kehadiran", label: "Tidak Datang — Bayi (0–5 bln)", extract: (rep) => r(rep)?.tidak_datang.bayi_0_5_bulan },
-      { key: "td_6_71", kelompok: "Sasaran & Kehadiran", label: "Tidak Datang — Balita/Apras (6–71 bln)", extract: (rep) => r(rep)?.tidak_datang.balita_apras_6_71_bulan },
+      { key: "sasaran_0_5", kelompok: "Sasaran & Kehadiran", label: `Total Sasaran — Bayi (${labels.bayiShort})`, extract: (rep) => r(rep)?.jumlah_sasaran.bayi_0_5_bulan },
+      { key: "sasaran_6_71", kelompok: "Sasaran & Kehadiran", label: `Total Sasaran — Balita/Apras (${labels.balitaAprasShort})`, extract: (rep) => r(rep)?.jumlah_sasaran.balita_apras_6_71_bulan },
+      { key: "datang_0_5", kelompok: "Sasaran & Kehadiran", label: `Datang — Bayi (${labels.bayiShort})`, extract: (rep) => r(rep)?.datang.bayi_0_5_bulan },
+      { key: "datang_6_71", kelompok: "Sasaran & Kehadiran", label: `Datang — Balita/Apras (${labels.balitaAprasShort})`, extract: (rep) => r(rep)?.datang.balita_apras_6_71_bulan },
+      { key: "td_0_5", kelompok: "Sasaran & Kehadiran", label: `Tidak Datang — Bayi (${labels.bayiShort})`, extract: (rep) => r(rep)?.tidak_datang.bayi_0_5_bulan },
+      { key: "td_6_71", kelompok: "Sasaran & Kehadiran", label: `Tidak Datang — Balita/Apras (${labels.balitaAprasShort})`, extract: (rep) => r(rep)?.tidak_datang.balita_apras_6_71_bulan },
       { key: "ceklis_lengkap", kelompok: "Pemeriksaan & Pemantauan", label: "Ceklis Perkembangan — Lengkap", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.balita_dengan_ceklis_perkembangan.lengkap },
       { key: "ceklis_tidak", kelompok: "Pemeriksaan & Pemantauan", label: "Ceklis Perkembangan — Tidak Lengkap", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.balita_dengan_ceklis_perkembangan.tidak_lengkap },
       { key: "bb_naik", kelompok: "Pemeriksaan & Pemantauan", label: "BB/U — Naik (N)", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.bb_usia_0_5_tahun.naik_n },
@@ -252,16 +261,16 @@ function getIndicatorsForOutput(outputId: string): RekapIndicatorDef[] {
       { key: "lila_normal", kelompok: "Pemeriksaan & Pemantauan", label: "LiLA — Normal", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.lingkar_lengan_atas.normal },
       { key: "lila_kurang", kelompok: "Pemeriksaan & Pemantauan", label: "LiLA — Gizi Kurang / Buruk", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.lingkar_lengan_atas.gizi_kurang_buruk },
       { key: "tbc", kelompok: "Pemeriksaan & Pemantauan", label: "Bergejala TBC (≥ 2 gejala)", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemantauan_pemeriksaan.bergejala_tbc.memenuhi_2_gejala },
-      { key: "asi", kelompok: "Intervensi & Layanan", label: "ASI Eksklusif (0–5 bln)", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.asi_eksklusif_0_5_bulan },
-      { key: "mp_asi", kelompok: "Intervensi & Layanan", label: "MP-ASI Sesuai (6–71 bln)", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.mp_asi_6_71_bulan_sesuai },
+      { key: "asi", kelompok: "Intervensi & Layanan", label: `ASI Eksklusif (0–${labels.aprasMaxBulan} bln)`, extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.asi_eksklusif_0_5_bulan },
+      { key: "mp_asi", kelompok: "Intervensi & Layanan", label: `MP-ASI Sesuai (0–${labels.aprasMaxBulan} bln)`, extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.mp_asi_6_71_bulan_sesuai },
       { key: "imunisasi", kelompok: "Intervensi & Layanan", label: "Mendapat Imunisasi", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.imunisasi },
       { key: "vit_a", kelompok: "Intervensi & Layanan", label: "Mendapat Vitamin A", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.vitamin_a },
       { key: "obat_cacing", kelompok: "Intervensi & Layanan", label: "Mendapat Obat Cacing", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.obat_cacing },
       { key: "mt_lokal", kelompok: "Intervensi & Layanan", label: "Mendapat MT Pangan Lokal", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.mt_pangan_lokal },
       { key: "edukasi", kelompok: "Edukasi & Rujukan", label: "Mendapatkan Edukasi", extract: (rep) => r(rep)?.jumlah_bayi_balita_mendapat.jumlah_sasaran_mendapatkan_edukasi },
       { key: "sakit", kelompok: "Edukasi & Rujukan", label: "Jumlah Balita Sakit", extract: (rep) => r(rep)?.jumlah_balita_sakit },
-      { key: "rujuk_0_5", kelompok: "Edukasi & Rujukan", label: "Dirujuk — Bayi (0–5 bln)", extract: (rep) => r(rep)?.jumlah_sasaran_dirujuk.bayi_0_5_bulan },
-      { key: "rujuk_6_71", kelompok: "Edukasi & Rujukan", label: "Dirujuk — Balita/Apras (6 bln–6 thn)", extract: (rep) => r(rep)?.jumlah_sasaran_dirujuk.balita_apras_6_bulan_6_tahun },
+      { key: "rujuk_0_5", kelompok: "Edukasi & Rujukan", label: `Dirujuk — Bayi (${labels.bayiShort})`, extract: (rep) => r(rep)?.jumlah_sasaran_dirujuk.bayi_0_5_bulan },
+      { key: "rujuk_6_71", kelompok: "Edukasi & Rujukan", label: `Dirujuk — Balita/Apras (${labels.balitaAprasShort})`, extract: (rep) => r(rep)?.jumlah_sasaran_dirujuk.balita_apras_6_bulan_6_tahun },
     ];
   }
 
@@ -269,12 +278,12 @@ function getIndicatorsForOutput(outputId: string): RekapIndicatorDef[] {
     const r = (rep: Extract<HasilEngineLaporan, { snapshot_tersedia: true }>): RekapitulasiAnakRemaja | undefined =>
       rep.rekapitulasi_anak_remaja;
     return [
-      { key: "sasaran_6_9", kelompok: "Sasaran & Kehadiran", label: "Total Sasaran — Usia 6–9 thn", extract: (rep) => r(rep)?.jumlah_sasaran.usia_6_9_tahun },
-      { key: "sasaran_10_17", kelompok: "Sasaran & Kehadiran", label: "Total Sasaran — Usia 10–17 thn", extract: (rep) => r(rep)?.jumlah_sasaran.usia_10_17_tahun },
-      { key: "datang_6_9", kelompok: "Sasaran & Kehadiran", label: "Datang — Usia 6–9 thn", extract: (rep) => r(rep)?.jumlah_sasaran.datang.usia_6_9_tahun },
-      { key: "datang_10_17", kelompok: "Sasaran & Kehadiran", label: "Datang — Usia 10–17 thn", extract: (rep) => r(rep)?.jumlah_sasaran.datang.usia_10_17_tahun },
-      { key: "td_6_9", kelompok: "Sasaran & Kehadiran", label: "Tidak Datang — Usia 6–9 thn", extract: (rep) => r(rep)?.jumlah_sasaran.tidak_datang.usia_6_9_tahun },
-      { key: "td_10_17", kelompok: "Sasaran & Kehadiran", label: "Tidak Datang — Usia 10–17 thn", extract: (rep) => r(rep)?.jumlah_sasaran.tidak_datang.usia_10_17_tahun },
+      { key: "sasaran_6_9", kelompok: "Sasaran & Kehadiran", label: `Total Sasaran — Usia ${labels.anakShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.usia_6_9_tahun },
+      { key: "sasaran_10_17", kelompok: "Sasaran & Kehadiran", label: `Total Sasaran — Usia ${labels.remajaShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.usia_10_17_tahun },
+      { key: "datang_6_9", kelompok: "Sasaran & Kehadiran", label: `Datang — Usia ${labels.anakShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.datang.usia_6_9_tahun },
+      { key: "datang_10_17", kelompok: "Sasaran & Kehadiran", label: `Datang — Usia ${labels.remajaShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.datang.usia_10_17_tahun },
+      { key: "td_6_9", kelompok: "Sasaran & Kehadiran", label: `Tidak Datang — Usia ${labels.anakShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.tidak_datang.usia_6_9_tahun },
+      { key: "td_10_17", kelompok: "Sasaran & Kehadiran", label: `Tidak Datang — Usia ${labels.remajaShort}`, extract: (rep) => r(rep)?.jumlah_sasaran.tidak_datang.usia_10_17_tahun },
       { key: "imt_sk", kelompok: "IMT & Pengukuran", label: "IMT — Sangat Kurus", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemeriksaan.imt.sangat_kurus },
       { key: "imt_k", kelompok: "IMT & Pengukuran", label: "IMT — Kurus", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemeriksaan.imt.kurus },
       { key: "imt_n", kelompok: "IMT & Pengukuran", label: "IMT — Normal", extract: (rep) => r(rep)?.hasil_penimbangan_pengukuran_pemeriksaan.imt.normal },
@@ -399,16 +408,27 @@ export interface LaporanContainerProps {
   title?: string;
   initialYears?: number[];
   initialCurrentYear?: number;
+  initialAturanStatusUsia?: AturanStatusUsiaItem[];
 }
 
 export function LaporanContainer({
   title = "Laporan",
   initialYears,
   initialCurrentYear,
+  initialAturanStatusUsia,
 }: LaporanContainerProps) {
   const fallbackYear = initialCurrentYear ?? new Date().getFullYear();
   const normalizedInitialYears =
     initialYears && initialYears.length > 0 ? initialYears : [fallbackYear];
+
+  // ── Aturan Status Usia Dinamis ──
+  const [aturanStatusUsia, setAturanStatusUsia] = useState<
+    AturanStatusUsiaItem[] | undefined
+  >(initialAturanStatusUsia);
+  const sasaranLaporanOptions = useMemo(
+    () => getSasaranLaporanOptions(aturanStatusUsia),
+    [aturanStatusUsia],
+  );
 
   // ── Filter States ──
   const [jenisFile, setJenisFile] = useState<JenisLaporan>("Tabel_Rekapitulasi");
@@ -635,8 +655,18 @@ export function LaporanContainer({
             );
           }
 
-          const repData = await readJsonSafely<HasilEngineLaporan>(repRes);
+          const repData = await readJsonSafely<
+            HasilEngineLaporan & { aturan_status_usia?: AturanStatusUsiaItem[] }
+          >(repRes);
           if (controller.signal.aborted) return;
+
+          if (
+            repData &&
+            Array.isArray(repData.aturan_status_usia) &&
+            repData.aturan_status_usia.length === 7
+          ) {
+            setAturanStatusUsia(repData.aturan_status_usia);
+          }
 
           if (repData && repData.snapshot_tersedia === false) {
             setIsSnapshotAvailable(false);
@@ -678,8 +708,18 @@ export function LaporanContainer({
             );
           }
 
-          const repData = await readJsonSafely<HasilEngineLaporanTahunan>(repRes);
+          const repData = await readJsonSafely<
+            HasilEngineLaporanTahunan & { aturan_status_usia?: AturanStatusUsiaItem[] }
+          >(repRes);
           if (controller.signal.aborted) return;
+
+          if (
+            repData &&
+            Array.isArray(repData.aturan_status_usia) &&
+            repData.aturan_status_usia.length === 7
+          ) {
+            setAturanStatusUsia(repData.aturan_status_usia);
+          }
 
           setYearlyReport(repData);
           setIsOnline(true);
@@ -1094,8 +1134,8 @@ export function LaporanContainer({
 
   // ── Indikator Rekapitulasi ──
   const indicators = useMemo(
-    () => getIndicatorsForOutput(selectedSasaran.id),
-    [selectedSasaran.id],
+    () => getIndicatorsForOutput(selectedSasaran.id, aturanStatusUsia),
+    [selectedSasaran.id, aturanStatusUsia],
   );
 
   // ── Baris Data Register dengan Pencarian Lokal ──
@@ -1303,7 +1343,7 @@ export function LaporanContainer({
           role="radiogroup"
           aria-label="Pilih grup sasaran laporan"
         >
-          {SASARAN_LAPORAN_OPTIONS.map((opt) => {
+          {sasaranLaporanOptions.map((opt) => {
             const isSelected = selectedSasaran.id === opt.id;
             const IconComponent = opt.icon;
             return (

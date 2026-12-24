@@ -11,6 +11,7 @@ import {
 
 import prisma from "@/lib/prisma";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
+import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import {
   ALL_SASARAN_K2,
   ALL_SASARAN_K3,
@@ -421,11 +422,13 @@ async function getCurrentWargaCategory(tx: QueueDbClient, wargaId: number): Prom
           ? "Ibu Menyusui"
           : (warga.status_medis as string | null);
 
+  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx as Prisma.TransactionClient });
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     statusMedisLabel,
     jenisKelaminLabel,
+    aturanAktif,
   );
 
   return {
@@ -433,7 +436,7 @@ async function getCurrentWargaCategory(tx: QueueDbClient, wargaId: number): Prom
     rtRw: warga.rt_rw,
     sasaranIndividu: derived.sasaran_individu,
     nama: warga.nama,
-    statusUsia: hitungStatusUsia(derived.usia_bulan, derived.usia),
+    statusUsia: hitungStatusUsia(derived.usia_bulan, derived.usia, aturanAktif),
     statusMedis: statusMedisLabel,
   };
 }
@@ -2034,18 +2037,20 @@ export async function getQueueScreeningContext(
       ? "Perempuan"
       : "Laki-laki";
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
     normalizedStatusMedis,
     normalizedJenisKelamin,
+    aturanAktif,
   );
   const forms = getFormYangDiizinkanUntukMeja(
     desk,
     {
       usia: derived.usia,
       jenis_kelamin: normalizedJenisKelamin,
-      status_usia: hitungStatusUsia(derived.usia_bulan, derived.usia),
+      status_usia: hitungStatusUsia(derived.usia_bulan, derived.usia, aturanAktif),
       sasaran_individu: derived.sasaran_individu,
       status_medis: normalizedStatusMedis,
     },
@@ -2676,6 +2681,8 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
     },
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
+
   return queues
     .map((queue) => {
       const rp = queue.riwayat_pendaftaran;
@@ -2696,8 +2703,9 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
           mw.tanggal_meninggal,
           statusMedis,
           mw.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : "Laki-laki",
+          aturanAktif,
         );
-        statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia);
+        statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia, aturanAktif);
       }
 
       const waktuDaftar = rp?.waktu_daftar ?? new Date();
@@ -2858,6 +2866,8 @@ export async function getRegistrationArchiveQueues(options?: {
     },
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
+
   return records.map((rp) => {
     const mw = rp.master_warga;
     let statusUsia: string | null = null;
@@ -2876,8 +2886,9 @@ export async function getRegistrationArchiveQueues(options?: {
         mw.tanggal_meninggal,
         statusMedis,
         mw.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : "Laki-laki",
+        aturanAktif,
       );
-      statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia);
+      statusUsia = hitungStatusUsia(derived.usia_bulan, derived.usia, aturanAktif);
     }
 
     const dt = formatStrukDateTime(rp.waktu_daftar);

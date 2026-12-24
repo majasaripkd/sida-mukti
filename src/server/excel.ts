@@ -49,6 +49,10 @@ import {
   type RingkasanRegisterBulanan,
   isSemuaRw,
 } from "./laporan";
+import {
+  buildStatusUsiaLabels,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 
 // ─── §8.1 — Mapping Nama Bulan Bahasa Indonesia ─────────────────────────────
 
@@ -796,7 +800,14 @@ export function getTreeRekapitulasiIbuHamilNifasMenyusui(): KolomTree<Rekapitula
 /**
  * §9.3 — Kolom Rekapitulasi Bayi/Balita/Apras
  */
-export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayiBalitaApras>[] {
+export function getTreeRekapitulasiBayiBalitaApras(
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): KolomTree<RekapitulasiBayiBalitaApras>[] {
+  const labels = buildStatusUsiaLabels(aturan);
+  const bayiHeaderAscii = `Bayi (${labels.bayiAscii})`;
+  const bayiHeaderLong = `Bayi (${labels.bayiLong})`;
+  const balitaAprasHeaderAscii = `Balita & Apras (${labels.balitaAprasAscii})`;
+
   return [
     {
       header: "Bulan dan Tahun",
@@ -808,13 +819,13 @@ export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayi
       header: "Jumlah Sasaran",
       children: [
         {
-          header: "Bayi (0-11 bulan)",
+          header: bayiHeaderAscii,
           width: 16,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.bayi_0_5_bulan, m, "numerik"),
         },
         {
-          header: "Balita & Apras (12-71 bulan)",
+          header: balitaAprasHeaderAscii,
           width: 20,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.balita_apras_6_71_bulan, m, "numerik"),
@@ -825,13 +836,13 @@ export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayi
       header: "Datang",
       children: [
         {
-          header: "Bayi (0-11 bulan)",
+          header: bayiHeaderAscii,
           width: 16,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.datang.bayi_0_5_bulan, m, "numerik"),
         },
         {
-          header: "Balita & Apras (12-71 bulan)",
+          header: balitaAprasHeaderAscii,
           width: 20,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.datang.balita_apras_6_71_bulan, m, "numerik"),
@@ -842,13 +853,13 @@ export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayi
       header: "Tidak Datang",
       children: [
         {
-          header: "Bayi (0-11 bulan)",
+          header: bayiHeaderAscii,
           width: 16,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.tidak_datang.bayi_0_5_bulan, m, "numerik"),
         },
         {
-          header: "Balita & Apras (12-71 bulan)",
+          header: balitaAprasHeaderAscii,
           width: 20,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.tidak_datang.balita_apras_6_71_bulan, m, "numerik"),
@@ -1042,13 +1053,13 @@ export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayi
       header: "Jumlah sasaran dirujuk",
       children: [
         {
-          header: "Bayi (0–11 bulan)",
+          header: bayiHeaderLong,
           width: 16,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran_dirujuk.bayi_0_5_bulan, m, "numerik"),
         },
         {
-          header: "Balita & Apras (12-71 bulan)",
+          header: balitaAprasHeaderAscii,
           width: 20,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran_dirujuk.balita_apras_6_bulan_6_tahun, m, "numerik"),
@@ -1061,7 +1072,13 @@ export function getTreeRekapitulasiBayiBalitaApras(): KolomTree<RekapitulasiBayi
 /**
  * §9.4 — Kolom Rekapitulasi Anak/Remaja
  */
-export function getTreeRekapitulasiAnakRemaja(): KolomTree<RekapitulasiAnakRemaja>[] {
+export function getTreeRekapitulasiAnakRemaja(
+  aturan?: readonly AturanStatusUsiaItem[] | null,
+): KolomTree<RekapitulasiAnakRemaja>[] {
+  const labels = buildStatusUsiaLabels(aturan);
+  const anakHeader = `Anak (${labels.anakTitleRange})`;
+  const remajaHeader = `Remaja (${labels.remajaTitleRange})`;
+
   return [
     {
       header: "Bulan dan Tahun",
@@ -1073,13 +1090,13 @@ export function getTreeRekapitulasiAnakRemaja(): KolomTree<RekapitulasiAnakRemaj
       header: "Jumlah Sasaran",
       children: [
         {
-          header: "Anak (6 - 9 Tahun)",
+          header: anakHeader,
           width: 12,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.usia_6_9_tahun, m, "numerik"),
         },
         {
-          header: "Remaja (10 - 17 Tahun)",
+          header: remajaHeader,
           width: 14,
           align: "center",
           getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.usia_10_17_tahun, m, "numerik"),
@@ -1088,13 +1105,13 @@ export function getTreeRekapitulasiAnakRemaja(): KolomTree<RekapitulasiAnakRemaj
           header: "Datang",
           children: [
             {
-              header: "Anak (6 - 9 Tahun)",
+              header: anakHeader,
               width: 12,
               align: "center",
               getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.datang.usia_6_9_tahun, m, "numerik"),
             },
             {
-              header: "Remaja (10 - 17 Tahun)",
+              header: remajaHeader,
               width: 14,
               align: "center",
               getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.datang.usia_10_17_tahun, m, "numerik"),
@@ -1105,13 +1122,13 @@ export function getTreeRekapitulasiAnakRemaja(): KolomTree<RekapitulasiAnakRemaj
           header: "Tidak Datang",
           children: [
             {
-              header: "Anak (6 - 9 Tahun)",
+              header: anakHeader,
               width: 12,
               align: "center",
               getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.tidak_datang.usia_6_9_tahun, m, "numerik"),
             },
             {
-              header: "Remaja (10 - 17 Tahun)",
+              header: remajaHeader,
               width: 14,
               align: "center",
               getValue: (r, m) => resolveCellValue(r.jumlah_sasaran.tidak_datang.usia_10_17_tahun, m, "numerik"),
@@ -1888,6 +1905,7 @@ export interface GenerateExcelOptions {
   rw: string;
   tahun: number;
   bulan?: number; // jika ekspor bulanan tunggal
+  aturan?: readonly AturanStatusUsiaItem[] | null;
 }
 
 export async function generateExcelWorkbook(
@@ -1941,10 +1959,10 @@ async function renderWorksheetRekapitulasi(
       tree = getTreeRekapitulasiIbuHamilNifasMenyusui();
       break;
     case NAMA_OUTPUT_LAPORAN.BAYI_BALITA_APRAS:
-      tree = getTreeRekapitulasiBayiBalitaApras();
+      tree = getTreeRekapitulasiBayiBalitaApras(options.aturan);
       break;
     case NAMA_OUTPUT_LAPORAN.ANAK_REMAJA:
-      tree = getTreeRekapitulasiAnakRemaja();
+      tree = getTreeRekapitulasiAnakRemaja(options.aturan);
       break;
     case NAMA_OUTPUT_LAPORAN.DEWASA_LANSIA:
       tree = getTreeRekapitulasiDewasaLansia();

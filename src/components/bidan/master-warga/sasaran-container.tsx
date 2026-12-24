@@ -23,10 +23,11 @@ import { DownloadSasaranModal } from "./download-sasaran-modal";
 import {
   DOMISILI_FILTER_OPTIONS,
   RW_OPTIONS,
-  SASARAN_OPTIONS,
+  getSasaranOptions,
   STATUS_KEAKTIFAN_OPTIONS,
   SORT_OPTIONS,
 } from "./area-pengelolaan";
+import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
   deduplicateWarga,
   POLLING_INTERVAL_ACTIVE_MS,
@@ -47,14 +48,21 @@ import type {
 interface SasaranContainerProps {
   initialSasaran: HasilJumlahSasaranIndividu;
   initialWargaResult: PaginatedWargaResult;
+  initialAturanStatusUsia?: AturanStatusUsiaItem[];
   title?: string;
 }
 
 export function SasaranContainer({
   initialSasaran,
   initialWargaResult,
+  initialAturanStatusUsia,
   title = "Sasaran",
 }: SasaranContainerProps) {
+  // ─── Aturan Status Usia Dinamis ───
+  const [aturanStatusUsia, setAturanStatusUsia] = useState<
+    AturanStatusUsiaItem[] | undefined
+  >(initialAturanStatusUsia);
+
   // ─── Filter States ───
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [rw, setRw] = useState<string>("");
@@ -218,6 +226,9 @@ export function SasaranContainer({
 
       if (json.success && json.data) {
         setSasaranData(json.data);
+      }
+      if (Array.isArray(json.aturan_status_usia) && json.aturan_status_usia.length === 7) {
+        setAturanStatusUsia(json.aturan_status_usia);
       }
 
       setIsOnline(true);
@@ -386,8 +397,9 @@ export function SasaranContainer({
   const selectedRwLabel =
     RW_OPTIONS.find((opt) => opt.value === rw)?.label ||
     (rw ? `RW ${rw}` : "Semua RW");
+  const sasaranOptions = getSasaranOptions(aturanStatusUsia);
   const selectedSasaranLabel =
-    SASARAN_OPTIONS.find((opt) => opt.value === sasaran)?.label ||
+    sasaranOptions.find((opt) => opt.value === sasaran)?.label ||
     "Semua Sasaran";
   const selectedStatusKeaktifanLabel =
     STATUS_KEAKTIFAN_OPTIONS.find((opt) => opt.value === statusKeaktifan)
@@ -417,6 +429,7 @@ export function SasaranContainer({
           total={sasaranData.total}
           selectedSasaran={sasaran}
           onSelectSasaran={(s) => setSasaran(s || "")}
+          aturanStatusUsia={aturanStatusUsia}
         />
 
         {/* ── 2. Bar Kontrol Pencarian, Download Sasaran & 5 Filter ── */}
@@ -595,7 +608,7 @@ export function SasaranContainer({
                   }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
                 >
-                  {SASARAN_OPTIONS.map((opt) => (
+                  {sasaranOptions.map((opt) => (
                     <option
                       key={opt.value}
                       value={opt.value}
@@ -734,6 +747,7 @@ export function SasaranContainer({
         <DownloadSasaranModal
           isOpen={isDownloadSasaranModalOpen}
           onClose={() => setIsDownloadSasaranModalOpen(false)}
+          aturanStatusUsia={aturanStatusUsia}
         />
       </div>
     </MenuPage>

@@ -10,6 +10,7 @@ import {
   Users,
   UserX,
   Database,
+  SlidersHorizontal,
   HeartPulse,
   Target,
   ClipboardList,
@@ -48,6 +49,12 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Data Warga",
         description: "Kelola seluruh data warga dan impor data",
         icon: Database,
+      },
+      {
+        href: "/bidan/master-warga/status-usia",
+        label: "Status Usia",
+        description: "Atur rentang usia 7 sasaran berbasis usia dan riwayat perubahan",
+        icon: SlidersHorizontal,
       },
       {
         href: "/bidan/master-warga/status-medis",

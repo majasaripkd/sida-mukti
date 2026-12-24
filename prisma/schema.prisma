@@ -251,6 +251,45 @@ model riwayat_status_medis {
   @@map("riwayat_status_medis")
 }
 
+// ─── aturan_status_usia ───────────────────────────────────────────────────────
+//
+// Tabel konfigurasi dinamis rentang usia untuk 7 sasaran berbasis usia:
+// Bayi, Balita, Apras, Anak, Remaja, Dewasa, Lansia.
+// Bersifat aditif tanpa menambah kolom usia/usia_bulan/sasaran_individu ke master_warga.
+model aturan_status_usia {
+  id            Int      @id @default(autoincrement())
+  kode          String   @unique @db.VarChar(20)
+  urutan        Int      @unique @db.SmallInt
+  nama          String   @db.VarChar(50)
+  satuan        String   @db.VarChar(10)
+  batas_bawah   Int      @db.SmallInt
+  batas_atas    Int?     @db.SmallInt
+  kelompok_form String   @db.VarChar(30)
+  kluster       String   @db.VarChar(5)
+  updated_at    DateTime @updatedAt
+  updated_by    String?  @db.VarChar(100)
+
+  @@map("aturan_status_usia")
+}
+
+// ─── riwayat_aturan_status_usia ───────────────────────────────────────────────
+//
+// Tabel audit log perubahan konfigurasi aturan rentang usia (non-destructive additive table).
+// Mengikuti pola pencatatan riwayat_status_medis.
+model riwayat_aturan_status_usia {
+  id                   Int      @id @default(autoincrement())
+  aturan_snapshot_lama Json     @db.JsonB
+  aturan_snapshot_baru Json     @db.JsonB
+  ringkasan_perubahan  String   @db.Text
+  jumlah_warga_dampak  Int      @default(0)
+  diubah_oleh_modul    String   @db.VarChar(50)
+  nama_aktor_snapshot  String   @db.VarChar(100)
+  diperbarui_pada      DateTime @default(now())
+
+  @@index([diperbarui_pada(sort: Desc)])
+  @@map("riwayat_aturan_status_usia")
+}
+
 // Current operational queue state. Historical/report snapshots deliberately
 // do not reference this table, so synchronisation cannot rewrite a period
 // snapshot after it has been established.

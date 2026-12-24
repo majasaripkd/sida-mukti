@@ -10,6 +10,7 @@ import {
   Users,
   UserX,
   Database,
+  HeartPulse,
   Target,
   ClipboardList,
   FileSpreadsheet,
@@ -47,6 +48,12 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Data Warga",
         description: "Kelola seluruh data warga dan impor data",
         icon: Database,
+      },
+      {
+        href: "/bidan/master-warga/status-medis",
+        label: "Status Medis",
+        description: "Kelola status medis khusus warga perempuan dan riwayat perubahan",
+        icon: HeartPulse,
       },
       {
         href: "/bidan/master-warga/sasaran",

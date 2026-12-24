@@ -563,7 +563,12 @@ export async function updateStatusMedisAction(
   }
 
   try {
-    const updated = await updateStatusMedis(id, parsed.data);
+    // Identitas aktor pengubah wajib ditentukan dari sesi server (bukan client)
+    const actorModule =
+      session.user.module === "Bidan" ? "Bidan" : "Meja Pendaftaran";
+    const updated = await updateStatusMedis(id, parsed.data, {
+      actorModule,
+    });
     return {
       success: true,
       data: updated,

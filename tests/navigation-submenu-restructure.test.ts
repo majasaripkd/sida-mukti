@@ -164,6 +164,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     const pages: Array<[string, string[]]> = [
       ["src/app/bidan/master-warga/warga-belum-skrining/page.tsx", ["WargaBelumSkriningContainer"]],
       ["src/app/bidan/master-warga/data-warga/page.tsx", ["MasterWargaContainer", 'title="Data Warga"']],
+      ["src/app/bidan/master-warga/status-medis/page.tsx", ["StatusMedisContainer", 'title="Status Medis"', "listStatusMedisWargaPaginated"]],
       ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Sasaran"', "getJumlahSasaranIndividu"]],
       ["src/app/bidan/master-warga/laporan/page.tsx", ["LaporanContainer", 'title="Laporan"', "force-dynamic", "revalidate = 0"]],
       ["src/app/bidan/layanan/layanan-kesehatan/page.tsx", ['title="Layanan Kesehatan"', 'activeTab="layanan-kesehatan"', "hideTabBar"]],
@@ -202,11 +203,17 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
         bidanLayout.indexOf('label: "Data Warga"'),
       "Warga Belum Skrining wajib berada di urutan pertama di bawah Master Warga"
     );
-    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/sasaran"'));
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/status-medis"'));
     assert.ok(
       bidanLayout.indexOf('label: "Data Warga"') <
+        bidanLayout.indexOf('label: "Status Medis"'),
+      "Submenu Status Medis wajib berada tepat di bawah Data Warga"
+    );
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/sasaran"'));
+    assert.ok(
+      bidanLayout.indexOf('label: "Status Medis"') <
         bidanLayout.indexOf('label: "Sasaran"'),
-      "Submenu Sasaran wajib berada tepat di bawah Data Warga"
+      "Submenu Sasaran wajib berada tepat di bawah Status Medis"
     );
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/hasil-skrining"'));
     assert.ok(

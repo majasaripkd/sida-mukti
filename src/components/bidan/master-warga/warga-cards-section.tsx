@@ -962,16 +962,6 @@ export function WargaCardsSection({
                 />
               </div>
             </div>
-
-            {/* Status Medis (§9.1: Bidan tidak diperbolehkan mengubah status_medis) */}
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-500">
-              <span className="font-semibold text-gray-700">
-                Status Medis: {editingWarga.status_medis ?? "None (Status Usia)"}
-              </span>
-              <p className="mt-0.5 text-gray-400">
-                Field status medis hanya dikelola oleh Kader di Meja Pendaftaran
-              </p>
-            </div>
           </div>
         </ActionEditModal>
       )}

@@ -227,8 +227,28 @@ model master_warga {
   riwayat_pendaftaran      riwayat_pendaftaran[]
   alokasi_nomor_antrean    alokasi_nomor_antrean[]
   snapshot_sasaran_bulanan snapshot_sasaran_bulanan[]
+  riwayat_status_medis     riwayat_status_medis[]
 
   @@map("master_warga")
+}
+
+// ─── riwayat_status_medis ─────────────────────────────────────────────────────
+//
+// Tabel riwayat perubahan status medis per warga (non-destructive additive table).
+// Hanya merekam perubahan sejak fitur submenu Status Medis diaktifkan.
+model riwayat_status_medis {
+  id                  Int           @id @default(autoincrement())
+  warga_id            Int
+  status_medis_lama   status_medis?
+  status_medis_baru   status_medis?
+  diubah_oleh_modul   String        @db.VarChar(50)
+  nama_aktor_snapshot String        @db.VarChar(100)
+  diperbarui_pada     DateTime      @default(now())
+
+  master_warga master_warga @relation(fields: [warga_id], references: [id], onDelete: Cascade)
+
+  @@index([warga_id, diperbarui_pada(sort: Desc)])
+  @@map("riwayat_status_medis")
 }
 
 // Current operational queue state. Historical/report snapshots deliberately

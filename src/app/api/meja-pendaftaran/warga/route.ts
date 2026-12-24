@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { listWargaPaginated, createWarga, checkNikUniqueness } from "@/server/warga";
+import {
+  listWargaPaginated,
+  createWarga,
+  checkNikUniqueness,
+  getWargaById,
+} from "@/server/warga";
 import { createWargaMejaPendaftaranSchema } from "@/lib/validations/schema";
 import { requireRegistrationDesk } from "@/app/api/_authorization";
 import { ZodError } from "zod";
@@ -27,6 +32,30 @@ export async function GET(request: NextRequest) {
 
   try {
     const searchParams = request.nextUrl.searchParams;
+    const idParam = searchParams.get("id");
+    if (idParam !== null) {
+      const wargaId = Number(idParam);
+      if (!Number.isSafeInteger(wargaId) || wargaId <= 0) {
+        return NextResponse.json(
+          { success: false, error: "ID warga tidak valid." },
+          { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+        );
+      }
+
+      try {
+        const warga = await getWargaById(wargaId);
+        return NextResponse.json(
+          { success: true, data: warga },
+          { headers: { "Cache-Control": "no-store, max-age=0" } },
+        );
+      } catch {
+        return NextResponse.json(
+          { success: false, error: "Data warga tidak ditemukan." },
+          { status: 404, headers: { "Cache-Control": "no-store, max-age=0" } },
+        );
+      }
+    }
+
     const q = searchParams.get("q") || undefined;
     const offset = parseInt(searchParams.get("offset") || "0", 10);
     const limit = parseInt(searchParams.get("limit") || "16", 10);

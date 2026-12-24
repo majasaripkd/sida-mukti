@@ -4,7 +4,6 @@ import { ZodError } from "zod";
 import { requireRegistrationDesk } from "@/app/api/_authorization";
 import { resolveEligibilityWarga } from "@/server/skrining";
 import { updateStatusMedis } from "@/server/warga";
-import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { STATUS_MEDIS_VALUES } from "@/lib/validations/warga";
 import { z } from "@/lib/validations/schema";
 
@@ -40,16 +39,11 @@ export async function PATCH(
   try {
     const body: unknown = await request.json();
     const payload = payloadSchema.parse(body);
-    const warga = await updateStatusMedis(id, payload);
-    const eligibility = resolveEligibilityWarga(warga);
-
-    await recordLogAktivitas({
-      kategori_aktivitas: "Data Warga",
-      jenis_ikon_status: "Warning",
-      nama_aktor_snapshot: "Petugas Meja Pendaftaran",
-      jabatan_aktor_snapshot: "Meja Pendaftaran",
-      deskripsi_aktivitas: `Mengubah Status Medis warga ${warga.nama} menjadi ${warga.status_medis ?? "Tidak Ada"}`,
+    // Log aktivitas dicatat satu kali secara terpusat di lapisan updateStatusMedis()
+    const warga = await updateStatusMedis(id, payload, {
+      actorModule: "Meja Pendaftaran",
     });
+    const eligibility = resolveEligibilityWarga(warga);
 
     return NextResponse.json({
       warga: {

@@ -71,6 +71,19 @@ export function PendaftaranContainer({
   const [debouncedQuery, setDebouncedQuery] = useState<string>("");
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Refs untuk sinkronisasi real-time adaptif & pencegahan race condition Konfirmasi Identitas
+  const debouncedQueryRef = useRef<string>("");
+  const wargaCountRef = useRef<number>(initialWargaResult.warga.length);
+  const isTabVisibleRef = useRef<boolean>(true);
+  const lastUserActivityRef = useRef<number>(Date.now());
+  const retryCountRef = useRef<number>(0);
+  const backoffDelayRef = useRef<number>(2000);
+  const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const konfirmasiAbortRef = useRef<AbortController | null>(null);
+  const konfirmasiFetchSeqRef = useRef<number>(0);
+  const isKonfirmasiOpenRef = useRef<boolean>(false);
+
   // Modal states
   const [isTambahModalOpen, setIsTambahModalOpen] = useState<boolean>(false);
   const [konfirmasiWarga, setKonfirmasiWarga] =
@@ -159,6 +172,19 @@ export function PendaftaranContainer({
     };
   }, []);
 
+  // Sinkronisasi ref untuk polling latar belakang & status modal konfirmasi
+  useEffect(() => {
+    debouncedQueryRef.current = debouncedQuery;
+  }, [debouncedQuery]);
+
+  useEffect(() => {
+    wargaCountRef.current = wargaList.length;
+  }, [wargaList.length]);
+
+  useEffect(() => {
+    isKonfirmasiOpenRef.current = konfirmasiWarga !== null;
+  }, [konfirmasiWarga]);
+
   // Fetch data saat debounced query berubah
   useEffect(() => {
     let isCancelled = false;
@@ -177,6 +203,7 @@ export function PendaftaranContainer({
         const res = await fetchClient(
           `/api/meja-pendaftaran/warga?${params.toString()}`,
           {
+            cache: "no-store",
             retries: 1,
             timeoutMs: 10_000,
             signal: controller.signal,
@@ -188,6 +215,7 @@ export function PendaftaranContainer({
 
         if (!isCancelled && !controller.signal.aborted && json.success) {
           setWargaList(json.data);
+          wargaCountRef.current = json.data.length;
           setTotal(json.total);
           setHasMore(json.hasMore);
         }
@@ -208,6 +236,197 @@ export function PendaftaranContainer({
       safeAbortController(controller);
     };
   }, [debouncedQuery]);
+
+  // Polling adaptif ringan untuk daftar warga agar perubahan status medis dari Bidan
+  // langsung tersinkron otomatis (berhenti saat tab tersembunyi & resinkron saat aktif/online).
+  useEffect(() => {
+    let isMounted = true;
+    const ACTIVE_POLL_MS = 15000;
+    const IDLE_POLL_MS = 60000;
+    const IDLE_THRESHOLD_MS = 60000;
+    const MAX_BACKOFF = 30000;
+
+    const refreshWargaListBackground = async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+      if (isKonfirmasiOpenRef.current) {
+        // Jangan menimpa state warga saat petugas sedang membuka pop-up Konfirmasi Identitas
+        return;
+      }
+
+      safeAbortController(pollAbortRef.current);
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
+      try {
+        const params = new URLSearchParams();
+        const activeQuery = debouncedQueryRef.current;
+        if (activeQuery) {
+          params.set("q", activeQuery);
+        }
+        params.set("offset", "0");
+        params.set("limit", String(Math.min(200, Math.max(16, wargaCountRef.current))));
+
+        const res = await fetchClient(
+          `/api/meja-pendaftaran/warga?${params.toString()}`,
+          {
+            cache: "no-store",
+            retries: 0,
+            timeoutMs: 10_000,
+            signal: controller.signal,
+            errorContext: "PendaftaranContainer.backgroundSync",
+          },
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await readJsonSafely<{
+          success?: boolean;
+          data?: WargaWithDerived[];
+          total?: number;
+          hasMore?: boolean;
+        }>(res);
+
+        if (!isMounted || controller.signal.aborted) return;
+        if (json?.success && Array.isArray(json.data)) {
+          // Hanya perbarui bila query pencarian tidak berubah di tengah request
+          if (debouncedQueryRef.current === activeQuery) {
+            setWargaList(json.data);
+            wargaCountRef.current = json.data.length;
+            if (typeof json.total === "number") setTotal(json.total);
+            if (typeof json.hasMore === "boolean") setHasMore(json.hasMore);
+          }
+          retryCountRef.current = 0;
+          backoffDelayRef.current = 2000;
+        }
+      } catch (error) {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        retryCountRef.current += 1;
+        backoffDelayRef.current = Math.min(backoffDelayRef.current * 1.5, MAX_BACKOFF);
+      } finally {
+        if (pollAbortRef.current === controller) {
+          pollAbortRef.current = null;
+        }
+      }
+    };
+
+    const getNextDelay = () => {
+      if (retryCountRef.current > 0) return backoffDelayRef.current;
+      if (!isTabVisibleRef.current) return IDLE_POLL_MS;
+      const isIdle = Date.now() - lastUserActivityRef.current > IDLE_THRESHOLD_MS;
+      return isIdle ? IDLE_POLL_MS : ACTIVE_POLL_MS;
+    };
+
+    const scheduleNextPoll = (delay: number) => {
+      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+      pollTimeoutRef.current = setTimeout(async () => {
+        if (!isMounted) return;
+        if (isTabVisibleRef.current) {
+          await refreshWargaListBackground();
+        }
+        if (!isMounted) return;
+        scheduleNextPoll(getNextDelay());
+      }, delay);
+    };
+
+    scheduleNextPoll(ACTIVE_POLL_MS);
+
+    const handleOnline = () => {
+      retryCountRef.current = 0;
+      backoffDelayRef.current = 2000;
+      lastUserActivityRef.current = Date.now();
+      refreshWargaListBackground();
+      if (isMounted) scheduleNextPoll(ACTIVE_POLL_MS);
+    };
+
+    const handleVisibilityChange = () => {
+      const visible = !document.hidden;
+      isTabVisibleRef.current = visible;
+      if (visible) {
+        lastUserActivityRef.current = Date.now();
+        refreshWargaListBackground();
+        if (isMounted) scheduleNextPoll(ACTIVE_POLL_MS);
+      }
+    };
+
+    const handleActivity = () => {
+      const wasIdle = Date.now() - lastUserActivityRef.current > IDLE_THRESHOLD_MS;
+      lastUserActivityRef.current = Date.now();
+      if (wasIdle && isTabVisibleRef.current) {
+        refreshWargaListBackground();
+        if (isMounted) scheduleNextPoll(ACTIVE_POLL_MS);
+      }
+    };
+
+    const activityEvents = ["mousedown", "keydown", "scroll", "touchstart"];
+    activityEvents.forEach((ev) =>
+      window.addEventListener(ev, handleActivity, { passive: true }),
+    );
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      isMounted = false;
+      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+      safeAbortController(pollAbortRef.current);
+      safeAbortController(konfirmasiAbortRef.current);
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      activityEvents.forEach((ev) =>
+        window.removeEventListener(ev, handleActivity),
+      );
+    };
+  }, []);
+
+  // Ambil ulang data warga terbaru dari server setiap kali membuka pop-up Konfirmasi Identitas
+  const openKonfirmasiWithFreshData = useCallback(async (warga: WargaWithDerived) => {
+    const seq = ++konfirmasiFetchSeqRef.current;
+    safeAbortController(konfirmasiAbortRef.current);
+    const controller = new AbortController();
+    konfirmasiAbortRef.current = controller;
+
+    // Tampilkan modal segera menggunakan data terkini yang tersedia
+    setKonfirmasiWarga(warga);
+
+    try {
+      const res = await fetchClient(
+        `/api/meja-pendaftaran/warga?id=${encodeURIComponent(String(warga.id))}`,
+        {
+          cache: "no-store",
+          retries: 1,
+          timeoutMs: 8_000,
+          signal: controller.signal,
+          errorContext: "PendaftaranContainer.refreshKonfirmasiWarga",
+        },
+      );
+      if (!res.ok) return;
+      const json = await readJsonSafely<{
+        success?: boolean;
+        data?: WargaWithDerived;
+      }>(res);
+
+      if (
+        controller.signal.aborted ||
+        seq !== konfirmasiFetchSeqRef.current ||
+        !json?.success ||
+        !json.data
+      ) {
+        return;
+      }
+
+      const freshWarga = json.data;
+      setKonfirmasiWarga((prev) => (prev?.id === freshWarga.id ? freshWarga : prev));
+      setWargaList((prev) =>
+        prev.map((item) => (item.id === freshWarga.id ? freshWarga : item)),
+      );
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      console.warn("Gagal menyegarkan data warga Konfirmasi Identitas:", error);
+    } finally {
+      if (konfirmasiAbortRef.current === controller) {
+        konfirmasiAbortRef.current = null;
+      }
+    }
+  }, []);
 
   // Load more data untuk Infinite Scroll (_Global/03.md §13.1)
   const handleLoadMore = useCallback(async () => {
@@ -283,15 +502,15 @@ export function PendaftaranContainer({
         setDuplicateList(json.data);
         setDuplicateModalOpen(true);
       } else {
-        // Nama unik, langsung buka Konfirmasi Identitas (§6.2)
-        setKonfirmasiWarga(warga);
+        // Nama unik, langsung buka Konfirmasi Identitas dengan data terbaru dari server (§6.2)
+        void openKonfirmasiWithFreshData(warga);
       }
     } catch (error) {
       if (!isAbortError(error)) {
         console.warn("Error checking duplicate name:", error);
       }
-      // Fallback: buka modal konfirmasi identitas
-      setKonfirmasiWarga(warga);
+      // Fallback: buka modal konfirmasi identitas dan coba segarkan dari server
+      void openKonfirmasiWithFreshData(warga);
     } finally {
       setIsCheckingDuplicate(false);
     }
@@ -300,7 +519,7 @@ export function PendaftaranContainer({
   // Handler saat warga dipilih dari modal hasil pencarian ganda
   const handleSelectFromDuplicateList = (warga: WargaWithDerived) => {
     setDuplicateModalOpen(false);
-    setKonfirmasiWarga(warga);
+    void openKonfirmasiWithFreshData(warga);
   };
 
   // Handler setelah warga baru berhasil ditambahkan (§5.2)
@@ -315,6 +534,9 @@ export function PendaftaranContainer({
 
   // Handler saat data warga diperbarui (misal pembaruan status medis §8.4)
   const handleWargaUpdated = (updatedWarga: WargaWithDerived) => {
+    // Batalkan refetch pembukaan modal yang mungkin masih berjalan agar tidak menimpa hasil update terbaru
+    konfirmasiFetchSeqRef.current += 1;
+    safeAbortController(konfirmasiAbortRef.current);
     setWargaList((prev) =>
       prev.map((w) => (w.id === updatedWarga.id ? updatedWarga : w)),
     );
@@ -639,7 +861,11 @@ export function PendaftaranContainer({
       {/* Pop-up Konfirmasi Identitas (§6.2, §11.1) */}
       <KonfirmasiIdentitasModal
         isOpen={konfirmasiWarga !== null}
-        onClose={() => setKonfirmasiWarga(null)}
+        onClose={() => {
+          konfirmasiFetchSeqRef.current += 1;
+          safeAbortController(konfirmasiAbortRef.current);
+          setKonfirmasiWarga(null);
+        }}
         warga={konfirmasiWarga}
         onWargaUpdated={handleWargaUpdated}
         isProcessing={isAllocatingQueue}

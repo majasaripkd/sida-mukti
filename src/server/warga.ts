@@ -54,6 +54,7 @@ import {
 } from "@/server/snapshot";
 import { kirimNotifikasiBidan } from "@/server/notifikasi";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
+import { getOperationalDate } from "@/server/queue";
 import {
   type Prisma,
   type jenis_kelamin,
@@ -62,6 +63,7 @@ import {
   type status_medis,
   type status_keaktifan_warga,
   type domisili,
+  type status_antrean,
 } from "@prisma/client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -128,10 +130,12 @@ export interface ListWargaFilter {
   rt_rw?: string;
   rw?: string;
   domisili?: string;
+  jenis_kelamin?: string;
   status_keaktifan_warga?: string;
   sasaran_individu?: string;
   nama?: string;
   query?: string;
+  searchNamaNikOnly?: boolean;
   sort?: "a-z" | "z-a" | "baru-lama" | "lama-baru" | string;
   limit?: number;
   offset?: number;
@@ -142,6 +146,50 @@ export interface PaginatedWargaResult {
   total: number;
   hasMore: boolean;
   version: number;
+}
+
+export const ACTIVE_QUEUE_STATUSES_FOR_STATUS_MEDIS_LOCK = [
+  "MENUNGGU",
+  "DIPANGGIL",
+  "SEDANG_DIPERIKSA",
+  "DILEWATI",
+] as const;
+
+export type StatusMedisDisabledReason =
+  | "Status Meninggal"
+  | "Status Pindah"
+  | "Usia < 10 thn"
+  | "Lansia ≥ 60 thn"
+  | "Dalam Antrean";
+
+export type StatusMedisActorModule = "Bidan" | "Meja Pendaftaran";
+
+export interface UpdateStatusMedisOptions {
+  actorModule?: StatusMedisActorModule;
+  namaAktorSnapshot?: string;
+}
+
+export interface StatusMedisWargaItem extends WargaWithDerived {
+  sedang_dalam_antrean: boolean;
+  status_antrean_hari_ini: string | null;
+  status_medis_disabled_reason: StatusMedisDisabledReason | null;
+}
+
+export interface PaginatedStatusMedisResult {
+  warga: StatusMedisWargaItem[];
+  total: number;
+  hasMore: boolean;
+  version: number;
+}
+
+export interface RiwayatStatusMedisItem {
+  id: number;
+  warga_id: number;
+  status_medis_lama: string | null;
+  status_medis_baru: string | null;
+  diubah_oleh_modul: string;
+  nama_aktor_snapshot: string;
+  diperbarui_pada: string;
 }
 
 // ─── Enum Mappers ─────────────────────────────────────────────────────────────
@@ -487,13 +535,22 @@ function buildWargaWhereAndOrder(filter: ListWargaFilter) {
     rt_rw,
     rw,
     domisili,
+    jenis_kelamin: jenisKelaminFilter,
     status_keaktifan_warga: statusKeaktifan,
     nama,
     query,
+    searchNamaNikOnly = false,
     sort = "a-z",
   } = filter;
 
   const whereConditions: Record<string, unknown>[] = [];
+
+  if (jenisKelaminFilter) {
+    const mappedJk = toPrismaJenisKelamin[jenisKelaminFilter.trim()];
+    if (mappedJk) {
+      whereConditions.push({ jenis_kelamin: mappedJk });
+    }
+  }
 
   if (domisili) {
     const domUpper = domisili.trim().toUpperCase();
@@ -549,13 +606,22 @@ function buildWargaWhereAndOrder(filter: ListWargaFilter) {
   // Search condition (startsWith case-insensitive untuk nama, partial search untuk nik atau no_kk §4.1, _Global/03.md §6.1)
   const q = query?.trim() || nama?.trim();
   if (q) {
-    whereConditions.push({
-      OR: [
-        { nama: { startsWith: q, mode: "insensitive" } },
-        { nik: { contains: q } },
-        { no_kk: { contains: q } },
-      ],
-    });
+    if (searchNamaNikOnly) {
+      whereConditions.push({
+        OR: [
+          { nama: { contains: q, mode: "insensitive" } },
+          { nik: { contains: q } },
+        ],
+      });
+    } else {
+      whereConditions.push({
+        OR: [
+          { nama: { startsWith: q, mode: "insensitive" } },
+          { nik: { contains: q } },
+          { no_kk: { contains: q } },
+        ],
+      });
+    }
   }
 
   const whereClause =
@@ -1469,48 +1535,209 @@ export async function getJumlahSasaranIndividu(
 // ─── Update Status Medis ──────────────────────────────────────────────────────
 
 /**
+ * Mengambil status antrean aktif/dilewati hari ini (`tanggal_operasional` Asia/Jakarta)
+ * untuk sekumpulan warga. Status SELESAI tidak dianggap mengunci status medis.
+ */
+export async function getActiveQueueMapForWargaIds(
+  wargaIds: number[],
+  db: Pick<typeof prisma, "antrean"> | Prisma.TransactionClient = prisma,
+): Promise<Map<number, status_antrean>> {
+  const activeMap = new Map<number, status_antrean>();
+  if (wargaIds.length === 0) return activeMap;
+
+  const operationalDate = getOperationalDate();
+  const activeQueues = await db.antrean.findMany({
+    where: {
+      tanggal_operasional: operationalDate,
+      status: {
+        in: [...ACTIVE_QUEUE_STATUSES_FOR_STATUS_MEDIS_LOCK] as status_antrean[],
+      },
+      riwayat_pendaftaran: {
+        is: {
+          warga_id: { in: wargaIds },
+        },
+      },
+    },
+    select: {
+      status: true,
+      riwayat_pendaftaran: {
+        select: { warga_id: true },
+      },
+    },
+  });
+
+  for (const queue of activeQueues) {
+    const wargaId = queue.riwayat_pendaftaran?.warga_id;
+    if (typeof wargaId === "number") {
+      activeMap.set(wargaId, queue.status);
+    }
+  }
+
+  return activeMap;
+}
+
+/**
+ * Menentukan alasan singkat penonaktifan tombol "Edit Status Medis" pada submenu Status Medis.
+ */
+export function resolveStatusMedisDisabledReason(
+  warga: { status_keaktifan_warga: string; usia: number },
+  sedangDalamAntrean: boolean,
+): StatusMedisDisabledReason | null {
+  if (warga.status_keaktifan_warga === "Meninggal") {
+    return "Status Meninggal";
+  }
+  if (warga.status_keaktifan_warga === "Pindah") {
+    return "Status Pindah";
+  }
+  if (warga.usia < 10) {
+    return "Usia < 10 thn";
+  }
+  if (warga.usia >= 60) {
+    return "Lansia ≥ 60 thn";
+  }
+  if (sedangDalamAntrean) {
+    return "Dalam Antrean";
+  }
+  return null;
+}
+
+/**
+ * Mengambil daftar khusus warga Perempuan terpaginasi untuk submenu Status Medis modul Bidan,
+ * lengkap dengan penanda antrean aktif/dilewati hari ini dan alasan penonaktifan tombol.
+ */
+export async function listStatusMedisWargaPaginated(
+  filter: Omit<ListWargaFilter, "jenis_kelamin" | "searchNamaNikOnly"> = {},
+): Promise<PaginatedStatusMedisResult> {
+  const result = await listWargaPaginated({
+    ...filter,
+    jenis_kelamin: "Perempuan",
+    searchNamaNikOnly: true,
+    status_keaktifan_warga: filter.status_keaktifan_warga || "Semua",
+  });
+
+  const activeQueueMap = await getActiveQueueMapForWargaIds(
+    result.warga.map((w) => w.id),
+  );
+
+  const enriched: StatusMedisWargaItem[] = result.warga.map((warga) => {
+    const queueStatus = activeQueueMap.get(warga.id) ?? null;
+    const sedangDalamAntrean = queueStatus !== null;
+    return {
+      ...warga,
+      sedang_dalam_antrean: sedangDalamAntrean,
+      status_antrean_hari_ini: queueStatus,
+      status_medis_disabled_reason: resolveStatusMedisDisabledReason(
+        warga,
+        sedangDalamAntrean,
+      ),
+    };
+  });
+
+  return {
+    ...result,
+    warga: enriched,
+  };
+}
+
+/**
+ * Mengambil riwayat perubahan status medis per warga secara kronologis (terbaru ke terlama).
+ */
+export async function getRiwayatStatusMedisByWargaId(
+  wargaId: number,
+): Promise<RiwayatStatusMedisItem[]> {
+  const rows = await prisma.riwayat_status_medis.findMany({
+    where: { warga_id: wargaId },
+    orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    warga_id: row.warga_id,
+    status_medis_lama: row.status_medis_lama
+      ? (fromPrismaStatusMedis[row.status_medis_lama] ?? row.status_medis_lama)
+      : null,
+    status_medis_baru: row.status_medis_baru
+      ? (fromPrismaStatusMedis[row.status_medis_baru] ?? row.status_medis_baru)
+      : null,
+    diubah_oleh_modul: row.diubah_oleh_modul,
+    nama_aktor_snapshot: row.nama_aktor_snapshot,
+    diperbarui_pada: row.diperbarui_pada.toISOString(),
+  }));
+}
+
+/**
  * Memperbarui status_medis warga — §1.17.
  *
  * Backend wajib:
- *   1. Mengambil data warga terkini (jenis_kelamin, tanggal_lahir).
- *   2. Menghitung usia terkini.
- *   3. Menerapkan superRefine: tolak jika laki-laki ATAU usia ≥ 60.
- *   4. Menyimpan perubahan.
- *
- * Jika status_medis di-set ke null (reset ke Status Usia), diizinkan
- * untuk semua jenis kelamin dan semua usia (§1.17).
- *
- * Ketika warga berstatus MENINGGAL, status_medis sudah di-reset ke null
- * secara atomik; pemanggilan ini pada warga MENINGGAL harus ditolak
- * oleh middleware/controller (bukan di sini).
+ *   1. Mengambil data warga terkini di dalam transaksi atomik (jenis_kelamin, tanggal_lahir, status_keaktifan_warga).
+ *   2. Menghitung usia terkini & menolak jika Meninggal, Pindah, atau sedang dalam antrean hari ini.
+ *   3. Menerapkan superRefine: tolak jika laki-laki, usia < 10, ATAU usia ≥ 60.
+ *      Untuk modul Bidan, syarat Perempuan usia 10–59 wajib berlaku termasuk saat reset ke null.
+ *   4. Menyimpan perubahan master_warga, siklus_reproduksi, snapshot bulan berjalan, dan riwayat_status_medis.
+ *   5. Jika aktor = "Bidan": jangan kirim notifikasi ke Bidan sendiri, cukup catat log aktivitas.
+ *      Jika aktor = "Meja Pendaftaran": kirim notifikasi ke Bidan dan catat log aktivitas satu kali.
  */
 export async function updateStatusMedis(
   id: number,
   payload: UpdateStatusMedisInput,
+  options: UpdateStatusMedisOptions = {},
 ): Promise<WargaWithDerived> {
-  // Ambil data warga terkini untuk validasi
-  const warga = await getWargaById(id);
+  const actorModule: StatusMedisActorModule = options.actorModule ?? "Meja Pendaftaran";
 
-  // Status medis direset saat warga meninggal dan tidak boleh dibuka kembali
-  // melalui perubahan manual selama status tersebut masih berlaku.
-  if (warga.status_keaktifan_warga === "Meninggal") {
-    throw new Error("Status medis tidak dapat diperbarui untuk warga berstatus Meninggal.");
-  }
+  const txResult = await prisma.$transaction(async (tx) => {
+    const rawWarga = await tx.master_warga.findUniqueOrThrow({ where: { id } });
+    const warga = withDerived(rawWarga);
 
-  // Terapkan superRefine backend (§1.17)
-  const refinedSchema = createStatusMedisRefinedSchema(
-    warga.jenis_kelamin,
-    warga.usia,
-  );
-  const validated = refinedSchema.parse(payload);
+    // Status keaktifan Meninggal dan Pindah terkunci dan tidak boleh diperbarui status medisnya.
+    if (warga.status_keaktifan_warga === "Meninggal") {
+      throw new Error("Status medis tidak dapat diperbarui untuk warga berstatus Meninggal.");
+    }
+    if (warga.status_keaktifan_warga === "Pindah") {
+      throw new Error("Status medis tidak dapat diperbarui untuk warga berstatus Pindah.");
+    }
 
-  const result = await prisma.$transaction(async (tx) => {
+    // Validasi ketat eligibility pada backend untuk modul Bidan (termasuk saat reset ke null).
+    if (actorModule === "Bidan") {
+      if (warga.jenis_kelamin !== "Perempuan") {
+        throw new Error(
+          "Status medis hanya dapat diperbarui untuk warga berjenis kelamin Perempuan.",
+        );
+      }
+      if (warga.usia < 10) {
+        throw new Error("Status medis tidak berlaku untuk warga berusia di bawah 10 tahun.");
+      }
+      if (warga.usia >= 60) {
+        throw new Error("Status medis tidak berlaku untuk warga berusia 60 tahun atau lebih.");
+      }
+    }
+
+    // Terapkan superRefine backend (§1.17)
+    const refinedSchema = createStatusMedisRefinedSchema(
+      warga.jenis_kelamin,
+      warga.usia,
+    );
+    const validated = refinedSchema.parse(payload);
+
+    // Validasi kunci antrean aktif/dilewati hari ini di dalam transaksi untuk mencegah race condition.
+    const activeQueueMap = await getActiveQueueMapForWargaIds([id], tx);
+    if (activeQueueMap.has(id)) {
+      throw new Error(
+        "Status medis tidak dapat diperbarui karena warga sedang berada dalam antrean hari ini.",
+      );
+    }
+
     const oldStatus = warga.status_medis ?? "NULL";
     const newStatus = validated.status_medis ?? "NULL";
 
     // Jika status medis baru sama dengan status saat ini, proses idempoten selesai
     if (oldStatus === newStatus) {
-      return warga;
+      return {
+        updated: warga,
+        changed: false,
+        statusLamaText: oldStatus === "NULL" ? "Tidak ada" : oldStatus,
+        statusBaruText: newStatus === "NULL" ? "Tidak ada" : newStatus,
+        namaAktorSnapshot: "",
+      };
     }
 
     const transitionKey = `${oldStatus}_TO_${newStatus}`;
@@ -1565,13 +1792,40 @@ export async function updateStatusMedis(
       }
     }
 
+    const nextStatusMedisEnum: status_medis | null =
+      validated.status_medis != null
+        ? (toPrismaStatusMedis[validated.status_medis] ?? (validated.status_medis as status_medis))
+        : null;
+
     const row = await tx.master_warga.update({
       where: { id },
       data: {
-        status_medis:
-          validated.status_medis != null
-            ? (toPrismaStatusMedis[validated.status_medis] ?? (validated.status_medis as status_medis))
-            : null,
+        status_medis: nextStatusMedisEnum,
+      },
+    });
+
+    // Tentukan snapshot aktor di server berdasarkan modul sesi
+    let namaAktorSnapshot = options.namaAktorSnapshot?.trim() || "";
+    if (!namaAktorSnapshot) {
+      if (actorModule === "Bidan") {
+        const activeBidan = await tx.bidan.findFirst({
+          orderBy: { id: "asc" },
+          select: { nama_bidan: true },
+        });
+        namaAktorSnapshot = activeBidan?.nama_bidan?.trim() || "Bidan Desa";
+      } else {
+        namaAktorSnapshot = "Petugas Meja Pendaftaran";
+      }
+    }
+
+    // Rekam riwayat perubahan status medis secara atomik
+    await tx.riwayat_status_medis.create({
+      data: {
+        warga_id: id,
+        status_medis_lama: rawWarga.status_medis,
+        status_medis_baru: nextStatusMedisEnum,
+        diubah_oleh_modul: actorModule,
+        nama_aktor_snapshot: namaAktorSnapshot,
       },
     });
 
@@ -1579,23 +1833,40 @@ export async function updateStatusMedis(
     await sinkronkanSnapshotStatusMedisWarga(id, tx);
 
     // Notifikasi Perubahan Status Medis (_Spesifik/Pendaftaran_Pendaftaran.md §9, §9.1)
-    // Format wajib: “Meja pendaftaran mengganti status medis [status medis lama] bernama [Nama] ke status medis [status medis baru]”
-    // Representasi NULL pada teks notifikasi adalah “Tidak ada”
+    // Anti self-notification: HANYA dikirim saat diubah oleh Meja Pendaftaran.
     const statusLamaText = oldStatus === "NULL" ? "Tidak ada" : oldStatus;
     const statusBaruText = newStatus === "NULL" ? "Tidak ada" : newStatus;
-    await kirimNotifikasiBidan(
-      `Meja pendaftaran mengganti status medis ${statusLamaText} bernama ${row.nama} ke status medis ${statusBaruText}`,
-      tx,
-    );
+    if (actorModule === "Meja Pendaftaran") {
+      await kirimNotifikasiBidan(
+        `Meja pendaftaran mengganti status medis ${statusLamaText} bernama ${row.nama} ke status medis ${statusBaruText}`,
+        tx,
+      );
+    }
 
-    return withDerived(row);
+    return {
+      updated: withDerived(row),
+      changed: true,
+      statusLamaText,
+      statusBaruText,
+      namaAktorSnapshot,
+    };
   }, {
     maxWait: 15000,
     timeout: 30000,
   });
 
-  invalidateSasaranCache();
-  return result;
+  if (txResult.changed) {
+    invalidateSasaranCache();
+    await recordLogAktivitas({
+      kategori_aktivitas: "Data Warga",
+      jenis_ikon_status: "Warning",
+      nama_aktor_snapshot: txResult.namaAktorSnapshot,
+      jabatan_aktor_snapshot: actorModule,
+      deskripsi_aktivitas: `Mengubah Status Medis warga ${txResult.updated.nama} dari ${txResult.statusLamaText} menjadi ${txResult.statusBaruText}`,
+    });
+  }
+
+  return txResult.updated;
 }
 
 // ─── Update Status Keaktifan ──────────────────────────────────────────────────

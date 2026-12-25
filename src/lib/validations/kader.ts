@@ -173,13 +173,13 @@ export const nikKaderOptionalSchema = z
   ]);
 
 /**
- * Validasi RT/RW (sama dengan warga).
+ * Validasi RT/RW dinamis (RT: 01–99, RW: 01–99; validasi aktif di server).
  */
 export const rtRwSchema = z
   .string()
   .regex(
-    /^(0[1-9]|[1-9]\d)\/(0[1-5])$/,
-    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–05."
+    /^(0[1-9]|[1-9]\d)\/(0[1-9]|[1-9]\d)$/,
+    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–99."
   );
 
 /**

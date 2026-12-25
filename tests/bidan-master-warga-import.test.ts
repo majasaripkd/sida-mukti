@@ -293,13 +293,26 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
       });
     });
 
-    // 4.4 RW di luar rentang 01–05
+    // 4.4 RW dinamis valid (06) dan RW di luar rentang 01–99 ditolak (00, 100)
+    assert.doesNotThrow(() => {
+      importWargaRowSchema.parse({
+        nama: "Udin",
+        nik: "3303010101010001",
+        jenis_kelamin: "Laki-Laki",
+        rt_rw: "01/06",
+        no_kk: "3303010101000001",
+        tanggal_lahir: "1990-01-01",
+        status_keluarga: "Kepala Keluarga",
+        status_keaktifan_warga: "Aktif",
+        status_pernikahan: "Kawin",
+      });
+    });
     assert.throws(() => {
       importWargaRowSchema.parse({
         nama: "Udin",
         nik: "3303010101010001",
         jenis_kelamin: "Laki-Laki",
-        rt_rw: "01/06", // RW 06 invalid (§16.2 hanya 01..05)
+        rt_rw: "01/00", // RW 00 invalid
         no_kk: "3303010101000001",
         tanggal_lahir: "1990-01-01",
         status_keluarga: "Kepala Keluarga",

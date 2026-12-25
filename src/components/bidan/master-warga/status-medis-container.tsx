@@ -29,9 +29,13 @@ import { cn } from "@/lib/utils";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import {
   DOMISILI_FILTER_OPTIONS,
-  RW_OPTIONS,
   SORT_OPTIONS,
 } from "./area-pengelolaan";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+} from "@/lib/wilayah-config";
 import {
   POLLING_INTERVAL_ACTIVE_MS,
   POLLING_INTERVAL_IDLE_MS,
@@ -106,8 +110,10 @@ export function StatusMedisContainer({
   title = "Status Medis",
 }: StatusMedisContainerProps) {
   // ─── Filter States ───
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [rw, setRw] = useState<string>("");
+  const [rt, setRt] = useState<string>("");
   const [sasaran, setSasaran] = useState<string>("");
   // Default menampilkan seluruh warga perempuan (Aktif, Pindah, Meninggal)
   const [statusKeaktifan, setStatusKeaktifan] = useState<string>("Semua");
@@ -185,6 +191,7 @@ export function StatusMedisContainer({
           params.set("domisili", domisili);
         }
         if (rw) params.set("rw", rw);
+        if (rt) params.set("rt", rt);
         if (sasaran) params.set("sasaran", sasaran);
         if (statusKeaktifan) params.set("status", statusKeaktifan);
         if (searchQuery) params.set("q", searchQuery);
@@ -268,7 +275,19 @@ export function StatusMedisContainer({
         }
       }
     },
-    [domisili, rw, sasaran, statusKeaktifan, searchQuery, sort],
+    [domisili, rw, rt, sasaran, statusKeaktifan, searchQuery, sort],
+  );
+
+  const handleRwChange = useCallback(
+    (nextRw: string) => {
+      setRw(nextRw);
+      if (!rt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    },
+    [rt, wilayahOptions],
   );
 
   // Re-fetch ketika filter, pencarian, atau sorting berubah
@@ -278,7 +297,7 @@ export function StatusMedisContainer({
       return;
     }
     fetchStatusMedisData(true);
-  }, [domisili, rw, sasaran, statusKeaktifan, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domisili, rw, rt, sasaran, statusKeaktifan, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Real-time adaptive polling
   useEffect(() => {
@@ -393,12 +412,24 @@ export function StatusMedisContainer({
     onRefresh: handleManualSync,
   });
 
+  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+  });
+  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, rw, {
+    allValue: "",
+    allLabel: "Semua RT",
+  });
+
   const selectedDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === domisili)?.label ||
     domisili;
   const selectedRwLabel =
-    RW_OPTIONS.find((opt) => opt.value === rw)?.label ||
+    rwFilterOptions.find((opt) => opt.value === rw)?.label ||
     (rw ? `RW ${rw}` : "Semua RW");
+  const selectedRtLabel =
+    rtFilterOptions.find((opt) => opt.value === rt)?.label ||
+    (rt ? `RT ${rt}` : "Semua RT");
   const selectedSasaranLabel =
     STATUS_MEDIS_SASARAN_OPTIONS.find((opt) => opt.value === sasaran)?.label ||
     "Semua Sasaran";
@@ -433,7 +464,7 @@ export function StatusMedisContainer({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-gray-100">
             {/* 1. Domisili */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label
@@ -505,10 +536,51 @@ export function StatusMedisContainer({
                   id="status-medis-dropdown-rw"
                   value={rw}
                   aria-label="Filter berdasarkan wilayah RW"
-                  onChange={(e) => setRw(e.target.value)}
+                  onChange={(e) => handleRwChange(e.target.value)}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
                 >
-                  {RW_OPTIONS.map((opt) => (
+                  {rwFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="text-center text-xs">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 3. Wilayah RT (Berjenjang mengikuti Wilayah RW) */}
+            <div className="flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="status-medis-dropdown-rt"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+              >
+                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Wilayah RT</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                    rt !== "" && "border-green-200 bg-green-50/20 text-green-800",
+                  )}
+                >
+                  <span className="truncate">{selectedRtLabel}</span>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                    rt !== "" ? "text-green-700" : "text-gray-400",
+                  )}
+                />
+                <select
+                  id="status-medis-dropdown-rt"
+                  value={rt}
+                  aria-label="Filter berdasarkan wilayah RT"
+                  onChange={(e) => setRt(e.target.value)}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {rtFilterOptions.map((opt) => (
                     <option key={opt.value} value={opt.value} className="text-center text-xs">
                       {opt.label}
                     </option>

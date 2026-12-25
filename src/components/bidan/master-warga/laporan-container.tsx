@@ -44,9 +44,14 @@ import {
   type SasaranLaporanOption,
   getSasaranLaporanOptions,
   SASARAN_LAPORAN_OPTIONS,
-  RW_LAPORAN_OPTIONS,
   BULAN_LAPORAN_OPTIONS,
 } from "./modal-ekspor-laporan";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+  normalizeRtFilterValue,
+} from "@/lib/wilayah-config";
 import type {
   BulanKolom,
   DataRegisterResult,
@@ -99,6 +104,7 @@ function generatePreviewFilename(
   jenisFile: JenisLaporan,
   sasaranId: string,
   rw: string,
+  rt: string,
   bulan: string,
   tahun: number,
 ): string {
@@ -112,13 +118,15 @@ function generatePreviewFilename(
 
   const rwPart =
     rw === "SEMUA" || !rw ? "Semua_RW" : `RW_${rw.trim().padStart(2, "0")}`;
+  const rtCode = normalizeRtFilterValue(rt);
+  const rtPart = rtCode ? `_RT_${rtCode}` : "";
 
   let bulanPart = "Tahunan";
   if (jenisFile === "Tabel_Rekapitulasi" && bulan !== "all") {
     bulanPart = NAMA_BULAN_MAP[bulan] || `Bulan_${bulan}`;
   }
 
-  return `${jenisFile}_${sasaranClean}_${rwPart}_${bulanPart}_${tahun}.xlsx`;
+  return `${jenisFile}_${sasaranClean}_${rwPart}${rtPart}_${bulanPart}_${tahun}.xlsx`;
 }
 
 function getCurrentWibYearMonth(): { year: number; month: number } {
@@ -430,12 +438,14 @@ export function LaporanContainer({
     [aturanStatusUsia],
   );
 
-  // ── Filter States ──
+  // ── Filter States (includeHistorical agar RT/RW historis snapshot tetap dapat difilter) ──
+  const { wilayah: wilayahOptions } = useWilayahOptions({ includeHistorical: true });
   const [jenisFile, setJenisFile] = useState<JenisLaporan>("Tabel_Rekapitulasi");
   const [selectedSasaran, setSelectedSasaran] = useState<SasaranLaporanOption>(
     SASARAN_LAPORAN_OPTIONS[0]!,
   );
   const [rw, setRw] = useState<string>("SEMUA");
+  const [rt, setRt] = useState<string>("");
   const [tahun, setTahun] = useState<number>(
     normalizedInitialYears.includes(fallbackYear)
       ? fallbackYear
@@ -592,8 +602,14 @@ export function LaporanContainer({
           setIsSnapshotAvailable(null);
           setYearlyReport(null);
 
+          const snapParams = new URLSearchParams({
+            bulan,
+            tahun: String(tahun),
+            rw,
+          });
+          if (rt) snapParams.set("rt", rt);
           const snapRes = await fetchClient(
-            `/api/v1/laporan/snapshot?bulan=${encodeURIComponent(bulan)}&tahun=${tahun}&rw=${encodeURIComponent(rw)}`,
+            `/api/v1/laporan/snapshot?${snapParams.toString()}`,
             {
               cache: "no-store",
               retries: 1,
@@ -636,6 +652,7 @@ export function LaporanContainer({
             bulan,
             tahun: String(tahun),
           });
+          if (rt) params.set("rt", rt);
 
           const repRes = await fetchClient(`/api/v1/laporan?${params.toString()}`, {
             cache: "no-store",
@@ -689,6 +706,7 @@ export function LaporanContainer({
             rw,
             tahun: String(tahun),
           });
+          if (rt) params.set("rt", rt);
 
           const repRes = await fetchClient(`/api/v1/laporan/tahunan?${params.toString()}`, {
             cache: "no-store",
@@ -755,6 +773,7 @@ export function LaporanContainer({
     selectedSasaran.kategori,
     selectedSasaran.id,
     rw,
+    rt,
     bulan,
     tahun,
     refreshTick,
@@ -782,6 +801,21 @@ export function LaporanContainer({
 
   const handleRwChange = (nextRw: string) => {
     setRw(nextRw);
+    if (rt) {
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw, {
+        includeInactive: true,
+      });
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    }
+    setDownloadError(null);
+    setSnapshotSuccessMessage(null);
+    setRegisterVisibleCount(REGISTER_PREVIEW_PAGE_SIZE);
+  };
+
+  const handleRtChange = (nextRt: string) => {
+    setRt(nextRt);
     setDownloadError(null);
     setSnapshotSuccessMessage(null);
     setRegisterVisibleCount(REGISTER_PREVIEW_PAGE_SIZE);
@@ -818,6 +852,7 @@ export function LaporanContainer({
       params.set("kategori", selectedSasaran.kategori);
       params.set("output", selectedSasaran.id);
       params.set("rw", rw);
+      if (rt) params.set("rt", rt);
       params.set("tahun", String(tahun));
 
       if (jenisFile === "Tabel_Rekapitulasi" && bulan !== "all") {
@@ -864,6 +899,7 @@ export function LaporanContainer({
         jenisFile,
         selectedSasaran.id,
         rw,
+        rt,
         bulan,
         tahun,
       );
@@ -894,7 +930,7 @@ export function LaporanContainer({
       clearProgressTimer();
       setIsDownloading(false);
     }
-  }, [jenisFile, selectedSasaran, rw, bulan, tahun, startProgressTimer, clearProgressTimer]);
+  }, [jenisFile, selectedSasaran, rw, rt, bulan, tahun, startProgressTimer, clearProgressTimer]);
 
   // ── Pembentukan Snapshot Mandiri Periode Historis ──
   const handleBentukSnapshot = useCallback(
@@ -1202,10 +1238,32 @@ export function LaporanContainer({
     };
   }, [yearlyReport, registerSearchQuery]);
 
+  const rwLaporanOptions = useMemo(
+    () =>
+      buildRwFilterOptions(wilayahOptions, {
+        allValue: "SEMUA",
+        allLabel: "Semua RW",
+        includeInactive: true,
+      }),
+    [wilayahOptions],
+  );
+  const rtLaporanOptions = useMemo(
+    () =>
+      buildRtFilterOptions(wilayahOptions, rw, {
+        allValue: "",
+        allLabel: "Semua RT",
+        includeInactive: true,
+      }),
+    [wilayahOptions, rw],
+  );
+
   // ── Label Dropdown Terpusat ──
   const selectedRwLabel =
-    RW_LAPORAN_OPTIONS.find((opt) => opt.value === rw)?.label ||
+    rwLaporanOptions.find((opt) => opt.value === rw)?.label ||
     (rw === "SEMUA" ? "Semua RW" : `RW ${rw}`);
+  const selectedRtLabel =
+    rtLaporanOptions.find((opt) => opt.value === rt)?.label ||
+    (rt ? `RT ${rt}` : "Semua RT");
   const selectedBulanLabel =
     BULAN_LAPORAN_OPTIONS.find((opt) => opt.value === bulan)?.label ||
     "Semua Bulan (Tahunan)";
@@ -1214,6 +1272,7 @@ export function LaporanContainer({
     jenisFile,
     selectedSasaran.id,
     rw,
+    rt,
     bulan,
     tahun,
   );
@@ -1419,6 +1478,11 @@ export function LaporanContainer({
                 <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
                   {selectedRwLabel}
                 </span>
+                {rt && (
+                  <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
+                    {selectedRtLabel}
+                  </span>
+                )}
                 <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
                   {jenisFile === "Tabel_Rekapitulasi" && bulan !== "all"
                     ? `${NAMA_BULAN_MAP[bulan]} ${tahun}`
@@ -1468,13 +1532,13 @@ export function LaporanContainer({
             </div>
           </div>
 
-          {/* Baris Bawah: Filter Resmi (3 Kolom untuk Tabel Rekapitulasi, 2 Kolom untuk Data Register) */}
+          {/* Baris Bawah: Filter Resmi (4 Kolom untuk Tabel Rekapitulasi, 3 Kolom untuk Data Register) */}
           <div
             className={cn(
-              "grid grid-cols-1 gap-2.5 pt-2 border-t border-gray-100",
+              "grid gap-2.5 pt-2 border-t border-gray-100",
               jenisFile === "Tabel_Rekapitulasi"
-                ? "sm:grid-cols-3"
-                : "sm:grid-cols-2",
+                ? "grid-cols-2 lg:grid-cols-4"
+                : "grid-cols-1 sm:grid-cols-3",
             )}
           >
             {/* 1. Wilayah RW */}
@@ -1514,7 +1578,57 @@ export function LaporanContainer({
                   }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
                 >
-                  {RW_LAPORAN_OPTIONS.map((opt) => (
+                  {rwLaporanOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 2. Wilayah RT (Berjenjang mengikuti Wilayah RW, memuat RT historis snapshot) */}
+            <div className="flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="laporan-dropdown-rt"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+              >
+                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Wilayah RT</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                    rt !== "" &&
+                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
+                  )}
+                >
+                  <span className="truncate">{selectedRtLabel}</span>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                    rt !== "" ? "text-green-700" : "text-gray-400",
+                  )}
+                />
+                <select
+                  id="laporan-dropdown-rt"
+                  value={rt}
+                  aria-label="Filter wilayah RT laporan"
+                  onChange={(e) => handleRtChange(e.target.value)}
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {rtLaporanOptions.map((opt) => (
                     <option
                       key={opt.value}
                       value={opt.value}

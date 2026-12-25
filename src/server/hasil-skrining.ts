@@ -39,6 +39,14 @@ import {
   type KategoriPelayananSkrining,
 } from "@/lib/skrining";
 import { IDENTITAS_DOKUMEN, STYLES, cariDanBacaLogo } from "./excel";
+import {
+  extractRwCode,
+  matchesRtFilter,
+  matchesRwFilter,
+  normalizeRtFilterValue as normalizeRtWilayahValue,
+  normalizeRwFilterValue as normalizeRwWilayahValue,
+} from "@/lib/wilayah-config";
+import { buildExactRtRwFieldFilter } from "@/server/wilayah";
 
 // ─── Konstanta ────────────────────────────────────────────────────────────────
 
@@ -72,8 +80,10 @@ export interface HasilSkriningQueryParams {
   tahun?: number | "ALL";
   /** Bulan 1–12, atau "ALL" untuk semua bulan. */
   bulan?: number | "ALL";
-  /** Kode RW ("01"–"05"), kosong atau "SEMUA" untuk semua RW. */
+  /** Kode RW dinamis (mis. "01", "06"), kosong atau "SEMUA" untuk semua RW. */
   rw?: string;
+  /** Kode RT dinamis (mis. "01", "02"), kosong atau "SEMUA" untuk semua RT. */
+  rt?: string;
   /** "Warga Asli" | "Warga Luar" | "Semua Domisili" | "SEMUA" */
   domisili?: string;
   /** Filter tindak lanjut hasil skrining. */
@@ -188,14 +198,11 @@ function formatDateDmy(iso: string): string {
 }
 
 export function normalizeRwFilterValue(rw?: string | null): string | null {
-  if (!rw) return null;
-  const trimmed = rw.trim();
-  if (!trimmed) return null;
-  const upper = trimmed.toUpperCase();
-  if (upper === "SEMUA" || upper === "ALL" || upper === "SEMUA RW") return null;
-  const digits = trimmed.replace(/\D/g, "");
-  if (!digits) return null;
-  return digits.padStart(2, "0");
+  return normalizeRwWilayahValue(rw);
+}
+
+export function normalizeRtFilterValue(rt?: string | null): string | null {
+  return normalizeRtWilayahValue(rt);
 }
 
 /**
@@ -255,14 +262,7 @@ function compareHasilSkriningTerbaru(
 }
 
 function extractRwDigits(rtRw?: string | null): string | null {
-  if (!rtRw) return null;
-  const trimmed = rtRw.trim();
-  if (!trimmed) return null;
-  const part = trimmed.includes("/") ? trimmed.split("/")[1] : trimmed;
-  if (!part) return null;
-  const digits = part.replace(/\D/g, "");
-  if (!digits) return null;
-  return digits.padStart(2, "0");
+  return extractRwCode(rtRw);
 }
 
 function mapPrismaStatusMedis(val: string | null): string | null {
@@ -313,10 +313,12 @@ function sanitizeSheetName(name: string): string {
 function buildPrismaWhereBase(params: HasilSkriningQueryParams): {
   where: Prisma.hasil_skriningWhereInput;
   rwCode: string | null;
+  rtCode: string | null;
   bulanFilter: number | null;
 } {
   const where: Prisma.hasil_skriningWhereInput = {};
   const rwCode = normalizeRwFilterValue(params.rw);
+  const rtCode = normalizeRtFilterValue(params.rt);
   const bulanFilter =
     typeof params.bulan === "number" && params.bulan >= 1 && params.bulan <= 12
       ? params.bulan
@@ -374,20 +376,14 @@ function buildPrismaWhereBase(params: HasilSkriningQueryParams): {
     ];
   }
 
-  if (rwCode) {
-    const rwInt = String(parseInt(rwCode, 10));
-    const rwConditions: Prisma.master_wargaWhereInput[] = [
-      { rt_rw: { endsWith: `/${rwCode}` } },
-      { rt_rw: { endsWith: `/0${rwCode}` } },
-      { rt_rw: { endsWith: `/${rwInt}` } },
-      { rt_rw: { contains: `RW ${rwCode}`, mode: "insensitive" } },
-      { rt_rw: { contains: `RW${rwCode}`, mode: "insensitive" } },
-    ];
+  const rtRwCondition = buildExactRtRwFieldFilter("rt_rw", rwCode, rtCode);
+  if (rtRwCondition) {
+    const cond = rtRwCondition as Prisma.master_wargaWhereInput;
     if (wargaWhere.AND) {
-      if (Array.isArray(wargaWhere.AND)) wargaWhere.AND.push({ OR: rwConditions });
-      else wargaWhere.AND = [wargaWhere.AND, { OR: rwConditions }];
+      if (Array.isArray(wargaWhere.AND)) wargaWhere.AND.push(cond);
+      else wargaWhere.AND = [wargaWhere.AND, cond];
     } else {
-      wargaWhere.AND = [{ OR: rwConditions }];
+      wargaWhere.AND = [cond];
     }
   }
 
@@ -395,7 +391,7 @@ function buildPrismaWhereBase(params: HasilSkriningQueryParams): {
     where.master_warga = wargaWhere;
   }
 
-  return { where, rwCode, bulanFilter };
+  return { where, rwCode, rtCode, bulanFilter };
 }
 
 function buildOrderBy(sort?: HasilSkriningSortOption): Prisma.hasil_skriningOrderByWithRelationInput[] {
@@ -522,7 +518,7 @@ export async function listHasilSkrining(
   );
 
   // Untuk hitung formCounts across 8 form, jangan ikutkan filter `sasaran` (karena kontekstual per form)
-  const { where: baseWhereForCounts, rwCode, bulanFilter } = buildPrismaWhereBase({
+  const { where: baseWhereForCounts, rwCode, rtCode, bulanFilter } = buildPrismaWhereBase({
     ...params,
     sasaran: undefined,
   });
@@ -532,8 +528,13 @@ export async function listHasilSkrining(
     kategori_form_skrining: kategoriForm,
   };
 
-  // Jika tahun === "ALL" dan bulanFilter spesifik dipilih, kita filter bulan secara presisi di JS
-  const needJsFilter = (params.tahun === "ALL" && bulanFilter !== null) || rwCode !== null;
+  // Jika tahun === "ALL" dan bulanFilter spesifik dipilih, atau filter RW/RT aktif, filter presisi di JS
+  const needJsFilter =
+    (params.tahun === "ALL" && bulanFilter !== null) ||
+    rwCode !== null ||
+    rtCode !== null;
+
+  const needWargaRtRw = rwCode !== null || rtCode !== null;
 
   const [rawCountsRows, allActiveMatchingIds, availableYears] = await Promise.all([
     prisma.hasil_skrining.findMany({
@@ -541,7 +542,7 @@ export async function listHasilSkrining(
       select: {
         kategori_form_skrining: true,
         tanggal_kunjungan: true,
-        master_warga: rwCode ? { select: { rt_rw: true } } : false,
+        master_warga: needWargaRtRw ? { select: { rt_rw: true } } : false,
       },
     }),
     prisma.hasil_skrining.findMany({
@@ -552,7 +553,7 @@ export async function listHasilSkrining(
         tanggal_kunjungan: true,
         kesimpulan_rujukan: true,
         indikator_tbc_positif: true,
-        master_warga: rwCode ? { select: { rt_rw: true } } : false,
+        master_warga: needWargaRtRw ? { select: { rt_rw: true } } : false,
         riwayat_pendaftaran: {
           select: {
             rt_rw_saat_daftar: true,
@@ -573,8 +574,9 @@ export async function listHasilSkrining(
     if (params.tahun === "ALL" && bulanFilter !== null) {
       if (row.tanggal_kunjungan.getUTCMonth() + 1 !== bulanFilter) continue;
     }
-    if (rwCode && row.master_warga) {
-      if (extractRwDigits((row.master_warga as { rt_rw: string }).rt_rw) !== rwCode) continue;
+    if (needWargaRtRw && row.master_warga) {
+      const rtRwVal = (row.master_warga as { rt_rw: string }).rt_rw;
+      if (!matchesRwFilter(rtRwVal, rwCode) || !matchesRtFilter(rtRwVal, rtCode)) continue;
     }
     if (formCounts[row.kategori_form_skrining] !== undefined) {
       formCounts[row.kategori_form_skrining]! += 1;
@@ -586,8 +588,9 @@ export async function listHasilSkrining(
         if (params.tahun === "ALL" && bulanFilter !== null) {
           if (r.tanggal_kunjungan.getUTCMonth() + 1 !== bulanFilter) return false;
         }
-        if (rwCode && r.master_warga) {
-          if (extractRwDigits((r.master_warga as { rt_rw: string }).rt_rw) !== rwCode) return false;
+        if (needWargaRtRw && r.master_warga) {
+          const rtRwVal = (r.master_warga as { rt_rw: string }).rt_rw;
+          if (!matchesRwFilter(rtRwVal, rwCode) || !matchesRtFilter(rtRwVal, rtCode)) return false;
         }
         return true;
       })
@@ -701,7 +704,7 @@ export async function listAllHasilSkriningForExport(
   params: Omit<HasilSkriningQueryParams, "offset" | "limit">,
 ): Promise<HasilSkriningRowItem[]> {
   const kategoriForm = normalizeKategoriForm(params.kategoriForm);
-  const { where: baseWhere, rwCode, bulanFilter } = buildPrismaWhereBase(params);
+  const { where: baseWhere, rwCode, rtCode, bulanFilter } = buildPrismaWhereBase(params);
   const where: Prisma.hasil_skriningWhereInput = {
     ...baseWhere,
     kategori_form_skrining: kategoriForm,
@@ -732,6 +735,9 @@ export async function listAllHasilSkriningForExport(
       if (rwCode && extractRwDigits(item.warga.rt_rw) !== rwCode) {
         return false;
       }
+      if (rtCode && !matchesRtFilter(item.warga.rt_rw, rtCode)) {
+        return false;
+      }
       return true;
     })
     .sort((a, b) =>
@@ -759,6 +765,7 @@ export interface ExportHasilSkriningParams {
   tahun?: number | "ALL";
   bulan?: number | "ALL";
   rw?: string;
+  rt?: string;
   domisili?: string;
   status?: HasilSkriningStatusFilter;
   sasaran?: string;
@@ -770,7 +777,9 @@ export function generateHasilSkriningFilename(params: ExportHasilSkriningParams)
   const meta = getScreeningFormMeta(kategoriForm);
   const formSlug = meta?.fileSlug ?? kategoriForm.replace(/[^a-zA-Z0-9]+/g, "-");
   const rwCode = normalizeRwFilterValue(params.rw);
+  const rtCode = normalizeRtFilterValue(params.rt);
   const rwPart = rwCode ? `RW_${rwCode}` : "Semua_RW";
+  const rtPart = rtCode ? `_RT_${rtCode}` : "";
   const isAnnual = isAnnualScreeningForm(kategoriForm);
 
   let periodPart = "Semua_Tahun";
@@ -791,7 +800,7 @@ export function generateHasilSkriningFilename(params: ExportHasilSkriningParams)
     }
   }
 
-  return `Hasil_Skrining_${formSlug}_${rwPart}_${periodPart}.xlsx`;
+  return `Hasil_Skrining_${formSlug}_${rwPart}${rtPart}_${periodPart}.xlsx`;
 }
 
 function estimateColumnWidth(headerText: string): number {
@@ -1273,6 +1282,7 @@ export async function buildHasilSkriningExcelWorkbook(
     tahun: effectiveTahun,
     bulan: effectiveBulan,
     rw: params.rw,
+    rt: params.rt,
     domisili: params.domisili,
     status: params.status,
     sasaran: params.sasaran,
@@ -1280,7 +1290,9 @@ export async function buildHasilSkriningExcelWorkbook(
   });
 
   const rwCode = normalizeRwFilterValue(params.rw);
-  const rwLabel = rwCode ? `RW ${rwCode}` : "Semua RW";
+  const rtCode = normalizeRtFilterValue(params.rt);
+  const rwLabelBase = rwCode ? `RW ${rwCode}` : "Semua RW";
+  const rwLabel = rtCode ? `${rwLabelBase} • RT ${rtCode}` : rwLabelBase;
   const domisiliLabel =
     params.domisili && params.domisili !== "SEMUA" && params.domisili !== "Semua Domisili"
       ? params.domisili

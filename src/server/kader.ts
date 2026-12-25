@@ -30,6 +30,7 @@ import {
   status_keaktifan_kader,
 } from "@prisma/client";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
+import { assertRtRwSelectable } from "@/server/wilayah";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -170,6 +171,7 @@ export async function createKader(
   }
 
   const prismaStatus = toPrismaStatus(validated.status_keaktifan_kader);
+  await assertRtRwSelectable(validated.rt_rw);
 
   const row = await prisma.$transaction(async (tx) => {
     const agg = await tx.kader.aggregate({
@@ -272,14 +274,17 @@ export async function updateKader(
     }
   }
 
-  // Ambil record foto_profil lama jika ada perubahan foto profil
-  const existingKader =
-    validated.foto_profil !== undefined
-      ? await prisma.kader.findUnique({
-          where: { id },
-          select: { foto_profil: true },
-        })
-      : null;
+  // Ambil record foto_profil lama & rt_rw lama untuk validasi dan auto-delete
+  const existingKader = await prisma.kader.findUnique({
+    where: { id },
+    select: { foto_profil: true, rt_rw: true },
+  });
+
+  if (validated.rt_rw !== undefined) {
+    await assertRtRwSelectable(validated.rt_rw, {
+      allowExisting: existingKader?.rt_rw ?? null,
+    });
+  }
 
   const row = await prisma.kader.update({
     where: { id },

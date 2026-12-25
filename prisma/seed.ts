@@ -217,6 +217,103 @@ async function main(): Promise<void> {
     ),
   );
 
+  // ── Provisioning wilayah_rw & wilayah_rt awal (idempoten) ─────────────────
+  const defaultRws = ["01", "02", "03", "04", "05"] as const;
+  for (let i = 0; i < defaultRws.length; i += 1) {
+    const kodeRw = defaultRws[i]!;
+    await prisma.wilayah_rw.upsert({
+      where: { kode_rw: kodeRw },
+      update: {},
+      create: {
+        kode_rw: kodeRw,
+        label: `RW ${kodeRw}`,
+        urutan: i + 1,
+        is_active: true,
+        updated_by: "Sistem (Seed Awal)",
+      },
+    });
+  }
+
+  // Pastikan seluruh pasangan RT/RW eksisting tercatat pada wilayah_rw & wilayah_rt
+  const [wargaRt, kaderRt, bidanRt, riwayatRt, snapshotRt, jadwalRw] =
+    await Promise.all([
+      prisma.master_warga.findMany({ distinct: ["rt_rw"], select: { rt_rw: true } }),
+      prisma.kader.findMany({ distinct: ["rt_rw"], select: { rt_rw: true } }),
+      prisma.bidan.findMany({ distinct: ["rt_rw"], select: { rt_rw: true } }),
+      prisma.riwayat_pendaftaran.findMany({
+        distinct: ["rt_rw_saat_daftar"],
+        select: { rt_rw_saat_daftar: true },
+      }),
+      prisma.snapshot_sasaran_bulanan.findMany({
+        distinct: ["rt_rw_snapshot"],
+        select: { rt_rw_snapshot: true },
+      }),
+      prisma.jadwal_posyandu.findMany({ distinct: ["rw"], select: { rw: true } }),
+    ]);
+
+  const rtRwPairs = new Set<string>();
+  const rwCodes = new Set<string>(defaultRws);
+
+  const registerPair = (raw?: string | null) => {
+    if (!raw) return;
+    const trimmed = raw.trim();
+    const pairMatch = trimmed.match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/);
+    if (pairMatch?.[1] && pairMatch?.[2]) {
+      const rt = pairMatch[1].padStart(2, "0");
+      const rw = pairMatch[2].padStart(2, "0");
+      if (/^(0[1-9]|[1-9]\d)$/.test(rt) && /^(0[1-9]|[1-9]\d)$/.test(rw)) {
+        rwCodes.add(rw);
+        rtRwPairs.add(`${rt}/${rw}`);
+      }
+      return;
+    }
+    if (/^\d{1,2}$/.test(trimmed)) {
+      const rw = trimmed.padStart(2, "0");
+      if (/^(0[1-9]|[1-9]\d)$/.test(rw)) rwCodes.add(rw);
+    }
+  };
+
+  wargaRt.forEach((r) => registerPair(r.rt_rw));
+  kaderRt.forEach((r) => registerPair(r.rt_rw));
+  bidanRt.forEach((r) => registerPair(r.rt_rw));
+  riwayatRt.forEach((r) => registerPair(r.rt_rw_saat_daftar));
+  snapshotRt.forEach((r) => registerPair(r.rt_rw_snapshot));
+  jadwalRw.forEach((r) => registerPair(r.rw));
+
+  const rwIdByCode = new Map<string, number>();
+  for (const kodeRw of Array.from(rwCodes).sort((a, b) => Number(a) - Number(b))) {
+    const rwRecord = await prisma.wilayah_rw.upsert({
+      where: { kode_rw: kodeRw },
+      update: {},
+      create: {
+        kode_rw: kodeRw,
+        label: `RW ${kodeRw}`,
+        urutan: Number.parseInt(kodeRw, 10) || 1,
+        is_active: true,
+        updated_by: "Sistem (Seed Eksisting)",
+      },
+    });
+    rwIdByCode.set(kodeRw, rwRecord.id);
+  }
+
+  for (const pair of Array.from(rtRwPairs).sort()) {
+    const [kodeRt, kodeRw] = pair.split("/");
+    if (!kodeRt || !kodeRw) continue;
+    const rwId = rwIdByCode.get(kodeRw);
+    if (!rwId) continue;
+    await prisma.wilayah_rt.upsert({
+      where: { kode_rw_kode_rt: { kode_rw: kodeRw, kode_rt: kodeRt } },
+      update: {},
+      create: {
+        rw_id: rwId,
+        kode_rw: kodeRw,
+        kode_rt: kodeRt,
+        is_active: true,
+        updated_by: "Sistem (Seed Eksisting)",
+      },
+    });
+  }
+
   // ── Provisioning jadwal_posyandu contoh (§12, §12.3) ──────────────────────
   // Jika tabel jadwal_posyandu masih kosong, tambahkan agenda mendatang agar
   // section Jadwal Posyandu dan Sticky Action Bar dapat diverifikasi end-to-end.

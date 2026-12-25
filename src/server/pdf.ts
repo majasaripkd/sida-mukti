@@ -49,7 +49,7 @@ export async function getJadwalPosyanduRwById(
 /**
  * Menghasilkan canonical filename PDF langsung dari ID jadwal_posyandu (§10 & §10.2):
  * Pola canonical: Posyandu_Sida_Mukti_RW_{rw}.pdf
- * dengan {rw} diambil dari nilai `jadwal_posyandu.rw` yang valid (01, 02, 03, 04, atau 05).
+ * dengan {rw} diambil dari nilai `jadwal_posyandu.rw` yang valid (kode 2 digit dinamis 01–99).
  */
 export async function resolveCanonicalPdfFilenameForJadwalId(
   jadwalId: number,

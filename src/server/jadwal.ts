@@ -12,6 +12,7 @@ import {
   type HariOperasional,
 } from "@/lib/validations/schema";
 import { hari_operasional } from "@prisma/client";
+import { assertRwSelectable } from "@/server/wilayah";
 
 const BULAN_INDONESIA = [
   "Januari",
@@ -184,6 +185,7 @@ export async function createJadwalPosyandu(
 ): Promise<JadwalPosyanduItem> {
   // Validasi Zod Backend Enforcement (§3.9, _Global/02.md §16.6)
   const validated = createJadwalPosyanduSchema.parse(input);
+  await assertRwSelectable(validated.rw);
 
   // Ekstraksi otomatis field hari dari input tanggal kegiatan (§3.4.2, 12.2)
   const hari = extractHariFromTanggal(validated.tanggal);
@@ -248,6 +250,7 @@ export async function updateJadwalPosyandu(
   if (!existing) {
     throw new Error(`Data jadwal posyandu dengan ID ${id} tidak ditemukan.`);
   }
+  await assertRwSelectable(validated.rw, { allowExisting: existing.rw });
 
   const hari = extractHariFromTanggal(validated.tanggal);
   const hariEnum = HARI_MAP_TO_ENUM[hari];

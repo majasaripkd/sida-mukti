@@ -233,7 +233,8 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
     delete withoutRtRw.rt_rw;
     assert.equal(createKaderSchema.safeParse(withoutRtRw).success, false);
 
-    assert.equal(createKaderSchema.safeParse({ ...payloadValid, rt_rw: "02/06" }).success, false);
+    assert.equal(createKaderSchema.safeParse({ ...payloadValid, rt_rw: "02/06" }).success, true);
+    assert.equal(createKaderSchema.safeParse({ ...payloadValid, rt_rw: "02/00" }).success, false);
     assert.equal(createKaderSchema.safeParse({ ...payloadValid, rt_rw: "0205" }).success, false);
   });
 

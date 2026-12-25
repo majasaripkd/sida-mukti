@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
     const rw = searchParams.get("rw") || undefined;
+    const rt = searchParams.get("rt") || undefined;
     const domisili = searchParams.get("domisili") || undefined;
     const status = searchParams.get("status") || "Semua";
     const sasaranRaw = searchParams.get("sasaran")?.trim() || "";
@@ -44,6 +45,7 @@ export async function GET(request: NextRequest) {
 
     const result = await listStatusMedisWargaPaginated({
       rw,
+      rt,
       domisili,
       status_keaktifan_warga: status,
       sasaran_individu: sasaran,

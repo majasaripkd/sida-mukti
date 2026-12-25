@@ -87,22 +87,21 @@ async function runAcceptanceCriteriaTests() {
   // ─────────────────────────────────────────────────────────────────────────────
   console.log("Kriteria 2: §18.2 — RW Tepat (Pilihan Kader vs Context Kegiatan & Flexible Matching)");
   {
-    // Test 2a: Format filter snapshot mendukung format exact, padded, dan RT/RW
+    // Test 2a: Format filter snapshot mendukung format exact, padded, dan RT/RW (dinamis)
     const filter01 = buildRwSnapshotFilter("01");
     assert.ok(filter01.OR, "buildRwSnapshotFilter('01') harus menggunakan OR clause");
-    assert.equal(filter01.OR?.length, 3);
-    assert.deepEqual(filter01.OR?.[0], { rt_rw_snapshot: "01" });
-    assert.deepEqual(filter01.OR?.[1], { rt_rw_snapshot: "01" });
-    assert.deepEqual(filter01.OR?.[2], { rt_rw_snapshot: { endsWith: "/01" } });
+    assert.deepEqual(filter01.OR?.[0], { rt_rw_snapshot: { in: ["01", "1"] } });
+    assert.deepEqual(filter01.OR?.[1], { rt_rw_snapshot: { endsWith: "/01" } });
+    assert.deepEqual(filter01.OR?.[2], { rt_rw_snapshot: { endsWith: "/1" } });
 
     // Test 2b: Pilihan kader dengan nomor RW tunggal ("3") otomatis di-pad menjadi "03"
     const filter3 = buildRwSnapshotFilter("3");
-    assert.deepEqual(filter3.OR?.[1], { rt_rw_snapshot: "03" });
-    assert.deepEqual(filter3.OR?.[2], { rt_rw_snapshot: { endsWith: "/03" } });
+    assert.deepEqual(filter3.OR?.[0], { rt_rw_snapshot: { in: ["3", "03"] } });
+    assert.deepEqual(filter3.OR?.[1], { rt_rw_snapshot: { endsWith: "/03" } });
 
-    // Test 2c: Jika sudah dalam format RT/RW, filter langsung exact
+    // Test 2c: Jika sudah dalam format RT/RW, filter langsung mencocokkan varian eksak
     const filterExact = buildRwSnapshotFilter("02/03");
-    assert.deepEqual(filterExact, { rt_rw_snapshot: "02/03" });
+    assert.deepEqual(filterExact, { rt_rw_snapshot: { in: ["02/03", "2/3"] } });
 
     // Test 2d: resolveActiveRwContext me-resolve RW dari pendaftaran hari ini
     const mockTxActiveReg: any = {

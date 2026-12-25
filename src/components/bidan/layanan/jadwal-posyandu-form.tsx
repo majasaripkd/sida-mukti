@@ -16,6 +16,8 @@ import {
 } from "@/lib/validations/schema";
 import { cn } from "@/lib/utils";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { RW_CODE_REGEX, sortKodeWilayah } from "@/lib/wilayah-config";
 
 interface JadwalPosyanduFormProps {
   initialData?: JadwalPosyanduItem | null;
@@ -63,6 +65,13 @@ export function JadwalPosyanduForm({
 }: JadwalPosyanduFormProps) {
   const isEdit = Boolean(initialData?.id);
   const todayJakarta = getTodayJakartaDateString();
+  const { wilayah: wilayahOptions } = useWilayahOptions();
+  const dynamicRwCodes = sortKodeWilayah([
+    ...(wilayahOptions.active_rw_codes.length > 0
+      ? wilayahOptions.active_rw_codes
+      : [...RW_SASARAN_VALUES]),
+    ...(initialData?.rw ? [initialData.rw] : []),
+  ]);
 
   // Form State
   const [tanggal, setTanggal] = useState<string>(initialData?.tanggalRaw || todayJakarta);
@@ -123,9 +132,9 @@ export function JadwalPosyanduForm({
       }
     }
 
-    // 3. Validasi RW (§3.4.4)
-    if (!RW_SASARAN_VALUES.includes(rw)) {
-      errors.rw = "Wilayah RW harus dipilih antara RW 01 hingga RW 05.";
+    // 3. Validasi RW dinamis
+    if (!RW_CODE_REGEX.test(rw)) {
+      errors.rw = "Wilayah RW wajib dipilih dari daftar wilayah aktif.";
     }
 
     setFieldErrors(errors);
@@ -291,7 +300,7 @@ export function JadwalPosyanduForm({
                 fieldErrors.rw ? "border-destructive" : "border-input"
               )}
             >
-              {RW_SASARAN_VALUES.map((rwVal) => (
+              {dynamicRwCodes.map((rwVal) => (
                 <option key={rwVal} value={rwVal}>
                   RW {rwVal}
                 </option>

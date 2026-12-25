@@ -129,10 +129,12 @@ test("Bidan Dashboard — Ekspor PDF & Real-Time Update Test Suite", async (t) =
     assert.equal(formatCanonicalPdfFilename("3"), "Posyandu_Sida_Mukti_RW_03.pdf");
     assert.equal(formatCanonicalPdfFilename({ rw: "4" }), "Posyandu_Sida_Mukti_RW_04.pdf");
 
-    // 2.3 Assert canonical filename validator
+    // 2.3 Assert canonical filename validator (mendukung RW dinamis 01–99, menolak 00/format tidak valid)
     assert.ok(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_01.pdf"));
     assert.ok(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_05.pdf"));
-    assert.ok(!isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_06.pdf"));
+    assert.ok(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_06.pdf"));
+    assert.ok(!isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_00.pdf"));
+    assert.ok(!isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_100.pdf"));
     assert.ok(!isCanonicalPdfFilename("warga_belum_skrining.pdf"));
   });
 

@@ -7,6 +7,9 @@ import { AreaPengelolaan } from "./area-pengelolaan";
 import { WargaCardsSection } from "./warga-cards-section";
 import { TambahWargaModal } from "./tambah-warga-modal";
 import { ImportWargaModal } from "./import-warga-modal";
+import { KelolaWilayahModal } from "./kelola-wilayah-modal";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { buildRtFilterOptions } from "@/lib/wilayah-config";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import type {
   WargaWithDerived,
@@ -53,8 +56,10 @@ export function MasterWargaContainer({
   title = "Master Warga",
 }: MasterWargaContainerProps) {
   // ─── Filter States ───
+  const { wilayah: wilayahOptions, refresh: refreshWilayah } = useWilayahOptions();
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [rw, setRw] = useState<string>("");
+  const [rt, setRt] = useState<string>("");
   // Nilai default filter status keaktifan wajib 'Aktif' (§5.2)
   const [statusKeaktifan, setStatusKeaktifan] = useState<string>("Aktif");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -72,6 +77,7 @@ export function MasterWargaContainer({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isTambahModalOpen, setIsTambahModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [isKelolaWilayahModalOpen, setIsKelolaWilayahModalOpen] = useState<boolean>(false);
 
   // ─── Real-Time Sync & Online/Offline States (§1.2, §23.3) ───
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -122,6 +128,7 @@ export function MasterWargaContainer({
         const params = new URLSearchParams();
         if (domisili && domisili !== "Semua Domisili" && domisili !== "SEMUA") params.set("domisili", domisili);
         if (rw) params.set("rw", rw);
+        if (rt) params.set("rt", rt);
         if (statusKeaktifan) params.set("status", statusKeaktifan);
         if (searchQuery) params.set("q", searchQuery);
         if (sort) params.set("sort", sort);
@@ -202,8 +209,36 @@ export function MasterWargaContainer({
         }
       }
     },
-    [domisili, rw, statusKeaktifan, searchQuery, sort],
+    [domisili, rw, rt, statusKeaktifan, searchQuery, sort],
   );
+
+  // Reset pilihan RT otomatis bila RW berubah sehingga RT tidak valid lagi
+  const handleRwChange = useCallback(
+    (nextRw: string) => {
+      setRw(nextRw);
+      if (!rt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    },
+    [rt, wilayahOptions],
+  );
+
+  // Jaga pilihan RW/RT tetap valid ketika daftar wilayah diperbarui dari modal Kelola RT/RW
+  useEffect(() => {
+    if (rw && !wilayahOptions.rw_list.some((item) => item.kode_rw === rw && item.is_active)) {
+      setRw("");
+      setRt("");
+      return;
+    }
+    if (rt) {
+      const validRts = buildRtFilterOptions(wilayahOptions, rw);
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    }
+  }, [wilayahOptions, rw, rt]);
 
   // Re-fetch data whenever filters change
   useEffect(() => {
@@ -212,7 +247,7 @@ export function MasterWargaContainer({
       return;
     }
     fetchWargaData(true);
-  }, [domisili, rw, statusKeaktifan, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domisili, rw, rt, statusKeaktifan, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── Real-Time Polling Loop Adaptif (§1.2 & §23.3) ───
   useEffect(() => {
@@ -371,7 +406,10 @@ export function MasterWargaContainer({
           domisili={domisili}
           onDomisiliChange={setDomisili}
           rw={rw}
-          onRwChange={setRw}
+          onRwChange={handleRwChange}
+          rt={rt}
+          onRtChange={setRt}
+          wilayahOptions={wilayahOptions}
           statusKeaktifan={statusKeaktifan}
           onStatusKeaktifanChange={setStatusKeaktifan}
           sort={sort}
@@ -381,6 +419,7 @@ export function MasterWargaContainer({
           onImportWargaClick={() => {
             setIsImportModalOpen(true);
           }}
+          onKelolaWilayahClick={() => setIsKelolaWilayahModalOpen(true)}
         />
 
         {/* ── 2. Data Warga — Card View & Infinite Scroll (§6.1, §6.2, §6.3, §6.4) ── */}
@@ -407,6 +446,16 @@ export function MasterWargaContainer({
           onImportSuccess={async () => {
             // Pembaruan data real-time tanpa refresh halaman (§3.2, §23.3)
             await fetchWargaData(true);
+          }}
+        />
+
+        {/* ── 5. Pop-Up Pengelolaan RT/RW Dinamis ── */}
+        <KelolaWilayahModal
+          isOpen={isKelolaWilayahModalOpen}
+          onClose={() => setIsKelolaWilayahModalOpen(false)}
+          onWilayahUpdated={() => {
+            void refreshWilayah();
+            void fetchWargaData(true);
           }}
         />
       </div>

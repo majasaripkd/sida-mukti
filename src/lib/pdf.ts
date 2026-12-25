@@ -143,28 +143,27 @@ export interface KontrakEksporPdf {
 
 // ─── §10 Constraint dan Dependency Implementasi (Canonical Filename) ────────
 
+import { DEFAULT_RW_CODES, RW_CODE_REGEX } from "@/lib/wilayah-config";
+
 /**
- * Nilai RW yang valid menurut Dokumen Sumber §10:
- * Nilai jadwal_posyandu.rw yang valid adalah "01", "02", "03", "04", atau "05".
+ * Nilai RW yang valid secara dinamis: kode numerik 2 digit "01" hingga "99".
+ * `NILAI_RW_VALID` dipertahankan sebagai daftar fallback default awal (RW 01–05).
  */
-export type NilaiRwValid = "01" | "02" | "03" | "04" | "05";
+export type NilaiRwValid = string;
 
-export const NILAI_RW_VALID = ["01", "02", "03", "04", "05"] as const;
+export const NILAI_RW_VALID = DEFAULT_RW_CODES;
 
 /**
- * Validator nilai RW valid (§10).
+ * Validator nilai RW valid dinamis ("01" – "99").
  */
 export function isValidRw(rw: unknown): rw is NilaiRwValid {
-  return (
-    typeof rw === "string" &&
-    (NILAI_RW_VALID as readonly string[]).includes(rw.trim())
-  );
+  return typeof rw === "string" && RW_CODE_REGEX.test(rw.trim());
 }
 
 /**
- * Normalisasi dan resolusi nilai RW dari sumber string atau objek `jadwal_posyandu.rw` (§10 & §10.2).
- * Jika string berupa angka 1 digit (mis. "1" - "5"), dinormalisasi menjadi 2 digit padded ("01" - "05").
- * Melemparkan error jika di luar rentang nilai valid ("01" - "05").
+ * Normalisasi dan resolusi nilai RW dari sumber string atau objek `jadwal_posyandu.rw`.
+ * Jika string berupa angka 1 digit (mis. "1" - "9"), dinormalisasi menjadi 2 digit padded ("01" - "09").
+ * Melemparkan error jika bukan kode 2 digit yang valid ("01" - "99").
  */
 export function resolveRwFromJadwalPosyandu(
   source: string | { rw: string },
@@ -177,11 +176,16 @@ export function resolveRwFromJadwalPosyandu(
   }
 
   const trimmed = rawRw.trim();
-  const padded = trimmed.length === 1 ? trimmed.padStart(2, "0") : trimmed;
+  if (!/^\d{1,2}$/.test(trimmed)) {
+    throw new Error(
+      `Nilai RW '${rawRw}' tidak valid (§10). Nilai RW wajib berupa angka 2 digit antara 01 hingga 99.`,
+    );
+  }
+  const padded = trimmed.padStart(2, "0");
 
   if (!isValidRw(padded)) {
     throw new Error(
-      `Nilai RW '${rawRw}' tidak valid (§10). Nilai jadwal_posyandu.rw yang valid wajib salah satu dari: ${NILAI_RW_VALID.join(", ")}.`,
+      `Nilai RW '${rawRw}' tidak valid (§10). Nilai RW wajib berupa angka 2 digit antara 01 hingga 99.`,
     );
   }
 
@@ -191,10 +195,10 @@ export function resolveRwFromJadwalPosyandu(
 /**
  * Pola Regex untuk memeriksa Canonical Filename PDF (§10):
  * Format canonical: Posyandu_Sida_Mukti_RW_{rw}.pdf
- * dengan {rw} adalah 01, 02, 03, 04, atau 05.
+ * dengan {rw} adalah kode RW 2 digit dinamis (01–99).
  */
 export const CANONICAL_PDF_FILENAME_REGEX =
-  /^Posyandu_Sida_Mukti_(RW_(0[1-5])|Semua_RW)\.pdf$/;
+  /^Posyandu_Sida_Mukti_(RW_(0[1-9]|[1-9]\d)|Semua_RW)\.pdf$/;
 
 /**
  * Membentuk nama file PDF canonical berdasarkan nilai RW (§10).
@@ -202,6 +206,7 @@ export const CANONICAL_PDF_FILENAME_REGEX =
  *
  * Contoh:
  *   formatCanonicalPdfFilename("01") => "Posyandu_Sida_Mukti_RW_01.pdf"
+ *   formatCanonicalPdfFilename("06") => "Posyandu_Sida_Mukti_RW_06.pdf"
  */
 export function formatCanonicalPdfFilename(
   rwInput: NilaiRwValid | string | { rw: string },
@@ -218,10 +223,10 @@ export function formatCanonicalPdfFilename(
 
 /**
  * Pola Regex untuk memeriksa filename PDF Daftar Warga Belum Melakukan Skrining:
- * Format: Daftar_Warga_Belum_Melakukan_Skrining_(RW_(0[1-5])|Semua_RW)_\d{4}\.pdf
+ * Format: Daftar_Warga_Belum_Melakukan_Skrining_(RW_(0[1-9]|[1-9]\d)|Semua_RW)_\d{4}\.pdf
  */
 export const DAFTAR_WARGA_BELUM_SKRINING_FILENAME_REGEX =
-  /^Daftar_Warga_Belum_Melakukan_Skrining_(RW_(0[1-5])|Semua_RW)_\d{4}\.pdf$/;
+  /^Daftar_Warga_Belum_Melakukan_Skrining_(RW_(0[1-9]|[1-9]\d)|Semua_RW)_\d{4}\.pdf$/;
 
 /**
  * Membentuk nama file PDF untuk Daftar Warga Belum Melakukan Skrining:

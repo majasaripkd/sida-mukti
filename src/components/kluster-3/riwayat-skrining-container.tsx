@@ -26,6 +26,11 @@ import { ModalDetailSkrining } from "./modal-detail-skrining";
 import { ModalEditSkrining } from "./modal-edit-skrining";
 import { CardActions } from "@/components/ui/card-actions";
 import { TabNavigation } from "@/components/tab-navigation";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+} from "@/lib/wilayah-config";
 import {
   formatHeaderSyncTimeWib,
   useRegisterHeaderSync,
@@ -188,10 +193,12 @@ export function RiwayatSkriningKluster3Container({
   const activeTab = controlledActiveTab ?? internalActiveTab;
 
   // Filter & Search State
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [sasaranFilter, setSasaranFilter] = useState<string>("ALL");
   const [rwFilter, setRwFilter] = useState<string>("");
+  const [rtFilter, setRtFilter] = useState<string>("");
   const [periodeFilter, setPeriodeFilter] = useState<"MTD" | "YTD" | "SEMUA">("MTD");
   const [tanggalSelesaiFilter, setTanggalSelesaiFilter] = useState<string>("");
   const [sortOrder, setSortOrder] = useState<"baru-lama" | "lama-baru" | "A-Z" | "Z-A">("A-Z");
@@ -324,7 +331,7 @@ export function RiwayatSkriningKluster3Container({
   // Reset page saat filter berubah
   useEffect(() => {
     pageRef.current = 1;
-  }, [activeTab, sasaranFilter, rwFilter, periodeFilter, tanggalSelesaiFilter, sortOrder]);
+  }, [activeTab, sasaranFilter, rwFilter, rtFilter, periodeFilter, tanggalSelesaiFilter, sortOrder]);
 
   // Fetch Data Function
   const fetchData = useCallback(
@@ -385,6 +392,7 @@ export function RiwayatSkriningKluster3Container({
         if (sasaranFilter !== "ALL") params.set("sasaran", sasaranFilter);
         if (targetTab === "arsip-k3") {
           if (rwFilter) params.set("rw", rwFilter);
+          if (rtFilter) params.set("rt", rtFilter);
           if (periodeFilter) params.set("periode", periodeFilter);
           if (tanggalSelesaiFilter) params.set("tanggal_selesai", tanggalSelesaiFilter);
         }
@@ -478,6 +486,7 @@ export function RiwayatSkriningKluster3Container({
       debouncedSearch,
       sasaranFilter,
       rwFilter,
+      rtFilter,
       periodeFilter,
       tanggalSelesaiFilter,
       sortOrder,
@@ -681,14 +690,26 @@ export function RiwayatSkriningKluster3Container({
     }
   };
 
+  const rwK3Options = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+  });
+  const rtK3Options = buildRtFilterOptions(wilayahOptions, rwFilter, {
+    allValue: "",
+    allLabel: "Semua RT",
+  });
+
   // Label terpilih untuk pemicu visual dropdown filter (§2)
   const activeSasaranLabel =
     SASARAN_K3_OPTIONS.find((opt) => opt.value === sasaranFilter)?.label || "Semua Sasaran K3";
   const activeSortLabel =
     SORT_K3_OPTIONS.find((opt) => opt.value === sortOrder)?.label || "Nama A-Z";
   const activeRwLabel = rwFilter
-    ? RW_K3_OPTIONS.find((opt) => opt.value === rwFilter)?.label || `RW ${rwFilter}`
+    ? rwK3Options.find((opt) => opt.value === rwFilter)?.label || `RW ${rwFilter}`
     : "Semua RW";
+  const activeRtLabel = rtFilter
+    ? rtK3Options.find((opt) => opt.value === rtFilter)?.label || `RT ${rtFilter}`
+    : "Semua RT";
   const activePeriodeLabel =
     PERIODE_K3_OPTIONS.find((opt) => opt.value === periodeFilter)?.label || "MTD (Month-to-Date)";
 
@@ -789,8 +810,8 @@ export function RiwayatSkriningKluster3Container({
               </div>
             </div>
 
-            {/* Baris 2: 5 Filter Spesifik Sejajar Rapi Tanpa Terpotong */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 items-center">
+            {/* Baris 2: 6 Filter Spesifik Sejajar Rapi Tanpa Terpotong */}
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5 items-center">
               {/* 1. Filter Sasaran Spesifik K3 (§5.2) */}
               <div className="group relative w-full min-w-0">
                 <Filter
@@ -878,11 +899,59 @@ export function RiwayatSkriningKluster3Container({
                   id="filter-rw-k3"
                   value={rwFilter}
                   aria-label="Filter RW"
-                  onChange={(e) => setRwFilter(e.target.value)}
+                  onChange={(e) => {
+                    const nextRw = e.target.value;
+                    setRwFilter(nextRw);
+                    if (rtFilter) {
+                      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+                      if (!validRts.some((opt) => opt.value === rtFilter)) {
+                        setRtFilter("");
+                      }
+                    }
+                  }}
                   style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
                 >
-                  {RW_K3_OPTIONS.map((opt) => (
+                  {rwK3Options.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 4. Filter RT (Berjenjang mengikuti RW) */}
+              <div className="group relative w-full min-w-0">
+                <Filter
+                  size={14}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    rtFilter && "border-green-200 bg-green-50/20 text-green-800",
+                  )}
+                >
+                  <span className="truncate">{activeRtLabel}</span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
+                />
+                <select
+                  id="filter-rt-k3"
+                  value={rtFilter}
+                  aria-label="Filter RT"
+                  onChange={(e) => setRtFilter(e.target.value)}
+                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {rtK3Options.map((opt) => (
                     <option
                       key={opt.value}
                       value={opt.value}

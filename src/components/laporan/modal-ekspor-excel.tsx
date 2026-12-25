@@ -15,6 +15,8 @@ import {
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { ModalSnapshotBelumTersedia } from "./modal-snapshot-belum-tersedia";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { buildRwFilterOptions } from "@/lib/wilayah-config";
 import {
   extractResponseErrorMessage,
   fetchClient,
@@ -73,15 +75,6 @@ const BULAN_OPTIONS = [
   { value: "12", label: "Desember" },
 ];
 
-const RW_OPTIONS = [
-  { value: "SEMUA", label: "Semua RW" },
-  { value: "01", label: "RW 01" },
-  { value: "02", label: "RW 02" },
-  { value: "03", label: "RW 03" },
-  { value: "04", label: "RW 04" },
-  { value: "05", label: "RW 05" },
-];
-
 function normalizeRwInput(raw?: string): string {
   if (!raw) return "SEMUA";
   const trimmed = raw.trim();
@@ -103,6 +96,12 @@ export function ModalEksporExcel({
   availableYears: propAvailableYears,
 }: ModalEksporExcelProps) {
   const isRiwayatHariIni = mode === "riwayat-hari-ini";
+  const { wilayah: wilayahOptions } = useWilayahOptions({ includeHistorical: true });
+  const dynamicRwOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "SEMUA",
+    allLabel: "Semua RW",
+    includeInactive: true,
+  });
   const isArsip = mode === "arsip";
   const isK3 = kategori === "K3";
 
@@ -727,7 +726,7 @@ export function ModalEksporExcel({
                     onChange={(e) => setRw(e.target.value)}
                     className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                   >
-                    {RW_OPTIONS.map((item) => (
+                    {dynamicRwOptions.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>

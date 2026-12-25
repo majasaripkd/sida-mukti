@@ -140,9 +140,15 @@ test("PDF Styling, Auto-Wrap & Sanitasi NIK Test Suite", async (t) => {
     assert.equal(fnRw01, `Daftar_Warga_Belum_Melakukan_Skrining_RW_01_${currentYear}.pdf`);
     assert.ok(isCanonicalPdfFilename(fnRw01));
 
-    // 3. Menolak RW tidak valid (misal RW 06)
+    // 3. Mendukung RW dinamis 2 digit (mis. RW 06) dan menolak format tidak valid (00, 100)
+    const fnRw06 = formatFilenameWargaBelumSkrining("06");
+    assert.equal(fnRw06, `Daftar_Warga_Belum_Melakukan_Skrining_RW_06_${currentYear}.pdf`);
+    assert.ok(DAFTAR_WARGA_BELUM_SKRINING_FILENAME_REGEX.test(fnRw06));
     assert.throws(() => {
-      formatFilenameWargaBelumSkrining("06");
+      formatFilenameWargaBelumSkrining("00");
+    });
+    assert.throws(() => {
+      formatFilenameWargaBelumSkrining("100");
     });
   });
 

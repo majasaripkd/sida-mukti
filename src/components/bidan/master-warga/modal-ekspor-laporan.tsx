@@ -24,6 +24,8 @@ import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { ModalSnapshotBelumTersedia } from "@/components/laporan/modal-snapshot-belum-tersedia";
 import { cn } from "@/lib/utils";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { buildRwFilterOptions } from "@/lib/wilayah-config";
 import {
   buildStatusUsiaLabels,
   type AturanStatusUsiaItem,
@@ -261,6 +263,12 @@ export function ModalEksporLaporan({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // ── Snapshot States ──
+  const { wilayah: wilayahOptions } = useWilayahOptions({ includeHistorical: true });
+  const dynamicRwLaporanOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "SEMUA",
+    allLabel: "Semua RW",
+    includeInactive: true,
+  });
   const [isCheckingSnapshot, setIsCheckingSnapshot] = useState<boolean>(false);
   const [isSnapshotAvailable, setIsSnapshotAvailable] = useState<boolean | null>(null);
   const [isCreatingSnapshot, setIsCreatingSnapshot] = useState<boolean>(false);
@@ -805,14 +813,14 @@ export function ModalEksporLaporan({
                     onChange={(e) => setRw(e.target.value)}
                     className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs text-gray-800 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 cursor-pointer shadow-sm"
                   >
-                    {RW_LAPORAN_OPTIONS.map((item) => (
+                    {dynamicRwLaporanOptions.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>
                     ))}
                   </select>
                   <p className="text-[10px] text-gray-400 mt-1">
-                    Pilih semua RW atau wilayah posyandu tertentu (RW 01–05).
+                    Pilih semua RW atau wilayah RW posyandu tertentu sesuai data wilayah aktif &amp; historis.
                   </p>
                 </div>
 

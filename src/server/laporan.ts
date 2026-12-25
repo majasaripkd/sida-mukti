@@ -334,9 +334,9 @@ export async function rekonsiliasiSnapshotStatusMedisBulanBerjalan(
   }
 
   const bulanTahun = new Date(Date.UTC(tahun, bulan - 1, 1));
-  const rwWargaCondition = isSemuaRw(rwFilter)
-    ? {}
-    : { rt_rw: { endsWith: `/${rwFilter}` } };
+  const { buildExactRwFieldFilter } = await import("@/server/wilayah");
+  const rwWargaCondition =
+    (buildExactRwFieldFilter("rt_rw", rwFilter) as Prisma.master_wargaWhereInput | null) ?? {};
 
   // Query warga perempuan aktif pada RW terkait
   const wargasPerempuan = await safeTx.master_warga.findMany({
@@ -580,42 +580,82 @@ export function isSemuaRw(rw: string | null | undefined): boolean {
 }
 
 /**
- * Membangun filter Prisma untuk kolom rt_rw_snapshot agar dapat mencocokkan:
- * 1. Opsi Semua RW (mencakup seluruh RW 01 s/d RW 05)
- * 2. String exact (mis. "01", "02")
- * 3. String padded (mis. "1" -> "01")
- * 4. Format RT/RW (mis. "01/02", "02/02" jika dicari RW "02")
+ * Membangun filter Prisma untuk kolom rt_rw_snapshot secara dinamis & presisi:
+ * 1. Opsi Semua RW (tanpa RT): mencakup seluruh nilai snapshot non-kosong (RW 01–99, bukan statis 01–05).
+ * 2. Opsi Semua RW + RT spesifik: mencocokkan segmen sebelum `/` secara eksak (mis. `startsWith: "01/"`).
+ * 3. RW spesifik (mis. "01", "06") ± RT spesifik: pencocokan eksak RT/RW atau segmen setelah `/`.
+ * 4. Format penuh "RT/RW" (mis. "01/06"): pencocokan eksak.
  */
-export function buildRwSnapshotFilter(rw: string): Prisma.snapshot_sasaran_bulananWhereInput {
-  const rwClean = rw.trim();
+export function buildRwSnapshotFilter(
+  rw: string,
+  rt?: string | null,
+): Prisma.snapshot_sasaran_bulananWhereInput {
+  const rwClean = (rw ?? "").trim();
+  const rtClean = (rt ?? "").trim();
+  const hasRt =
+    rtClean.length > 0 &&
+    !["SEMUA", "ALL", "SEMUA RT", "SEMUA_RT"].includes(rtClean.toUpperCase());
+
+  // Ekstrak RT numerik 2 digit jika ada
+  const rtStripped = hasRt ? rtClean.replace(/^RT\s*/i, "").trim() : "";
+  const rtPadded =
+    rtStripped && /^\d{1,2}$/.test(rtStripped)
+      ? rtStripped.padStart(2, "0")
+      : "";
+  const rtValid = rtPadded && /^(0[1-9]|[1-9]\d)$/.test(rtPadded) ? rtPadded : null;
+  const rtUnpadded = rtValid ? String(Number.parseInt(rtValid, 10)) : null;
+
   if (isSemuaRw(rwClean)) {
-    return {
-      OR: [
-        { rt_rw_snapshot: { in: ["01", "02", "03", "04", "05", "1", "2", "3", "4", "5"] } },
-        { rt_rw_snapshot: { endsWith: "/01" } },
-        { rt_rw_snapshot: { endsWith: "/02" } },
-        { rt_rw_snapshot: { endsWith: "/03" } },
-        { rt_rw_snapshot: { endsWith: "/04" } },
-        { rt_rw_snapshot: { endsWith: "/05" } },
-        { rt_rw_snapshot: { endsWith: "/1" } },
-        { rt_rw_snapshot: { endsWith: "/2" } },
-        { rt_rw_snapshot: { endsWith: "/3" } },
-        { rt_rw_snapshot: { endsWith: "/4" } },
-        { rt_rw_snapshot: { endsWith: "/5" } },
-      ],
-    };
+    if (rtValid) {
+      const clauses: Prisma.snapshot_sasaran_bulananWhereInput[] = [
+        { rt_rw_snapshot: { startsWith: `${rtValid}/` } },
+      ];
+      if (rtUnpadded && rtUnpadded !== rtValid) {
+        clauses.push({ rt_rw_snapshot: { startsWith: `${rtUnpadded}/` } });
+      }
+      return clauses.length === 1 ? clauses[0]! : { OR: clauses };
+    }
+    return { rt_rw_snapshot: { not: "" } };
   }
+
   if (rwClean.includes("/")) {
+    const parts = rwClean.split("/");
+    const r1 = (parts[0] ?? "").trim();
+    const r2 = (parts[1] ?? "").trim();
+    if (/^\d{1,2}$/.test(r1) && /^\d{1,2}$/.test(r2)) {
+      const p1 = r1.padStart(2, "0");
+      const p2 = r2.padStart(2, "0");
+      const variants = new Set([rwClean, `${p1}/${p2}`, `${Number(p1)}/${Number(p2)}`]);
+      return { rt_rw_snapshot: { in: Array.from(variants) } };
+    }
     return { rt_rw_snapshot: rwClean };
   }
-  const rwPadded = rwClean.padStart(2, "0");
-  return {
-    OR: [
-      { rt_rw_snapshot: rwClean },
-      { rt_rw_snapshot: rwPadded },
-      { rt_rw_snapshot: { endsWith: `/${rwPadded}` } },
-    ],
-  };
+
+  const rwStripped = rwClean.replace(/^RW\s*/i, "").trim();
+  const rwPadded = rwStripped.padStart(2, "0");
+  const rwUnpadded = /^\d{1,2}$/.test(rwStripped)
+    ? String(Number.parseInt(rwPadded, 10))
+    : rwStripped;
+
+  if (rtValid) {
+    const exactPairs = new Set<string>([`${rtValid}/${rwPadded}`]);
+    if (rtUnpadded) exactPairs.add(`${rtUnpadded}/${rwPadded}`);
+    if (rwUnpadded !== rwPadded) {
+      exactPairs.add(`${rtValid}/${rwUnpadded}`);
+      if (rtUnpadded) exactPairs.add(`${rtUnpadded}/${rwUnpadded}`);
+    }
+    return { rt_rw_snapshot: { in: Array.from(exactPairs) } };
+  }
+
+  const bareSet = new Set<string>([rwClean, rwPadded, rwUnpadded]);
+  const orClauses: Prisma.snapshot_sasaran_bulananWhereInput[] = [
+    { rt_rw_snapshot: { in: Array.from(bareSet) } },
+    { rt_rw_snapshot: { endsWith: `/${rwPadded}` } },
+  ];
+  if (rwUnpadded !== rwPadded) {
+    orClauses.push({ rt_rw_snapshot: { endsWith: `/${rwUnpadded}` } });
+  }
+  return { OR: orClauses };
 }
 
 /**
@@ -726,13 +766,14 @@ export async function querySnapshotPeriode(
   tahun: number,
   outputLaporan: NamaOutputLaporan,
   tx: Prisma.TransactionClient,
+  rtFilter?: string | null,
 ): Promise<StatusSnapshot> {
   // Rekonsiliasi dinamis snapshot sasaran bulanan pada bulan berjalan untuk siklus status reproduksi perempuan (§4, §14)
   await rekonsiliasiSnapshotStatusMedisBulanBerjalan(bulan, tahun, rwFilter, tx);
 
   const bulanTahun = new Date(Date.UTC(tahun, bulan - 1, 1));
   const sasaranYangDiizinkan = SASARAN_INDIVIDU_PER_OUTPUT[outputLaporan];
-  const rwFilterCondition = buildRwSnapshotFilter(rwFilter);
+  const rwFilterCondition = buildRwSnapshotFilter(rwFilter, rtFilter);
 
   // §4.2 poin 6: Cek ketersediaan snapshot untuk periode ini sebelum query utama.
   // Jika tidak ada satu pun baris snapshot untuk RW dan bulan ini, anggap belum tersedia.
@@ -1285,6 +1326,8 @@ export type ParameterLaporan = {
   output: NamaOutputLaporan;
   /** Nilai RW yang menjadi parameter wilayah laporan. */
   rw: string;
+  /** Nilai RT opsional untuk penyaringan berjenjang (mis. "01"). */
+  rt?: string;
   /** Nomor bulan laporan (1–12). */
   bulan: number;
   /** Tahun laporan (YYYY). */
@@ -1307,6 +1350,8 @@ export type ParameterLaporanTahunan = {
   output: NamaOutputLaporan;
   /** Nilai RW yang menjadi parameter wilayah laporan (§16 poin 1). */
   rw: string;
+  /** Nilai RT opsional untuk penyaringan berjenjang (mis. "01"). */
+  rt?: string;
   /** Tahun laporan (YYYY). Mencakup Januari–Desember. */
   tahun: number;
 };
@@ -4529,7 +4574,7 @@ export async function _buildDataRegisterInTx(
 
   const sasaranYangDiizinkan = SASARAN_INDIVIDU_PER_OUTPUT[output];
 
-  const rwFilterCondition = buildRwSnapshotFilter(rw);
+  const rwFilterCondition = buildRwSnapshotFilter(rw, parameter.rt);
 
   const now = new Date();
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -4868,6 +4913,7 @@ export async function _buildLaporanPeriodeInTx(
     parameter.tahun,
     parameter.output,
     tx,
+    parameter.rt,
   );
 
   if (!statusSnapshot.tersedia) {
@@ -5077,7 +5123,7 @@ export async function _buildLaporanPeriodeInTx(
       const bulanTahun = new Date(
         Date.UTC(parameter.tahun, parameter.bulan - 1, 1),
       );
-      const rwFilterCondition = buildRwSnapshotFilter(parameter.rw);
+      const rwFilterCondition = buildRwSnapshotFilter(parameter.rw, parameter.rt);
       const k2SnapshotRows = await tx.snapshot_sasaran_bulanan.findMany({
         where: {
           bulan_tahun: bulanTahun,

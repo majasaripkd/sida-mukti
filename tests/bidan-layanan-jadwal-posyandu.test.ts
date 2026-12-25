@@ -125,9 +125,9 @@ test("Tab Jadwal Posyandu: Validasi, Ekstraksi Hari, dan Logika Bisnis Suite (_S
     }
   });
 
-  await t.test("5. Validasi Wilayah Sasaran RW: Hanya RW 01–RW 05 (§3.4.4, _Global/02.md §12.6)", () => {
-    // Menerima seluruh RW 01 s.d. 05
-    for (const rwVal of RW_SASARAN_VALUES) {
+  await t.test("5. Validasi Wilayah Sasaran RW Dinamis: 2 digit 01–99 (§3.4.4)", () => {
+    // Menerima seluruh RW default 01 s.d. 05 maupun RW baru dinamis (mis. 06)
+    for (const rwVal of [...RW_SASARAN_VALUES, "06", "12"]) {
       const res = createJadwalPosyanduSchema.safeParse({
         tanggal: tomorrow,
         jam_buka: "08:00",
@@ -137,14 +137,16 @@ test("Tab Jadwal Posyandu: Validasi, Ekstraksi Hari, dan Logika Bisnis Suite (_S
       assert.equal(res.success, true, `RW ${rwVal} wajib valid`);
     }
 
-    // Menolak RW di luar 01–05
-    const resInvalidRw = createJadwalPosyanduSchema.safeParse({
-      tanggal: tomorrow,
-      jam_buka: "08:00",
-      jam_tutup: "11:00",
-      rw: "06",
-    });
-    assert.equal(resInvalidRw.success, false, "RW 06 wajib ditolak");
+    // Menolak RW di luar format 2 digit 01–99
+    for (const badRw of ["00", "100", "6"]) {
+      const resInvalidRw = createJadwalPosyanduSchema.safeParse({
+        tanggal: tomorrow,
+        jam_buka: "08:00",
+        jam_tutup: "11:00",
+        rw: badRw,
+      });
+      assert.equal(resInvalidRw.success, false, `RW ${badRw} wajib ditolak`);
+    }
 
     const resNonDigitRw = createJadwalPosyanduSchema.safeParse({
       tanggal: tomorrow,

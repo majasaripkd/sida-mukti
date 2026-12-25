@@ -74,23 +74,23 @@ export const NAMA_BULAN_INDONESIA: Record<number, string> = {
 
 export type JenisFileLaporan = "Tabel_Rekapitulasi" | "Data_Register";
 
+import { normalizeRtFilterValue } from "@/lib/wilayah-config";
+
 export interface ParameterPenamaanFile {
   jenis_file: JenisFileLaporan;
   sasaran: NamaFileSasaran | string;
   rw: string;
+  rt?: string;
   bulan: number | string;
   tahun: number;
 }
 
 /**
  * §8.1 — Format File dan Penamaan Baku:
- * <Jenis_File_Laporan>_<Sasaran>_RW_<NomorRW>_<Bulan>_<Tahun>.xlsx
- *
- * Contoh:
- *   Tabel_Rekapitulasi_Ibu-Hamil-Nifas-Menyusui_RW_03_Agustus_2026.xlsx
+ * <Jenis_File_Laporan>_<Sasaran>_RW_<NomorRW>[_RT_<NomorRT>]_<Bulan>_<Tahun>.xlsx
  */
 export function formatNamaFileExcel(params: ParameterPenamaanFile): string {
-  const { jenis_file, sasaran, rw, bulan, tahun } = params;
+  const { jenis_file, sasaran, rw, rt, bulan, tahun } = params;
 
   // Normalisasi nomor RW (mendukung Semua RW dan padding 2 digit)
   let rwPart = "";
@@ -100,6 +100,8 @@ export function formatNamaFileExcel(params: ParameterPenamaanFile): string {
     const nomorRwPadded = rw.trim().padStart(2, "0");
     rwPart = `RW_${nomorRwPadded}`;
   }
+  const rtCode = normalizeRtFilterValue(rt);
+  const rtPart = rtCode ? `_RT_${rtCode}` : "";
 
   // Normalisasi bulan
   let bulanStr = "";
@@ -112,7 +114,7 @@ export function formatNamaFileExcel(params: ParameterPenamaanFile): string {
   // Sanitasi sasaran: hilangkan garis miring jika ada, gantikan dengan strip
   const sasaranClean = sasaran.replace(/\//g, "-").trim();
 
-  return `${jenis_file}_${sasaranClean}_${rwPart}_${bulanStr}_${tahun}.xlsx`;
+  return `${jenis_file}_${sasaranClean}_${rwPart}${rtPart}_${bulanStr}_${tahun}.xlsx`;
 }
 
 /**
@@ -385,6 +387,7 @@ export interface RenderHeaderOptions {
   workbook: ExcelJS.Workbook;
   judulUtama: string;
   nomorRw: string;
+  nomorRt?: string;
   kolomTree: KolomTree[];
   totalColumns: number;
 }
@@ -399,6 +402,7 @@ export function renderIdentitasDanHeader(options: RenderHeaderOptions): {
     workbook,
     judulUtama,
     nomorRw,
+    nomorRt,
     kolomTree,
     totalColumns,
   } = options;
@@ -431,12 +435,14 @@ export function renderIdentitasDanHeader(options: RenderHeaderOptions): {
   cellAlamat.font = { name: "Calibri", size: 10 };
   cellAlamat.alignment = { horizontal: "center", vertical: "middle" };
 
-  // Row 4: Nomor RW Dinamis
+  // Row 4: Nomor RW (dan RT bila dipilih spesifik) Dinamis
   const rowRw = worksheet.getRow(4);
   rowRw.height = 16;
   worksheet.mergeCells(4, 2, 4, Math.max(2, totalColumns - 1));
   const cellRw = worksheet.getCell(4, 2);
-  cellRw.value = isSemuaRw(nomorRw) ? "Semua RW" : `RW ${nomorRw.trim().padStart(2, "0")}`;
+  const rwText = isSemuaRw(nomorRw) ? "Semua RW" : `RW ${nomorRw.trim().padStart(2, "0")}`;
+  const rtCodeHeader = normalizeRtFilterValue(nomorRt);
+  cellRw.value = rtCodeHeader ? `${rwText} • RT ${rtCodeHeader}` : rwText;
   cellRw.font = { name: "Calibri", size: 10, bold: true };
   cellRw.alignment = { horizontal: "center", vertical: "middle" };
 
@@ -1907,6 +1913,7 @@ export interface GenerateExcelOptions {
   jenis_file: JenisFileLaporan;
   output: NamaOutputLaporan;
   rw: string;
+  rt?: string;
   tahun: number;
   bulan?: number; // jika ekspor bulanan tunggal
   aturan?: readonly AturanStatusUsiaItem[] | null;
@@ -1949,7 +1956,7 @@ async function renderWorksheetRekapitulasi(
   laporanData: HasilEngineLaporan | HasilEngineLaporanTahunan,
   options: GenerateExcelOptions,
 ): Promise<void> {
-  const { output, rw } = options;
+  const { output, rw, rt } = options;
   const worksheet = workbook.addWorksheet("Rekapitulasi");
   worksheet.views = [{ showGridLines: true }];
 
@@ -1984,6 +1991,7 @@ async function renderWorksheetRekapitulasi(
     workbook,
     judulUtama,
     nomorRw: rw,
+    nomorRt: rt,
     kolomTree: tree,
     totalColumns,
   });
@@ -2083,7 +2091,7 @@ async function renderWorksheetDataRegister(
   laporanData: HasilEngineLaporan | HasilEngineLaporanTahunan,
   options: GenerateExcelOptions,
 ): Promise<void> {
-  const { output, rw } = options;
+  const { output, rw, rt } = options;
   const worksheet = workbook.addWorksheet("Data Register");
   worksheet.views = [{ showGridLines: true }];
 
@@ -2174,6 +2182,7 @@ async function renderWorksheetDataRegister(
     workbook,
     judulUtama,
     nomorRw: rw,
+    nomorRt: rt,
     kolomTree: tree,
     totalColumns,
   });

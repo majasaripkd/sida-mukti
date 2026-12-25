@@ -10,13 +10,14 @@
  * - jam_buka & jam_tutup: TIME, dari Spinner Time Picker (§3.4.3, 12.4, 12.5).
  * - jam_tutup wajib lebih besar dari jam_buka (§3.4.3, §3.9, 12.5).
  * - Jika tanggal sama dengan hari ini di Asia/Jakarta, jam_buka wajib belum terlewati (§3.9).
- * - rw: format dua digit "01" hingga "05" (§3.4.4, 12.6).
+ * - rw: format dua digit dinamis "01" hingga "99" (validasi RW aktif di server).
  */
 
 import { z } from "zod";
+import { DEFAULT_RW_CODES, RW_CODE_REGEX } from "@/lib/wilayah-config";
 
-export const RW_SASARAN_VALUES = ["01", "02", "03", "04", "05"] as const;
-export type RwSasaran = (typeof RW_SASARAN_VALUES)[number];
+export const RW_SASARAN_VALUES = DEFAULT_RW_CODES;
+export type RwSasaran = string;
 
 export const HARI_OPERASIONAL_VALUES = [
   "Senin",
@@ -66,11 +67,16 @@ export function timeStringToMinutes(timeStr: string): number {
 }
 
 /**
- * Validasi RW Sasaran Posyandu (RW 01 – RW 05).
+ * Validasi RW Sasaran Posyandu dinamis (kode 2 digit "01" – "99").
+ * Keaktifan RW terhadap master `wilayah_rw` divalidasi di layer server.
  */
-export const rwJadwalSchema = z.enum(RW_SASARAN_VALUES, {
-  errorMap: () => ({ message: "Wilayah RW harus dipilih antara RW 01 hingga RW 05." }),
-});
+export const rwJadwalSchema = z
+  .string({ required_error: "Wilayah RW wajib dipilih." })
+  .trim()
+  .regex(
+    RW_CODE_REGEX,
+    "Wilayah RW harus berupa kode 2 digit yang valid (01–99).",
+  );
 
 /**
  * Skema dasar data jadwal posyandu tanpa refine.
@@ -191,7 +197,7 @@ export interface JadwalPosyanduItem {
   jamBuka: string; // HH:mm
   jamTutup: string; // HH:mm
   jamOperasional: string; // "08:00 - 11:30 WIB"
-  rw: string; // "01" .. "05"
+  rw: string; // kode 2 digit dinamis, mis. "01", "06", dst.
   isToday: boolean;
   createdAt?: string;
 }

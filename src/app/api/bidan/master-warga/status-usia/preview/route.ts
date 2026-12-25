@@ -29,6 +29,7 @@ export async function POST(request: NextRequest) {
 
     const preview = await previewDampakAturanStatusUsia(rules, {
       rw: parsed.rw,
+      rt: parsed.rt,
       domisili: parsed.domisili,
     });
 

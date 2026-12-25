@@ -464,7 +464,7 @@ export function TambahKaderModal({
                   onChange={(e) => setFormData({ ...formData, rt_rw: e.target.value })}
                   required
                 />
-                <span className="text-[11px] text-gray-400 italic">Format: RT/RW (01–99 / 01–05)</span>
+                <span className="text-[11px] text-gray-400 italic">Format: RT/RW (01–99 / RW aktif)</span>
               </div>
             </div>
 

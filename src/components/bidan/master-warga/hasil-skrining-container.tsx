@@ -35,10 +35,12 @@ import {
   getScreeningFormMeta,
   isAnnualScreeningForm,
 } from "@/lib/screening-form-definitions";
+import { DOMISILI_FILTER_OPTIONS } from "./area-pengelolaan";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
 import {
-  DOMISILI_FILTER_OPTIONS,
-  RW_OPTIONS,
-} from "./area-pengelolaan";
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+} from "@/lib/wilayah-config";
 import {
   POLLING_INTERVAL_ACTIVE_MS,
   POLLING_INTERVAL_IDLE_MS,
@@ -170,7 +172,9 @@ export function HasilSkriningContainer({
   const [activeForm, setActiveForm] = useState<string>(initialData.kategoriForm);
   const [tahun, setTahun] = useState<string>(String(initialTahun));
   const [bulan, setBulan] = useState<string>(String(initialBulan));
+  const { wilayah: wilayahOptions } = useWilayahOptions({ includeHistorical: true });
   const [rw, setRw] = useState<string>("");
+  const [rt, setRt] = useState<string>("");
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [statusFilter, setStatusFilter] = useState<HasilSkriningStatusFilter>("ALL");
   const [sasaranFilter, setSasaranFilter] = useState<string>("");
@@ -279,6 +283,7 @@ export function HasilSkriningContainer({
         params.set("tahun", tahun);
         params.set("bulan", bulan);
         if (rw) params.set("rw", rw);
+        if (rt) params.set("rt", rt);
         if (domisili && domisili !== "Semua Domisili") params.set("domisili", domisili);
         params.set("status", statusFilter);
         if (sasaranFilter) params.set("sasaran", sasaranFilter);
@@ -368,7 +373,21 @@ export function HasilSkriningContainer({
         }
       }
     },
-    [activeForm, tahun, bulan, rw, domisili, statusFilter, sasaranFilter, searchQuery, sort],
+    [activeForm, tahun, bulan, rw, rt, domisili, statusFilter, sasaranFilter, searchQuery, sort],
+  );
+
+  const handleRwChange = useCallback(
+    (nextRw: string) => {
+      setRw(nextRw);
+      if (!rt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw, {
+        includeInactive: true,
+      });
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    },
+    [rt, wilayahOptions],
   );
 
   // Trigger fetch saat filter / form berubah
@@ -378,7 +397,7 @@ export function HasilSkriningContainer({
       return;
     }
     fetchData(true);
-  }, [activeForm, tahun, bulan, rw, domisili, statusFilter, sasaranFilter, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeForm, tahun, bulan, rw, rt, domisili, statusFilter, sasaranFilter, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Adaptive Polling Real-Time
   useEffect(() => {
@@ -533,6 +552,7 @@ export function HasilSkriningContainer({
       }
 
       if (rw) params.set("rw", rw);
+      if (rt) params.set("rt", rt);
       if (domisili && domisili !== "Semua Domisili") params.set("domisili", domisili);
       if (statusFilter !== "ALL") params.set("status", statusFilter);
       if (sasaranFilter) params.set("sasaran", sasaranFilter);
@@ -583,10 +603,22 @@ export function HasilSkriningContainer({
     }
   };
 
+  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+    includeInactive: true,
+  });
+  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, rw, {
+    allValue: "",
+    allLabel: "Semua RT",
+    includeInactive: true,
+  });
+
   // Label Dropdown
   const selectedBulanLabel = BULAN_OPTIONS.find((o) => o.value === bulan)?.label ?? "Semua Bulan";
   const selectedTahunLabel = tahun === "ALL" ? "Semua Tahun" : tahun;
-  const selectedRwLabel = RW_OPTIONS.find((o) => o.value === rw)?.label ?? "Semua RW";
+  const selectedRwLabel = rwFilterOptions.find((o) => o.value === rw)?.label ?? "Semua RW";
+  const selectedRtLabel = rtFilterOptions.find((o) => o.value === rt)?.label ?? "Semua RT";
   const selectedDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((o) => o.value === domisili)?.label ?? domisili;
   const selectedStatusLabel =
@@ -755,8 +787,8 @@ export function HasilSkriningContainer({
             className={cn(
               "grid gap-3 pt-2 border-t border-gray-100",
               showSasaranFilter
-                ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
-                : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+                ? "grid-cols-2 lg:grid-cols-4"
+                : "grid-cols-2 lg:grid-cols-4",
             )}
           >
             {/* Bulan Kunjungan */}
@@ -836,10 +868,10 @@ export function HasilSkriningContainer({
                 <select
                   id="hs-filter-rw"
                   value={rw}
-                  onChange={(e) => setRw(e.target.value)}
+                  onChange={(e) => handleRwChange(e.target.value)}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg text-xs"
                 >
-                  {RW_OPTIONS.map((opt) => (
+                  {rwFilterOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
@@ -847,6 +879,47 @@ export function HasilSkriningContainer({
                 </select>
               </div>
             </div>
+
+            {/* Wilayah RT (Berjenjang mengikuti Wilayah RW) */}
+            <div className="flex flex-col space-y-1 min-w-0">
+              <label htmlFor="hs-filter-rt" className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Wilayah RT</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    rt && "border-primary/40 bg-primary/5 text-green-800",
+                  )}
+                >
+                  <span className="truncate">{selectedRtLabel}</span>
+                </div>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <select
+                  id="hs-filter-rt"
+                  value={rt}
+                  onChange={(e) => setRt(e.target.value)}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg text-xs"
+                >
+                  {rtFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={cn(
+              "grid gap-3",
+              showSasaranFilter
+                ? "grid-cols-2 lg:grid-cols-4"
+                : "grid-cols-1 sm:grid-cols-3",
+            )}
+          >
 
             {/* Domisili */}
             <div className="flex flex-col space-y-1 min-w-0">

@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { formatRwLabel } from "@/lib/wilayah-config";
 import {
   OperationalCardSkeleton,
   cardStaggerStyle,
@@ -197,10 +199,15 @@ export function RollingTugasTab({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successModalMessage, setSuccessModalMessage] = useState<string | null>(null);
 
-  // State untuk Pop-Up Pemilihan RW
+  // State untuk Pop-Up Pemilihan RW dinamis
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [isRwModalOpen, setIsRwModalOpen] = useState<boolean>(false);
   const [selectedRw, setSelectedRw] = useState<string>("RW 01");
-  const RW_OPTIONS = ["RW 01", "RW 02", "RW 03", "RW 04", "RW 05"];
+  const dynamicRwOptions = (
+    wilayahOptions.active_rw_codes.length > 0
+      ? wilayahOptions.active_rw_codes
+      : ["01", "02", "03", "04", "05"]
+  ).map((code) => formatRwLabel(code));
 
   const getKaderCountByRw = (rwLabel: string) => {
     const rwClean = rwLabel.replace(/^rw\s*/i, "").trim().padStart(2, "0");
@@ -632,8 +639,8 @@ export function RollingTugasTab({
         }
       >
         <div className="flex flex-col space-y-4 pt-1">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {RW_OPTIONS.map((rw) => {
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+            {dynamicRwOptions.map((rw) => {
               const isSelected = selectedRw === rw;
               const count = getKaderCountByRw(rw);
               return (

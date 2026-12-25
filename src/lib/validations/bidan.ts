@@ -33,12 +33,12 @@ export const nikBidanSchema = z
   .length(16, "NIK bidan harus berjumlah tepat 16 digit.")
   .regex(/^\d{16}$/, "NIK bidan hanya boleh berisi angka.");
 
-/** RT/RW bidan (§8.7): format DD/RW, RT: 01–99, RW: 01–05. */
+/** RT/RW bidan (§8.7): format DD/RW, RT: 01–99, RW: 01–99 (validasi aktif di server). */
 export const rtRwBidanSchema = z
   .string()
   .regex(
-    /^(0[1-9]|[1-9]\d)\/(0[1-5])$/,
-    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–05.",
+    /^(0[1-9]|[1-9]\d)\/(0[1-9]|[1-9]\d)$/,
+    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–99.",
   );
 
 /** Tanggal lahir bidan (§8.4): tidak setelah hari ini. */

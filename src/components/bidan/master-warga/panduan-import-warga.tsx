@@ -424,11 +424,11 @@ export function PanduanImportWarga({
                     </span>
                   </div>
                   <p className="text-[11px] text-gray-600">
-                    Format baku <strong>DD/RW</strong> (RT 2 digit 01–99, RW 2 digit 01–05). Format sel <strong>Text (@)</strong>.
+                    Format baku <strong>DD/RW</strong> (RT 2 digit 01–99, RW 2 digit sesuai wilayah aktif di menu Kelola RT/RW). Format sel <strong>Text (@)</strong>.
                   </p>
                   <div className="space-y-0.5 pt-1 text-[10px] text-gray-900">
                     <div>
-                      Salah: 1/5, 01-05, 01/06 (RW 06 di luar wilayah), RT 01 RW 02
+                      Salah: 1/5, 01-05, 01/00, RT 01 RW 02, atau RW yang belum terdaftar/nonaktif
                     </div>
                     <div>
                       Benar: 01/05, 02/01, 11/03

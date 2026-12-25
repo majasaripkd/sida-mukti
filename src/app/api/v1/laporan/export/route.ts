@@ -71,6 +71,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const kategoriRaw = searchParams.get("kategori");
   const outputRaw = searchParams.get("output");
   const rwRaw = searchParams.get("rw");
+  const rtRaw = searchParams.get("rt")?.trim() || undefined;
   const tahunRaw = searchParams.get("tahun");
   const bulanRaw = searchParams.get("bulan");
 
@@ -187,6 +188,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         kategori,
         output,
         rw,
+        ...(rtRaw ? { rt: rtRaw } : {}),
         tahun,
       };
       const dataRegister = await buildDataRegister(paramTahunan);
@@ -201,6 +203,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         kategori,
         output,
         rw,
+        ...(rtRaw ? { rt: rtRaw } : {}),
         tahun,
       };
       // Lapis 2 — Optimasi beban server:
@@ -215,6 +218,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         kategori,
         output,
         rw,
+        ...(rtRaw ? { rt: rtRaw } : {}),
         bulan,
         tahun,
       };
@@ -246,6 +250,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       jenis_file,
       sasaran: namaSasaranFile,
       rw,
+      ...(rtRaw ? { rt: rtRaw } : {}),
       bulan: bulanNama,
       tahun,
     });
@@ -256,6 +261,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       jenis_file,
       output,
       rw,
+      ...(rtRaw ? { rt: rtRaw } : {}),
       tahun,
       bulan,
       aturan: aturanAktif,

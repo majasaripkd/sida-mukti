@@ -38,6 +38,8 @@ import {
 } from "@/lib/status-usia-config";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { getKategoriPelayananUtama, isStatusMedis } from "@/lib/skrining";
+import { buildExactRtRwFieldFilter } from "@/server/wilayah";
+import { normalizeRtFilterValue, normalizeRwFilterValue } from "@/lib/wilayah-config";
 import { type Prisma, type domisili, type status_antrean } from "@prisma/client";
 
 // ─── Constants & Errors ───────────────────────────────────────────────────────
@@ -157,6 +159,7 @@ export interface DampakLintasFormSummary extends PerubahanLintasFormInfo {
 
 export interface StatusUsiaPreviewFilter {
   rw?: string;
+  rt?: string;
   domisili?: string;
 }
 
@@ -175,6 +178,7 @@ export interface StatusUsiaPreviewResult {
   status_kunci: StatusKunciAntreanAktif;
   filter: {
     rw: string;
+    rt: string;
     domisili: string;
   };
 }
@@ -420,30 +424,9 @@ function buildActiveWargaWhereForPreview(
     whereConditions.push({ domisili: "WARGA_LUAR" as domisili });
   }
 
-  const rwRaw = filter?.rw?.trim() ?? "";
-  const rwUpper = rwRaw.toUpperCase();
-  if (
-    rwRaw &&
-    rwUpper !== "SEMUA" &&
-    rwUpper !== "ALL" &&
-    rwUpper !== "SEMUA RW"
-  ) {
-    const rwClean = rwRaw.replace(/^RW\s*/i, "").trim();
-    if (rwClean) {
-      const rwPadded = rwClean.padStart(2, "0");
-      const rwNum = parseInt(rwClean, 10);
-      const rwUnpadded = Number.isNaN(rwNum) ? rwClean : String(rwNum);
-      if (rwPadded !== rwUnpadded) {
-        whereConditions.push({
-          OR: [
-            { rt_rw: { endsWith: `/${rwPadded}` } },
-            { rt_rw: { endsWith: `/${rwUnpadded}` } },
-          ],
-        });
-      } else {
-        whereConditions.push({ rt_rw: { endsWith: `/${rwClean}` } });
-      }
-    }
+  const rtRwWhere = buildExactRtRwFieldFilter("rt_rw", filter?.rw, filter?.rt);
+  if (rtRwWhere) {
+    whereConditions.push(rtRwWhere as Prisma.master_wargaWhereInput);
   }
 
   return whereConditions.length === 1
@@ -453,14 +436,11 @@ function buildActiveWargaWhereForPreview(
 
 function normalizeFilterLabels(filter?: StatusUsiaPreviewFilter): {
   rw: string;
+  rt: string;
   domisili: string;
 } {
-  const rwRaw = filter?.rw?.trim() ?? "";
-  const rwUpper = rwRaw.toUpperCase();
-  const rw =
-    !rwRaw || rwUpper === "SEMUA" || rwUpper === "ALL" || rwUpper === "SEMUA RW"
-      ? ""
-      : rwRaw.replace(/^RW\s*/i, "").trim().padStart(2, "0");
+  const rw = normalizeRwFilterValue(filter?.rw) ?? "";
+  const rt = normalizeRtFilterValue(filter?.rt) ?? "";
 
   const domRaw = filter?.domisili?.trim() ?? "";
   const domUpper = domRaw.toUpperCase();
@@ -471,7 +451,7 @@ function normalizeFilterLabels(filter?: StatusUsiaPreviewFilter): {
         ? "Warga Luar"
         : "Semua Domisili";
 
-  return { rw, domisili: domisiliLabel };
+  return { rw, rt, domisili: domisiliLabel };
 }
 
 // ─── Count & Impact Simulation (Including Cross-Form / Kluster Impact) ────────

@@ -15,7 +15,8 @@ export const runtime = "nodejs";
  *
  * Query params:
  *   - sasaran : string sasaran individu | "SEMUA" (semua sasaran)
- *   - rw      : "01"–"05" | "SEMUA" (semua RW)
+ *   - rw      : kode RW dinamis (mis. "01", "06") | "SEMUA" (semua RW)
+ *   - rt      : kode RT dinamis (opsional, mis. "01") | "SEMUA" (semua RT)
  *   - format  : "xlsx" (untuk PDF gunakan client-side jsPDF)
  *
  * Struktur kolom identik dengan Template_Import_Warga.xlsx (§11.3).
@@ -29,6 +30,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const searchParams = request.nextUrl.searchParams;
     const rawSasaran = searchParams.get("sasaran")?.trim() || "SEMUA";
     const rawRw = searchParams.get("rw")?.trim() || "SEMUA";
+    const rawRt = searchParams.get("rt")?.trim() || "";
     const rawStatus =
       searchParams.get("status_keaktifan")?.trim() ||
       searchParams.get("status")?.trim() ||
@@ -52,6 +54,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const rwUpper = rawRw.toUpperCase();
     const isSemuaRw = rwUpper === "SEMUA" || rwUpper === "ALL" || rwUpper === "SEMUA RW";
     const rw = isSemuaRw ? "SEMUA" : rawRw;
+    const rtUpper = rawRt.toUpperCase();
+    const rt =
+      !rawRt || rtUpper === "SEMUA" || rtUpper === "ALL" || rtUpper === "SEMUA RT"
+        ? ""
+        : rawRt.replace(/^RT\s*/i, "").trim().padStart(2, "0");
 
     const statusUpper = rawStatus.toUpperCase();
     const isSemuaStatus = !rawStatus || statusUpper === "SEMUA" || statusUpper === "SEMUA STATUS";
@@ -67,9 +74,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       sort: "a-z",
     };
 
-    // Filter RW
+    // Filter RW & RT presisi
     if (rw !== "SEMUA") {
       filter.rw = rw.replace(/^RW\s*/i, "").trim();
+    }
+    if (rt) {
+      filter.rt = rt;
     }
 
     // Filter sasaran individu (derived attribute — diproses post-processing di listWarga)
@@ -115,7 +125,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       year: "numeric",
     });
 
-    const rwLabel = rw === "SEMUA" ? "Semua RW" : `RW ${rw.padStart(2, "0")}`;
+    const rwLabelBase = rw === "SEMUA" ? "Semua RW" : `RW ${rw.padStart(2, "0")}`;
+    const rwLabel = rt ? `${rwLabelBase} • RT ${rt}` : rwLabelBase;
     const sasaranLabel = sasaran === "SEMUA" ? "Semua Sasaran" : sasaran;
     const statusLabel =
       statusKeaktifan === "Semua" || statusKeaktifan === "SEMUA"
@@ -127,6 +138,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // Pola: Data_Sasaran_[Sasaran]_[Status]_[Domisili]_[RW].xlsx
     const sasaranFile = sasaran === "SEMUA" ? "Semua_Sasaran" : `Sasaran_${sasaran.replace(/\s+/g, "_")}`;
     const rwFile = rw === "SEMUA" ? "Semua_RW" : `RW_${rw.padStart(2, "0")}`;
+    const rtFile = rt ? `_RT_${rt}` : "";
     const statusFile =
       statusKeaktifan && statusKeaktifan !== "Semua" && statusKeaktifan !== "SEMUA"
         ? `_${statusKeaktifan}`
@@ -135,7 +147,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       domisili && domisili !== "SEMUA" && domisili !== "Semua Domisili"
         ? `_${domisili.replace(/\s+/g, "_")}`
         : "";
-    const filename = `Data_${sasaranFile}${statusFile}${domisiliFile}_${rwFile}.xlsx`;
+    const filename = `Data_${sasaranFile}${statusFile}${domisiliFile}_${rwFile}${rtFile}.xlsx`;
 
     // ── Build Excel Workbook ──────────────────────────────────────────────────
     const workbook = new ExcelJS.Workbook();

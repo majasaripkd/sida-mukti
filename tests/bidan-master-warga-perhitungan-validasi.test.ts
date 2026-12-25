@@ -69,17 +69,18 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
 
   // ─── 2. VALIDASI RT/RW (§16, §16.1, §16.2, Global 02 §1.14) ───
   await t.test("2. Validasi Format dan Batas Nilai RT/RW (§16)", () => {
-    // 2.1 Format valid: RT 01–99, RW 01–05
+    // 2.1 Format valid: RT 01–99, RW 01–99 (validasi aktif dilakukan di server)
     assert.doesNotThrow(() => rtRwSchema.parse("01/01"));
     assert.doesNotThrow(() => rtRwSchema.parse("12/03"));
     assert.doesNotThrow(() => rtRwSchema.parse("99/05"));
+    assert.doesNotThrow(() => rtRwSchema.parse("01/06"));
 
     // 2.2 RT 00 ditolak (harus 01–99)
     assert.throws(() => rtRwSchema.parse("00/01"));
 
-    // 2.3 RW di luar 01–05 ditolak (misal 00 atau 06)
+    // 2.3 RW 00 atau di luar 2 digit ditolak
     assert.throws(() => rtRwSchema.parse("01/00"));
-    assert.throws(() => rtRwSchema.parse("01/06"));
+    assert.throws(() => rtRwSchema.parse("01/100"));
 
     // 2.4 Format tanpa leading zero atau tidak 2 digit
     assert.throws(() => rtRwSchema.parse("1/1"));

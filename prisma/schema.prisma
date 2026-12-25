@@ -229,6 +229,7 @@ model master_warga {
   snapshot_sasaran_bulanan snapshot_sasaran_bulanan[]
   riwayat_status_medis     riwayat_status_medis[]
 
+  @@index([rt_rw])
   @@map("master_warga")
 }
 
@@ -288,6 +289,68 @@ model riwayat_aturan_status_usia {
 
   @@index([diperbarui_pada(sort: Desc)])
   @@map("riwayat_aturan_status_usia")
+}
+
+// ─── wilayah_rw ───────────────────────────────────────────────────────────────
+//
+// Tabel master dinamis daftar RW (mengikuti pola aturan_status_usia).
+// Non-destruktif: penonaktifan memakai is_active = false; hapus permanen hanya
+// diizinkan bila jumlah referensi di seluruh tabel operasional & historis = 0.
+model wilayah_rw {
+  id         Int          @id @default(autoincrement())
+  kode_rw    String       @unique @db.VarChar(2)
+  label      String       @db.VarChar(30)
+  urutan     Int          @default(1) @db.SmallInt
+  is_active  Boolean      @default(true)
+  created_at DateTime     @default(now())
+  updated_at DateTime     @updatedAt
+  updated_by String?      @db.VarChar(100)
+
+  daftar_rt  wilayah_rt[]
+
+  @@index([is_active, urutan, kode_rw])
+  @@map("wilayah_rw")
+}
+
+// ─── wilayah_rt ───────────────────────────────────────────────────────────────
+//
+// Tabel master dinamis daftar RT di bawah RW tertentu.
+// Format penyimpanan pada tabel operasional tetap VARCHAR(10) ("RT/RW").
+model wilayah_rt {
+  id         Int        @id @default(autoincrement())
+  rw_id      Int
+  kode_rw    String     @db.VarChar(2)
+  kode_rt    String     @db.VarChar(2)
+  is_active  Boolean    @default(true)
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+  updated_by String?    @db.VarChar(100)
+
+  rw         wilayah_rw @relation(fields: [rw_id], references: [id], onDelete: Restrict)
+
+  @@unique([rw_id, kode_rt])
+  @@unique([kode_rw, kode_rt])
+  @@index([kode_rw, is_active, kode_rt])
+  @@map("wilayah_rt")
+}
+
+// ─── riwayat_perubahan_wilayah ────────────────────────────────────────────────
+//
+// Audit log perubahan konfigurasi wilayah RT/RW (non-destructive additive table).
+model riwayat_perubahan_wilayah {
+  id                  Int      @id @default(autoincrement())
+  aksi                String   @db.VarChar(40)
+  target_tipe         String   @db.VarChar(10)
+  target_kode         String   @db.VarChar(20)
+  detail_json         Json?    @db.JsonB
+  ringkasan_perubahan String   @db.Text
+  jumlah_warga_dampak Int      @default(0)
+  diubah_oleh_modul   String   @db.VarChar(50)
+  nama_aktor_snapshot String   @db.VarChar(100)
+  diperbarui_pada     DateTime @default(now())
+
+  @@index([diperbarui_pada(sort: Desc)])
+  @@map("riwayat_perubahan_wilayah")
 }
 
 // Current operational queue state. Historical/report snapshots deliberately

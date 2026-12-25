@@ -12,6 +12,7 @@ import {
   createJadwalPosyanduSchema,
   updateJadwalPosyanduSchema,
 } from "@/lib/validations/schema";
+import { WilayahValidationError } from "@/server/wilayah";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -106,11 +107,14 @@ export async function POST(request: NextRequest) {
       }
     );
   } catch (error) {
-    if (error instanceof ZodError) {
+    if (error instanceof ZodError || error instanceof WilayahValidationError) {
       return NextResponse.json(
         {
           success: false,
-          error: error.errors[0]?.message ?? "Validasi gagal.",
+          error:
+            error instanceof ZodError
+              ? (error.errors[0]?.message ?? "Validasi gagal.")
+              : error.message,
         },
         { status: 400 }
       );
@@ -202,11 +206,14 @@ export async function PUT(request: NextRequest) {
       }
     );
   } catch (error) {
-    if (error instanceof ZodError) {
+    if (error instanceof ZodError || error instanceof WilayahValidationError) {
       return NextResponse.json(
         {
           success: false,
-          error: error.errors[0]?.message ?? "Validasi gagal.",
+          error:
+            error instanceof ZodError
+              ? (error.errors[0]?.message ?? "Validasi gagal.")
+              : error.message,
         },
         { status: 400 }
       );

@@ -106,8 +106,14 @@ async function runTests() {
   assert.equal(resolveRwFromJadwalPosyandu("2"), "02");
   assert.equal(resolveRwFromJadwalPosyandu("5"), "05");
 
-  // Rejection nilai RW di luar 01-05
-  for (const invalidRw of ["00", "06", "10", "99", "rw01", ""]) {
+  // Mendukung RW dinamis 2 digit (01–99)
+  for (const dynRw of ["06", "10", "99"]) {
+    assert.equal(isValidRw(dynRw), true, `RW ${dynRw} harus valid secara dinamis`);
+    assert.equal(resolveRwFromJadwalPosyandu(dynRw), dynRw);
+  }
+
+  // Rejection nilai RW tidak valid
+  for (const invalidRw of ["00", "100", "rw01", ""]) {
     assert.equal(isValidRw(invalidRw), false, `RW ${invalidRw} harus tidak valid`);
     assert.throws(() => {
       resolveRwFromJadwalPosyandu(invalidRw);
@@ -149,7 +155,9 @@ async function runTests() {
   // Pemeriksaan parser dan regex
   assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_01.pdf"), true);
   assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_05.pdf"), true);
-  assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_06.pdf"), false);
+  assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_06.pdf"), true);
+  assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_00.pdf"), false);
+  assert.equal(isCanonicalPdfFilename("Posyandu_Sida_Mukti_RW_100.pdf"), false);
   assert.equal(isCanonicalPdfFilename("posyandu_sida_mukti_rw_01.pdf"), false);
   assert.equal(isCanonicalPdfFilename("Laporan_Posyandu.pdf"), false);
   assert.equal(isCanonicalPdfFilename("Posyandu_RW_01.pdf"), false);

@@ -63,7 +63,12 @@ import type {
   StatusUsiaOverview,
   StatusUsiaPreviewResult,
 } from "@/server/status-usia";
-import { DOMISILI_FILTER_OPTIONS, RW_OPTIONS } from "./area-pengelolaan";
+import { DOMISILI_FILTER_OPTIONS } from "./area-pengelolaan";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+} from "@/lib/wilayah-config";
 
 type GroupFilter = "ALL" | "BULAN_K2" | "TAHUN_K2" | "TAHUN_K3";
 
@@ -229,8 +234,10 @@ export function StatusUsiaContainer({
   );
 
   // ── UI Filters ──
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [activeGroup, setActiveGroup] = useState<GroupFilter>("ALL");
   const [previewRw, setPreviewRw] = useState<string>("");
+  const [previewRt, setPreviewRt] = useState<string>("");
   const [previewDomisili, setPreviewDomisili] = useState<string>("Semua Domisili");
 
   // ── Preview & Save States ──
@@ -376,6 +383,7 @@ export function StatusUsiaContainer({
           body: JSON.stringify({
             aturan: serializeRulesForPayload(draftRules),
             rw: previewRw || undefined,
+            rt: previewRt || undefined,
             domisili:
               previewDomisili !== "Semua Domisili"
                 ? previewDomisili
@@ -413,7 +421,19 @@ export function StatusUsiaContainer({
         setIsPreviewLoading(false);
       }
     }
-  }, [draftRules, previewRw, previewDomisili, validation.valid]);
+  }, [draftRules, previewRw, previewRt, previewDomisili, validation.valid]);
+
+  const handlePreviewRwChange = useCallback(
+    (nextRw: string) => {
+      setPreviewRw(nextRw);
+      if (!previewRt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === previewRt)) {
+        setPreviewRt("");
+      }
+    },
+    [previewRt, wilayahOptions],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -672,8 +692,19 @@ export function StatusUsiaContainer({
     ];
   }, [draftRules]);
 
+  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+  });
+  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, previewRw, {
+    allValue: "",
+    allLabel: "Semua RT",
+  });
+
   const selectedPreviewRwLabel =
-    RW_OPTIONS.find((opt) => opt.value === previewRw)?.label || "Semua RW";
+    rwFilterOptions.find((opt) => opt.value === previewRw)?.label || "Semua RW";
+  const selectedPreviewRtLabel =
+    rtFilterOptions.find((opt) => opt.value === previewRt)?.label || "Semua RT";
   const selectedPreviewDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === previewDomisili)?.label ||
     "Semua Domisili";
@@ -1336,9 +1367,9 @@ export function StatusUsiaContainer({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 shrink-0">
               {/* Filter Domisili khusus pratinjau */}
-              <div className="relative min-w-[140px]">
+              <div className="col-span-2 sm:col-span-1 relative min-w-[130px]">
                 <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
                   <span className="inline-flex items-center gap-1.5 truncate">
                     <Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />
@@ -1362,7 +1393,7 @@ export function StatusUsiaContainer({
               </div>
 
               {/* Filter RW khusus pratinjau */}
-              <div className="relative min-w-[120px]">
+              <div className="relative min-w-[110px]">
                 <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
                   <span className="inline-flex items-center gap-1.5 truncate">
                     <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
@@ -1374,10 +1405,34 @@ export function StatusUsiaContainer({
                   id="status-usia-preview-rw"
                   aria-label="Filter wilayah RW untuk pratinjau dampak"
                   value={previewRw}
-                  onChange={(e) => setPreviewRw(e.target.value)}
+                  onChange={(e) => handlePreviewRwChange(e.target.value)}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 >
-                  {RW_OPTIONS.map((opt) => (
+                  {rwFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filter RT khusus pratinjau (Berjenjang mengikuti RW) */}
+              <div className="relative min-w-[110px]">
+                <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                    <span className="truncate">{selectedPreviewRtLabel}</span>
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0 ml-1" />
+                </div>
+                <select
+                  id="status-usia-preview-rt"
+                  aria-label="Filter wilayah RT untuk pratinjau dampak"
+                  value={previewRt}
+                  onChange={(e) => setPreviewRt(e.target.value)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                >
+                  {rtFilterOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>

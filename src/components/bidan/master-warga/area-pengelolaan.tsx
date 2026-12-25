@@ -9,6 +9,7 @@ import {
   MapPin,
   Home,
   ChevronDown,
+  Settings2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/search-input";
@@ -18,12 +19,20 @@ import {
   buildSasaranFilterOptions,
   type AturanStatusUsiaItem,
 } from "@/lib/status-usia-config";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+  type WilayahOptionsPayload,
+} from "@/lib/wilayah-config";
 
 export interface AreaPengelolaanProps {
   domisili?: string;
   onDomisiliChange?: (domisili: string) => void;
   rw: string;
   onRwChange: (rw: string) => void;
+  rt?: string;
+  onRtChange?: (rt: string) => void;
+  wilayahOptions?: WilayahOptionsPayload | null;
   sasaran?: string;
   onSasaranChange?: (sasaran: string) => void;
   statusKeaktifan: string;
@@ -35,6 +44,7 @@ export interface AreaPengelolaanProps {
   /** @deprecated Tombol Download Template dipindahkan ke dalam modal Import Data Warga */
   onDownloadTemplateClick?: () => void;
   onImportWargaClick?: () => void;
+  onKelolaWilayahClick?: () => void;
   /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Sasaran */
   onDownloadSasaranClick?: () => void;
   /** @deprecated Tombol Laporan dipindahkan ke submenu Laporan */
@@ -116,6 +126,9 @@ export function AreaPengelolaan({
   onDomisiliChange,
   rw,
   onRwChange,
+  rt = "",
+  onRtChange,
+  wilayahOptions,
   statusKeaktifan,
   onStatusKeaktifanChange,
   sort,
@@ -123,14 +136,29 @@ export function AreaPengelolaan({
   onSearchChange,
   onTambahWargaClick,
   onImportWargaClick,
+  onKelolaWilayahClick,
   className,
 }: AreaPengelolaanProps) {
+  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+  });
+  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, rw, {
+    allValue: "",
+    allLabel: "Semua RT",
+  });
+
   // Label terpusat simetris untuk tombol pemicu filter (mengacu pada Dashboard Bidan)
   const selectedDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === domisili)?.label || domisili;
 
   const selectedRwLabel =
-    RW_OPTIONS.find((opt) => opt.value === rw)?.label || (rw ? `RW ${rw}` : "Semua RW");
+    rwFilterOptions.find((opt) => opt.value === rw)?.label ||
+    (rw ? `RW ${rw}` : "Semua RW");
+
+  const selectedRtLabel =
+    rtFilterOptions.find((opt) => opt.value === rt)?.label ||
+    (rt ? `RT ${rt}` : "Semua RT");
 
   const selectedStatusKeaktifanLabel =
     STATUS_KEAKTIFAN_OPTIONS.find((opt) => opt.value === statusKeaktifan)?.label || statusKeaktifan;
@@ -159,7 +187,7 @@ export function AreaPengelolaan({
           />
         </div>
 
-        {/* Action Buttons: Tambah Warga, Import Warga */}
+        {/* Action Buttons: Tambah Warga, Import Warga, Kelola RT/RW */}
         <div className="grid grid-cols-2 xl:flex xl:items-center gap-2 shrink-0">
           {/* Tambah Warga — Primary pill button (§4.1, _Global/03.md §18.6) */}
           <Button
@@ -168,7 +196,7 @@ export function AreaPengelolaan({
             variant="default"
             size="sm"
             onClick={onTambahWargaClick}
-            className="flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap w-full xl:w-[152px]"
+            className="col-span-2 xl:col-span-1 flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap w-full xl:w-[144px]"
           >
             <UserPlus className="h-4 w-4 stroke-[2]" />
             <span>Tambah Warga</span>
@@ -181,16 +209,29 @@ export function AreaPengelolaan({
             variant="outline"
             size="sm"
             onClick={onImportWargaClick}
-            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[152px]"
+            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[140px]"
           >
             <Upload className="h-4 w-4 stroke-[1.75]" />
             <span>Import Warga</span>
           </Button>
+
+          {/* Kelola RT/RW — Outline button sejajar dengan Import Warga */}
+          <Button
+            type="button"
+            id="kelola-wilayah-btn"
+            variant="outline"
+            size="sm"
+            onClick={onKelolaWilayahClick}
+            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[140px]"
+          >
+            <Settings2 className="h-4 w-4 stroke-[1.75]" />
+            <span>Kelola RT/RW</span>
+          </Button>
         </div>
       </div>
 
-      {/* ── Bottom Bar: Filters & Sorting (§4.1, §5.1, §5.2) ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-gray-100">
+      {/* ── Bottom Bar: 5 Filters & Sorting (Domisili | Wilayah RW | Wilayah RT | Status Keaktifan | Urutkan) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
         {/* 1. Filter Domisili (di sebelah kiri kotak filter wilayah RW) */}
         <div className="flex flex-col space-y-1 min-w-0">
           <label
@@ -238,7 +279,7 @@ export function AreaPengelolaan({
           </div>
         </div>
 
-        {/* 2. Dropdown RW (§4.1) */}
+        {/* 2. Dropdown RW */}
         <div className="flex flex-col space-y-1 min-w-0">
           <label
             htmlFor="dropdown-rw"
@@ -252,11 +293,17 @@ export function AreaPengelolaan({
               className={cn(
                 "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
                 "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                rw !== "" && "border-green-200 bg-green-50/20 text-green-800 font-medium",
               )}
             >
               <span className="truncate">{selectedRwLabel}</span>
             </div>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 text-gray-400 z-10" />
+            <ChevronDown
+              className={cn(
+                "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                rw !== "" ? "text-green-700" : "text-gray-400",
+              )}
+            />
             <select
               id="dropdown-rw"
               value={rw}
@@ -265,7 +312,54 @@ export function AreaPengelolaan({
               style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px" }}
               className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
             >
-              {RW_OPTIONS.map((opt) => (
+              {rwFilterOptions.map((opt) => (
+                <option
+                  key={opt.value}
+                  value={opt.value}
+                  className="text-center font-roboto text-xs"
+                  style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px", textAlign: "center" }}
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* 3. Dropdown RT (Berjenjang mengikuti Wilayah RW) */}
+        <div className="flex flex-col space-y-1 min-w-0">
+          <label
+            htmlFor="dropdown-rt"
+            className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+          >
+            <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+            <span>Wilayah RT</span>
+          </label>
+          <div className="group relative w-full min-w-0">
+            <div
+              className={cn(
+                "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                rt !== "" && "border-green-200 bg-green-50/20 text-green-800 font-medium",
+              )}
+            >
+              <span className="truncate">{selectedRtLabel}</span>
+            </div>
+            <ChevronDown
+              className={cn(
+                "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                rt !== "" ? "text-green-700" : "text-gray-400",
+              )}
+            />
+            <select
+              id="dropdown-rt"
+              value={rt}
+              aria-label="Filter berdasarkan wilayah RT"
+              onChange={(e) => onRtChange?.(e.target.value)}
+              style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px" }}
+              className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            >
+              {rtFilterOptions.map((opt) => (
                 <option
                   key={opt.value}
                   value={opt.value}
@@ -326,8 +420,8 @@ export function AreaPengelolaan({
           </div>
         </div>
 
-        {/* 4. Sorting (§4.1: A-Z, Z-A, baru-lama, lama-baru) */}
-        <div className="flex flex-col space-y-1 min-w-0">
+        {/* 5. Sorting (§4.1: A-Z, Z-A, baru-lama, lama-baru) */}
+        <div className="col-span-2 lg:col-span-1 flex flex-col space-y-1 min-w-0">
           <label
             htmlFor="dropdown-sorting"
             className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"

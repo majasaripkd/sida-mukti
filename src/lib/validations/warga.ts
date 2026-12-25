@@ -9,7 +9,7 @@
  *   - no_kk: tepat 16 digit angka (§1.8).
  *   - tanggal_lahir: DATE, tidak boleh setelah hari ini pada timezone
  *     Asia/Jakarta (§1.5).
- *   - rt_rw: format DD/RW, RT = 2 digit 01–99, RW ∈ {01,02,03,04,05} (§1.14).
+ *   - rt_rw: format DD/RW, RT = 2 digit 01–99, RW = 2 digit 01–99 (validasi keaktifan RW/RT di server).
  *   - status_medis: hanya untuk Perempuan usia < 60 tahun (§1.17);
  *     validasi superRefine wajib pada backend.
  *   - status_keaktifan_warga: transition rules (§1.18, §1.19).
@@ -121,13 +121,13 @@ export const noKkSchema = z
 /**
  * rt_rw: format "RT/RW".
  * RT: 2 digit numerik 01–99.
- * RW: hanya 01, 02, 03, 04, atau 05 (§1.14, §16.1, §16.2).
+ * RW: 2 digit numerik 01–99 (keanggotaan aktif divalidasi terhadap tabel wilayah_rw/wilayah_rt di server).
  */
 export const rtRwSchema = z
   .string()
   .regex(
-    /^(0[1-9]|[1-9]\d)\/(0[1-5])$/,
-    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–05.",
+    /^(0[1-9]|[1-9]\d)\/(0[1-9]|[1-9]\d)$/,
+    "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–99.",
   );
 
 /** Tanggal lahir: DATE, kalender valid, tidak setelah hari ini pada Asia/Jakarta (§1.5, §18.1, §18.3). */

@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import { buildRwFilterOptions } from "@/lib/wilayah-config";
 import {
   Download,
   FileSpreadsheet,
@@ -583,6 +585,13 @@ function Step4Wilayah({
   selected: string;
   onSelect: (val: string) => void;
 }) {
+  const { wilayah: wilayahOptions } = useWilayahOptions();
+  const rwChoices = buildRwFilterOptions(wilayahOptions, {
+    allValue: "SEMUA",
+    allLabel: "Semua RW",
+    includeDescription: true,
+  });
+
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 mb-4">
@@ -593,7 +602,7 @@ function Step4Wilayah({
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
-        {RW_OPTIONS.map((opt) => (
+        {rwChoices.map((opt) => (
           <button
             key={opt.value}
             type="button"

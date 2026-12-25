@@ -11,6 +11,14 @@ import {
 } from "@/lib/skrining";
 import { type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { getWilayahOptions } from "@/server/wilayah";
+import {
+  DEFAULT_WILAYAH_RW_LABELS,
+  extractRwCode,
+  formatRwLabel,
+  sortKodeWilayah,
+  type WilayahOptionsPayload,
+} from "@/lib/wilayah-config";
 
 export { ALL_SASARAN_K2, ALL_SASARAN_K3 };
 
@@ -83,6 +91,7 @@ export interface BidanDashboardSnapshot {
   kehadiranPerRwBulanBerjalan: KehadiranPerRw[];
   daftarWargaBelumSkrining: WargaBelumSkriningItem[];
   daftarRw: string[];
+  wilayahOptions?: WilayahOptionsPayload;
   notifikasi: {
     unreadCount: number;
     items: BidanNotifikasiItem[];
@@ -96,40 +105,16 @@ const BULAN_NAMES = [
 
 
 
-export const CANONICAL_RW_LIST = [
-  "RW 01",
-  "RW 02",
-  "RW 03",
-  "RW 04",
-  "RW 05"
-] as const;
+export const CANONICAL_RW_LIST = DEFAULT_WILAYAH_RW_LABELS;
 
 const SASARAN_K2 = new Set<string>(ALL_SASARAN_K2);
 
 /**
- * Mengekstrak label RW canonical ("RW 01", "RW 02", dll.) dari format penyimpanan RT/RW (contoh: "01/05" atau "RW 01").
- * Sesuai _Global/02.md §1.14 & §10.2:
- * Format penyimpanan rt_rw adalah RT/RW (contoh: 01/05 dengan nilai RW 01–05).
+ * Mengekstrak label RW dinamis ("RW 01", "RW 06", dll.) dari format penyimpanan RT/RW (contoh: "01/05" atau "RW 06").
  */
 export function extractRwCanonical(rtRw: string | null | undefined): string {
-  if (!rtRw) return "RW 01";
-  const trimmed = rtRw.trim();
-  if (trimmed.includes("/")) {
-    const parts = trimmed.split("/");
-    const rwPart = parts[1]?.replace(/\D/g, "");
-    if (rwPart) {
-      return `RW ${rwPart.padStart(2, "0")}`;
-    }
-  }
-  const match = trimmed.match(/RW\s*(\d+)/i);
-  if (match && match[1]) {
-    return `RW ${match[1].padStart(2, "0")}`;
-  }
-  const digits = trimmed.replace(/\D/g, "");
-  if (digits) {
-    return `RW ${digits.padStart(2, "0")}`;
-  }
-  return "RW 01";
+  const code = extractRwCode(rtRw);
+  return code ? formatRwLabel(code) : "RW 01";
 }
 
 /**
@@ -661,8 +646,15 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     }
   }
 
-  // 5. Grafik Kehadiran Berdasarkan RW Bulan Berjalan (§7 & §8.1)
-  // Inisialisasi daftar RW dengan seluruh RW canonical (RW 01 s/d RW 05 per _Global/02.md §1.14)
+  // 5. Grafik Kehadiran Berdasarkan RW Bulan Berjalan (menggunakan master wilayah dinamis)
+  const wilayahOptions = await getWilayahOptions({ includeHistorical: false });
+  const activeRwCodesSorted = sortKodeWilayah(
+    wilayahOptions.active_rw_codes.length > 0
+      ? wilayahOptions.active_rw_codes
+      : CANONICAL_RW_LIST.map((r) => r.replace(/\D/g, "").padStart(2, "0")),
+  );
+  const dynamicRwLabels = activeRwCodesSorted.map((code) => formatRwLabel(code));
+
   const rwMap = new Map<string, {
     k2Count: number;
     k3Count: number;
@@ -670,7 +662,7 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     rincianK3: Record<string, number>;
   }>();
 
-  for (const rw of CANONICAL_RW_LIST) {
+  for (const rw of dynamicRwLabels) {
     rwMap.set(rw, {
       k2Count: 0,
       k3Count: 0,
@@ -682,9 +674,19 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
   for (const r of riwayatBulanBerjalan) {
     if (r.status_antrean !== "SELESAI") continue; // §6.4: hanya status_antrean = "Selesai"
     // §7.2: Pengelompokan RW untuk histori kehadiran wajib menggunakan riwayat_pendaftaran.rt_rw_saat_daftar
-    const rwKey = extractRwCanonical(r.rt_rw_saat_daftar);
-    const rwItem = rwMap.get(rwKey);
-    if (!rwItem) continue;
+    const rwCode = extractRwCode(r.rt_rw_saat_daftar);
+    if (!rwCode) continue;
+    const rwKey = formatRwLabel(rwCode);
+    let rwItem = rwMap.get(rwKey);
+    if (!rwItem) {
+      rwItem = {
+        k2Count: 0,
+        k3Count: 0,
+        rincianK2: createDefaultRincianK2(),
+        rincianK3: createDefaultRincianK3()
+      };
+      rwMap.set(rwKey, rwItem);
+    }
     const sasaran = r.sasaran_saat_daftar || wargaSasaranMap.get(r.warga_id) || "Dewasa";
     const kategori = resolveKategoriPelayanan(r.nomor_antrean, sasaran);
 
@@ -698,7 +700,12 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
   }
 
   const kehadiranPerRwBulanBerjalan: KehadiranPerRw[] = Array.from(rwMap.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
+    .sort((a, b) => {
+      const na = Number.parseInt(a[0].replace(/\D/g, ""), 10);
+      const nb = Number.parseInt(b[0].replace(/\D/g, ""), 10);
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+      return a[0].localeCompare(b[0], "id");
+    })
     .map(([rw, data]) => ({
       rw,
       k2Count: data.k2Count,
@@ -796,7 +803,8 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     trenKehadiranTahunBerjalan,
     kehadiranPerRwBulanBerjalan,
     daftarWargaBelumSkrining,
-    daftarRw: [...CANONICAL_RW_LIST],
+    daftarRw: dynamicRwLabels,
+    wilayahOptions,
     notifikasi: {
       unreadCount,
       items: notifikasiItems,

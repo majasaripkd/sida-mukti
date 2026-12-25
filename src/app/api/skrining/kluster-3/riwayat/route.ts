@@ -16,6 +16,7 @@ export async function GET(request: Request) {
   const search = searchParams.get("search") ?? undefined;
   const sasaran = searchParams.get("sasaran") ?? undefined;
   const rw = searchParams.get("rw") ?? undefined;
+  const rt = searchParams.get("rt") ?? undefined;
   const tanggalSelesai = searchParams.get("tanggal_selesai") ?? undefined;
   const periode = (searchParams.get("periode") as RiwayatSkriningK3Filter["periode"]) ?? undefined;
   const sort = (searchParams.get("sort") as RiwayatSkriningK3Filter["sort"]) ?? undefined;
@@ -31,6 +32,7 @@ export async function GET(request: Request) {
       search,
       sasaran,
       rw,
+      rt,
       tanggalSelesai,
       periode,
       sort,

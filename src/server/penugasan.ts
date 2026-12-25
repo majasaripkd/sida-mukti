@@ -9,7 +9,8 @@ import {
   type SimpanRevisiRollingInput,
   type SlotPenugasanCanonical,
 } from "@/lib/validations/kader";
-import { type tugas_kader, status_keaktifan_kader } from "@prisma/client";
+import { type Prisma, type tugas_kader, status_keaktifan_kader } from "@prisma/client";
+import { buildExactRwFieldFilter } from "@/server/wilayah";
 
 /**
  * Mapping dua arah antara string label UI canonical dan Prisma tugas_kader enum.
@@ -152,23 +153,11 @@ export async function getFormasiAktif(): Promise<PenugasanKaderItem[]> {
 export async function getFormasiAcuanTerakhir(
   rw?: string
 ): Promise<PenugasanKaderItem[]> {
-  let whereClause: {
-    kader?: {
-      OR: Array<{ rt_rw: { endsWith: string } }>;
-    };
-  } = {};
-
-  if (rw && rw.trim()) {
-    const rwClean = rw.replace(/^rw\s*/i, "").trim();
-    const rwPadded = rwClean.padStart(2, "0");
-    const rwUnpadded = String(parseInt(rwClean, 10));
+  let whereClause: Prisma.riwayat_penugasanWhereInput = {};
+  const rwFilter = buildExactRwFieldFilter("rt_rw", rw);
+  if (rwFilter) {
     whereClause = {
-      kader: {
-        OR: [
-          { rt_rw: { endsWith: `/${rwPadded}` } },
-          { rt_rw: { endsWith: `/${rwUnpadded}` } },
-        ],
-      },
+      kader: rwFilter as Prisma.kaderWhereInput,
     };
   }
 
@@ -313,25 +302,17 @@ export async function hitungRekomendasiRolling(
   rw?: string
 ): Promise<HasilRekomendasiRolling> {
   // 1. Ambil data master kader aktif (dengan filter RW jika disediakan)
-  let whereKader: {
-    status_keaktifan_kader: status_keaktifan_kader;
-    OR?: Array<{ rt_rw: { endsWith: string } }>;
-  } = {
-    status_keaktifan_kader: status_keaktifan_kader.AKTIF,
-  };
-
-  if (rw && rw.trim()) {
-    const rwClean = rw.replace(/^rw\s*/i, "").trim();
-    const rwPadded = rwClean.padStart(2, "0");
-    const rwUnpadded = String(parseInt(rwClean, 10));
-    whereKader = {
-      ...whereKader,
-      OR: [
-        { rt_rw: { endsWith: `/${rwPadded}` } },
-        { rt_rw: { endsWith: `/${rwUnpadded}` } },
-      ],
-    };
-  }
+  const rwFilter = buildExactRwFieldFilter("rt_rw", rw);
+  const whereKader: Prisma.kaderWhereInput = rwFilter
+    ? {
+        AND: [
+          { status_keaktifan_kader: status_keaktifan_kader.AKTIF },
+          rwFilter as Prisma.kaderWhereInput,
+        ],
+      }
+    : {
+        status_keaktifan_kader: status_keaktifan_kader.AKTIF,
+      };
 
   const activeKaderList = await prisma.kader.findMany({
     where: whereKader,

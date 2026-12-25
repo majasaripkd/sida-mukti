@@ -25,6 +25,7 @@ import { saveUploadedFile } from "@/lib/storage";
 import { hitungUsia, getRefDate } from "@/lib/usia";
 import { revalidatePath } from "next/cache";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
+import { assertRtRwSelectable } from "@/server/wilayah";
 import {
   updateBidanSchema,
   gantiBidanSchema,
@@ -151,6 +152,12 @@ export async function updateBidanProfile(
 
   if (!existingBidan) {
     throw new Error("Data profil Bidan tidak ditemukan.");
+  }
+
+  if (validated.rt_rw !== undefined) {
+    await assertRtRwSelectable(validated.rt_rw, {
+      allowExisting: existingBidan.rt_rw,
+    });
   }
 
   // 1. Validasi keunikan NIK jika NIK diubah (§8.2)
@@ -309,6 +316,12 @@ export async function gantiBidanProfile(
 
   if (!existingBidan) {
     throw new Error("Data profil Bidan tidak ditemukan.");
+  }
+
+  if (validated.rt_rw !== undefined) {
+    await assertRtRwSelectable(validated.rt_rw, {
+      allowExisting: existingBidan.rt_rw,
+    });
   }
 
   // 1. Verifikasi kata sandi akun Bidan saat ini untuk otorisasi serah terima jabatan

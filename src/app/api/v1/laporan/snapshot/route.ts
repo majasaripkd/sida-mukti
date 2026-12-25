@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
     const bulanRaw = searchParams.get("bulan");
     const tahunRaw = searchParams.get("tahun");
     const rwRaw = searchParams.get("rw") || "SEMUA";
+    const rtRaw = searchParams.get("rt")?.trim() || undefined;
 
     if (!bulanRaw || !tahunRaw) {
       return NextResponse.json(
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest) {
     }
 
     const bulanTahun = new Date(Date.UTC(tahun, bulan - 1, 1));
-    const rwFilterCondition = buildRwSnapshotFilter(rwRaw);
+    const rwFilterCondition = buildRwSnapshotFilter(rwRaw, rtRaw);
 
     const count = await prisma.snapshot_sasaran_bulanan.count({
       where: {
@@ -67,6 +68,7 @@ export async function GET(request: NextRequest) {
       bulan,
       tahun,
       rw: rwRaw,
+      ...(rtRaw ? { rt: rtRaw } : {}),
     });
   } catch (error: unknown) {
     console.error("[GET /api/v1/laporan/snapshot] Error:", error);

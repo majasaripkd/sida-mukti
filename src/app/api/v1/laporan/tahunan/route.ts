@@ -66,6 +66,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const kategoriRaw = searchParams.get("kategori");
   const outputRaw = searchParams.get("output");
   const rwRaw = searchParams.get("rw");
+  const rtRaw = searchParams.get("rt")?.trim() || undefined;
   const tahunRaw = searchParams.get("tahun");
 
   // Validasi keberadaan parameter wajib
@@ -142,6 +143,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     kategori,
     output,
     rw,
+    ...(rtRaw ? { rt: rtRaw } : {}),
     tahun,
   };
 

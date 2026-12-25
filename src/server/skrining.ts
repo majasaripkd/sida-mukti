@@ -1931,6 +1931,7 @@ export interface RiwayatSkriningK2Filter {
   search?: string;
   sasaran?: string; // "Bayi" | "Balita" | "Apras" | "Anak" | "Remaja" | "Ibu Hamil" | "Ibu Nifas" | "Ibu Menyusui"
   rw?: string;
+  rt?: string;
   tanggalSelesai?: string; // YYYY-MM-DD
   periode?: "MTD" | "YTD" | "SEMUA";
   sort?: "baru-lama" | "lama-baru" | "A-Z" | "Z-A";
@@ -2066,17 +2067,24 @@ export async function getRiwayatSkriningK2(
     }
   }
 
-  // 4. Kondisi filter RW (pada tab arsip)
+  // 4. Kondisi filter RW & RT presisi (pada tab arsip)
   let rwCondition: Prisma.hasil_skriningWhereInput = {};
-  if (filter.tab === "arsip-k2" && filter.rw && filter.rw.trim() !== "") {
-    const rwFormatted = filter.rw.trim();
-    rwCondition = {
-      OR: [
-        { master_warga: { rt_rw: { contains: `/${rwFormatted}` } } },
-        { master_warga: { rt_rw: { endsWith: rwFormatted } } },
-        { riwayat_pendaftaran: { rt_rw_saat_daftar: { contains: `/${rwFormatted}` } } },
-      ],
-    };
+  if (filter.tab === "arsip-k2") {
+    const { buildExactRtRwFieldFilter } = await import("@/server/wilayah");
+    const wargaRtRw = buildExactRtRwFieldFilter("rt_rw", filter.rw, filter.rt);
+    const riwayatRtRw = buildExactRtRwFieldFilter(
+      "rt_rw_saat_daftar",
+      filter.rw,
+      filter.rt,
+    );
+    if (wargaRtRw && riwayatRtRw) {
+      rwCondition = {
+        OR: [
+          { master_warga: wargaRtRw as Prisma.master_wargaWhereInput },
+          { riwayat_pendaftaran: riwayatRtRw as Prisma.riwayat_pendaftaranWhereInput },
+        ],
+      };
+    }
   }
 
   // 5. Kondisi filter tanggal selesai (pada tab arsip)
@@ -2685,6 +2693,7 @@ export interface RiwayatSkriningK3Filter {
   search?: string;
   sasaran?: string; // "ALL" | "Dewasa" | "Lansia"
   rw?: string;
+  rt?: string;
   tanggalSelesai?: string; // YYYY-MM-DD
   periode?: "MTD" | "YTD" | "SEMUA";
   sort?: "baru-lama" | "lama-baru" | "A-Z" | "Z-A";
@@ -2837,17 +2846,24 @@ export async function getRiwayatSkriningK3(
     }
   }
 
-  // 5. Kondisi filter RW:
+  // 5. Kondisi filter RW & RT presisi:
   let rwCondition: Prisma.hasil_skriningWhereInput | null = null;
-  if (filter.rw && filter.rw.trim() !== "") {
-    const rwFormatted = filter.rw.trim();
-    rwCondition = {
-      OR: [
-        { master_warga: { rt_rw: { contains: `/${rwFormatted}` } } },
-        { master_warga: { rt_rw: { endsWith: rwFormatted } } },
-        { riwayat_pendaftaran: { rt_rw_saat_daftar: { contains: `/${rwFormatted}` } } },
-      ],
-    };
+  if (filter.rw?.trim() || filter.rt?.trim()) {
+    const { buildExactRtRwFieldFilter } = await import("@/server/wilayah");
+    const wargaRtRw = buildExactRtRwFieldFilter("rt_rw", filter.rw, filter.rt);
+    const riwayatRtRw = buildExactRtRwFieldFilter(
+      "rt_rw_saat_daftar",
+      filter.rw,
+      filter.rt,
+    );
+    if (wargaRtRw && riwayatRtRw) {
+      rwCondition = {
+        OR: [
+          { master_warga: wargaRtRw as Prisma.master_wargaWhereInput },
+          { riwayat_pendaftaran: riwayatRtRw as Prisma.riwayat_pendaftaranWhereInput },
+        ],
+      };
+    }
   }
 
   // 6. Kondisi filter tanggal selesai (pada tab arsip-k3)

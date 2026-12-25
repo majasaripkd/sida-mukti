@@ -58,6 +58,12 @@ import { getOperationalDate } from "@/server/queue";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
+  assertRtRwSelectable,
+  buildExactRtRwFieldFilter,
+  getWilayahOptions,
+} from "@/server/wilayah";
+import { parseRtRwParts } from "@/lib/wilayah-config";
+import {
   type Prisma,
   type jenis_kelamin,
   type status_keluarga,
@@ -86,6 +92,7 @@ export interface JumlahSasaranIndividu {
 
 export interface FilterJumlahSasaran {
   rw?: string;
+  rt?: string;
   domisili?: string;
   status_keaktifan_warga?: string;
 }
@@ -131,6 +138,7 @@ export interface WargaWithDerived {
 export interface ListWargaFilter {
   rt_rw?: string;
   rw?: string;
+  rt?: string;
   domisili?: string;
   jenis_kelamin?: string;
   status_keaktifan_warga?: string;
@@ -412,6 +420,9 @@ export async function createWarga(
       }
     }
 
+    // Validasi keaktifan RW/RT terhadap konfigurasi wilayah dinamis
+    await assertRtRwSelectable(validated.rt_rw, { db: tx });
+
     // Validasi status_medis jika disertakan (§1.17, §4.2, §8.6)
     const aturanAktifCreate = await getAturanStatusUsiaAktif({ db: tx });
     const ambangCreate = getAmbangUsia(aturanAktifCreate);
@@ -549,6 +560,7 @@ function buildWargaWhereAndOrder(filter: ListWargaFilter) {
   const {
     rt_rw,
     rw,
+    rt,
     domisili,
     jenis_kelamin: jenisKelaminFilter,
     status_keaktifan_warga: statusKeaktifan,
@@ -578,25 +590,10 @@ function buildWargaWhereAndOrder(filter: ListWargaFilter) {
 
   if (rt_rw) {
     whereConditions.push({ rt_rw });
-  } else if (rw) {
-    const rwUpper = rw.trim().toUpperCase();
-    if (rwUpper !== "SEMUA" && rwUpper !== "ALL" && rwUpper !== "SEMUA RW") {
-      const rwClean = rw.replace(/^RW\s*/i, "").trim();
-      if (rwClean) {
-        const rwPadded = rwClean.padStart(2, "0");
-        const rwNum = parseInt(rwClean, 10);
-        const rwUnpadded = isNaN(rwNum) ? rwClean : String(rwNum);
-        if (rwPadded !== rwUnpadded) {
-          whereConditions.push({
-            OR: [
-              { rt_rw: { endsWith: `/${rwPadded}` } },
-              { rt_rw: { endsWith: `/${rwUnpadded}` } },
-            ],
-          });
-        } else {
-          whereConditions.push({ rt_rw: { endsWith: `/${rwClean}` } });
-        }
-      }
+  } else {
+    const rtRwWhere = buildExactRtRwFieldFilter("rt_rw", rw, rt);
+    if (rtRwWhere) {
+      whereConditions.push(rtRwWhere);
     }
   }
 
@@ -1264,6 +1261,17 @@ export async function updateWarga(
     }
   }
 
+  // Validasi keaktifan RW/RT jika diperbarui
+  if (validated.rt_rw !== undefined) {
+    const existing = await prisma.master_warga.findUnique({
+      where: { id },
+      select: { rt_rw: true },
+    });
+    await assertRtRwSelectable(validated.rt_rw, {
+      allowExisting: existing?.rt_rw ?? null,
+    });
+  }
+
   const row = await prisma.master_warga.update({
     where: { id },
     data: {
@@ -1422,7 +1430,7 @@ export async function validasiKeunikanNikBatch(
 export async function getJumlahSasaranIndividu(
   filter: FilterJumlahSasaran = {},
 ): Promise<HasilJumlahSasaranIndividu> {
-  const { rw, domisili: domisiliRaw, status_keaktifan_warga: statusKeaktifan } = filter;
+  const { rw, rt, domisili: domisiliRaw, status_keaktifan_warga: statusKeaktifan } = filter;
 
   let domisiliFilter: domisili | undefined = undefined;
   const domUpper = domisiliRaw ? domisiliRaw.trim().toUpperCase() : "";
@@ -1433,7 +1441,7 @@ export async function getJumlahSasaranIndividu(
   }
 
   const aturanAktif = await getAturanStatusUsiaAktif();
-  const cacheKey = `sasaran:${aturanFingerprint(aturanAktif)}:${rw || "ALL"}:${domisiliFilter || "ALL"}:${statusKeaktifan || "Aktif"}`;
+  const cacheKey = `sasaran:${aturanFingerprint(aturanAktif)}:${rw || "ALL"}:${rt || "ALL"}:${domisiliFilter || "ALL"}:${statusKeaktifan || "Aktif"}`;
   const now = Date.now();
   const cached = sasaranCountCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -1444,26 +1452,9 @@ export async function getJumlahSasaranIndividu(
   if (domisiliFilter) {
     whereConditions.push({ domisili: domisiliFilter });
   }
-  if (rw) {
-    const rwUpper = rw.trim().toUpperCase();
-    if (rwUpper !== "ALL" && rwUpper !== "SEMUA" && rwUpper !== "SEMUA RW") {
-      const rwClean = rw.replace(/^RW\s*/i, "").trim();
-      if (rwClean) {
-        const rwPadded = rwClean.padStart(2, "0");
-        const rwNum = parseInt(rwClean, 10);
-        const rwUnpadded = isNaN(rwNum) ? rwClean : String(rwNum);
-        if (rwPadded !== rwUnpadded) {
-          whereConditions.push({
-            OR: [
-              { rt_rw: { endsWith: `/${rwPadded}` } },
-              { rt_rw: { endsWith: `/${rwUnpadded}` } },
-            ],
-          });
-        } else {
-          whereConditions.push({ rt_rw: { endsWith: `/${rwClean}` } });
-        }
-      }
-    }
+  const rtRwWhere = buildExactRtRwFieldFilter("rt_rw", rw, rt);
+  if (rtRwWhere) {
+    whereConditions.push(rtRwWhere);
   }
 
   let statusFilter: status_keaktifan_warga | undefined = "AKTIF" as status_keaktifan_warga;
@@ -2308,7 +2299,14 @@ export async function parseAndValidateImportExcel(
   const allErrors: ImportWargaErrorDetail[] = [];
   const previewRows: ImportWargaPreviewRow[] = [];
   const todayStr = getTodayJakartaString();
-  const aturanAktif = await getAturanStatusUsiaAktif();
+  const [aturanAktif, wilayahOpts] = await Promise.all([
+    getAturanStatusUsiaAktif(),
+    getWilayahOptions({ includeHistorical: false }),
+  ]);
+  const rwMasterMap = new Map(
+    wilayahOpts.rw_list.map((item) => [item.kode_rw, item]),
+  );
+  const enforceMasterWilayah = !wilayahOpts.menggunakan_default_fallback;
 
   // 1. Validasi struktur per baris dengan Zod
   for (const { rowNumber, data } of extractedRows) {
@@ -2345,6 +2343,47 @@ export async function parseAndValidateImportExcel(
         };
         rowErrors.push(errDetail);
         allErrors.push(errDetail);
+      }
+    } else if (enforceMasterWilayah) {
+      const parsedWilayah = parseRtRwParts(parsedZod.data.rt_rw);
+      if (parsedWilayah.rt && parsedWilayah.rw) {
+        const rwEntry = rwMasterMap.get(parsedWilayah.rw);
+        if (!rwEntry) {
+          const errDetail: ImportWargaErrorDetail = {
+            rowNumber,
+            field: "rt_rw",
+            value: data.rt_rw || null,
+            message: `RW ${parsedWilayah.rw} belum terdaftar pada pengelolaan RT/RW.`,
+            severity: "danger",
+          };
+          rowErrors.push(errDetail);
+          allErrors.push(errDetail);
+        } else if (!rwEntry.is_active) {
+          const errDetail: ImportWargaErrorDetail = {
+            rowNumber,
+            field: "rt_rw",
+            value: data.rt_rw || null,
+            message: `RW ${parsedWilayah.rw} sedang dinonaktifkan.`,
+            severity: "danger",
+          };
+          rowErrors.push(errDetail);
+          allErrors.push(errDetail);
+        } else {
+          const rtEntry = rwEntry.daftar_rt.find(
+            (r) => r.kode_rt === parsedWilayah.rt,
+          );
+          if (rtEntry && !rtEntry.is_active) {
+            const errDetail: ImportWargaErrorDetail = {
+              rowNumber,
+              field: "rt_rw",
+              value: data.rt_rw || null,
+              message: `RT ${parsedWilayah.rt}/RW ${parsedWilayah.rw} sedang dinonaktifkan.`,
+              severity: "danger",
+            };
+            rowErrors.push(errDetail);
+            allErrors.push(errDetail);
+          }
+        }
       }
     }
 

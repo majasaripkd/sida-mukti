@@ -91,6 +91,7 @@ export const aturanStatusUsiaArraySchema = z
 export const previewStatusUsiaSchema = z.object({
   aturan: aturanStatusUsiaArraySchema,
   rw: z.string().trim().max(20).optional(),
+  rt: z.string().trim().max(20).optional(),
   domisili: z.string().trim().max(30).optional(),
 });
 

@@ -108,61 +108,51 @@ test("Bidan Dashboard - Verifikasi Tata Letak Header & Kontrol Warga Belum Melak
     );
   });
 
-  await t.test("4. Tata letak kontrol filter diatur sejajar pada desktop dengan lg:flex-nowrap", () => {
+  await t.test("4. Tata letak kontrol filter tersusun rapi menjadi 2 baris penuh pada desktop/tablet", () => {
     assert.ok(
-      markup.includes("lg:flex-nowrap"),
-      "Kontrol filter dan tombol aksi harus menggunakan lg:flex-nowrap agar tersusun sejajar rapi pada layar desktop"
+      markup.includes("sm:grid-cols-4"),
+      "Baris 1 kontrol harus menggunakan grid 4 kolom (Search span 2 + Urutkan + Ekspor PDF)"
     );
     assert.ok(
-      markup.includes("lg:justify-end"),
-      "Kontrol pada sisi kanan harus merata rapi ke sisi kanan"
+      markup.includes("sm:grid-cols-3"),
+      "Baris 2 kontrol harus menggunakan grid 3 kolom penuh (Domisili + Wilayah RW + Wilayah RT)"
     );
   });
 
-  await t.test("5. Tata letak grid: Baris atas (Search memanjang, Domisili, RW) dan Baris bawah (Sort + Ekspor PDF tepat di bawah search)", () => {
+  await t.test("5. Tata letak grid: Baris atas (Search, Urutkan, Ekspor PDF) dan Baris bawah (Domisili, Wilayah RW, Wilayah RT)", () => {
     const searchIdx = markup.indexOf('id="search-warga-input"');
-    const domisiliIdx = markup.indexOf('id="filter-domisili-select"');
-    const rwIdx = markup.indexOf('id="filter-rw-select"');
     const sortIdx = markup.indexOf('id="sort-warga-select"');
     const eksporIdx = markup.indexOf('data-testid="tombol-ekspor-pdf"');
+    const domisiliIdx = markup.indexOf('id="filter-domisili-select"');
+    const rwIdx = markup.indexOf('id="filter-rw-select"');
+    const rtIdx = markup.indexOf('id="filter-rt-select"');
 
-    assert.ok(searchIdx < domisiliIdx, "Search bar harus berada sebelum Filter Domisili");
-    assert.ok(domisiliIdx < rwIdx, "Filter Domisili harus berada sebelum Filter RW");
-    assert.ok(rwIdx < sortIdx, "Baris Atas (RW) harus mendahului Baris Bawah (Sort)");
+    assert.ok(searchIdx < sortIdx, "Search bar harus berada sebelum Filter Urutkan");
     assert.ok(sortIdx < eksporIdx, "Filter Urutkan harus berada sebelum Tombol Ekspor PDF");
-
-    // Verifikasi posisi baris 2 tepat di bawah kolom pencarian
-    assert.ok(
-      markup.includes("sm:col-start-1 sm:row-start-2"),
-      "Filter Urutkan harus berada di baris 2 kolom 1 (tepat di bawah search)"
-    );
-    assert.ok(
-      markup.includes("sm:col-start-2 sm:row-start-2"),
-      "Tombol Ekspor PDF harus berada di baris 2 kolom 2 (tepat di bawah search)"
-    );
+    assert.ok(eksporIdx < domisiliIdx, "Baris 1 (Ekspor PDF) harus mendahului Baris 2 (Domisili)");
+    assert.ok(domisiliIdx < rwIdx, "Filter Domisili harus berada sebelum Filter RW");
+    assert.ok(rwIdx < rtIdx, "Filter Wilayah RW harus tepat di sebelah kiri Filter Wilayah RT");
 
     // Verifikasi icon di dalam outline filter
     assert.ok(
       markup.includes("absolute left-2.5 top-1/2 -translate-y-1/2"),
       "Outline icon harus digabungkan di dalam input filter"
     );
-
-    // Verifikasi proporsi lebar kontrol yang presisi dan aman dari batas tepi
     assert.ok(
-      markup.includes("sm:grid-cols-[120px_120px_144px_116px]"),
-      "Grid kontrol harus menggunakan proporsi kolom 120px 120px 144px 116px agar tidak melebihi batas kartu"
+      markup.includes("grid grid-cols-2 sm:grid-cols-4 gap-2.5"),
+      "Baris 1 kontrol harus menggunakan grid responsif 2 kolom mobile / 4 kolom desktop"
     );
     assert.ok(
-      markup.includes("sm:w-[144px]"),
-      "Filter Domisili harus memiliki lebar proporsional sm:w-[144px]"
+      markup.includes("grid grid-cols-2 sm:grid-cols-3 gap-2.5"),
+      "Baris 2 kontrol harus menggunakan grid responsif 2 kolom mobile / 3 kolom desktop tanpa ruang kosong"
     );
     assert.ok(
-      markup.includes("sm:w-[116px]"),
-      "Filter RW harus memiliki lebar proporsional sm:w-[116px]"
+      markup.includes("col-span-2 sm:col-span-1"),
+      "Filter Domisili harus penuh 2 kolom pada mobile agar tidak meninggalkan celah ganjil"
     );
     assert.ok(
-      markup.includes("sm:w-[120px]"),
-      "Filter Urutkan dan Tombol Ekspor PDF harus memiliki lebar sm:w-[120px]"
+      markup.includes("xl:min-w-[500px]"),
+      "Kontainer kontrol kanan harus memiliki lebar minimum proporsional pada layar xl"
     );
   });
 });

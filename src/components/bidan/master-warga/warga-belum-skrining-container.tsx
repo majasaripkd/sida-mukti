@@ -211,6 +211,7 @@ export function WargaBelumSkriningContainer({
         <BidanUnscreenedCitizens
           daftarWarga={snapshot.daftarWargaBelumSkrining}
           daftarRw={snapshot.daftarRw}
+          wilayahOptions={snapshot.wilayahOptions}
           namaBidan={snapshot.namaBidan}
         />
       </div>

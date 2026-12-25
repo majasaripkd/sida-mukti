@@ -71,6 +71,7 @@ export async function GET(request: NextRequest) {
       tahun: parseTahunParam(sp.get("tahun")),
       bulan: parseBulanParam(sp.get("bulan")),
       rw: sp.get("rw") ?? undefined,
+      rt: sp.get("rt") ?? undefined,
       domisili: sp.get("domisili") ?? undefined,
       status: parseStatusParam(sp.get("status")),
       sasaran: sp.get("sasaran") ?? undefined,

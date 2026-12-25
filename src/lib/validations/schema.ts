@@ -213,6 +213,20 @@ export {
   type UpdateBidanInput,
 } from "./bidan";
 
+export {
+  kodeRwInputSchema,
+  kodeRtInputSchema,
+  rtRwDynamicFormatSchema,
+  createWilayahSchema,
+  updateWilayahSchema,
+  deleteWilayahSchema,
+  previewWilayahSchema,
+  type CreateWilayahInput,
+  type UpdateWilayahInput,
+  type DeleteWilayahInput,
+  type PreviewWilayahInput,
+} from "./wilayah";
+
 // ─── Pendaftaran Antrean Schemas (_Global/01.md §2.5, §19.5, _Spesifik/Pendaftaran_Pendaftaran.md §1) ─
 export const allocateQueueReceiptSchema = z.object({
   idempotencyKey: z.string().min(1, "Idempotency key wajib diisi."),

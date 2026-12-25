@@ -84,8 +84,10 @@ export function BidanChartsSection({
   );
 
   const rwCount = Math.max(1, kehadiranPerRw.length);
-  const rwBandWidth = chartW / rwCount;
-  const barWidth = Math.min(26, Math.max(12, (rwBandWidth - 20) / 2));
+  const barSvgWidth = Math.max(svgWidth, padLeft + padRight + rwCount * 76);
+  const barChartW = barSvgWidth - padLeft - padRight;
+  const rwBandWidth = barChartW / rwCount;
+  const barWidth = Math.min(26, Math.max(8, (rwBandWidth - 16) / 2));
 
   // Handler positioning relative to article container
   const handleMouseMoveLeft = useCallback(
@@ -416,7 +418,7 @@ export function BidanChartsSection({
           }}
         >
           <svg
-            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+            viewBox={`0 0 ${barSvgWidth} ${svgHeight}`}
             className="w-full h-auto min-w-[340px] select-none"
             role="img"
             aria-label="Diagram Batang Berdampingan Kehadiran Berdasarkan RW Bulan Berjalan"
@@ -435,7 +437,7 @@ export function BidanChartsSection({
                   <line
                     x1={padLeft}
                     y1={y}
-                    x2={svgWidth - padRight}
+                    x2={barSvgWidth - padRight}
                     y2={y}
                     stroke="currentColor"
                     strokeDasharray="3 3"

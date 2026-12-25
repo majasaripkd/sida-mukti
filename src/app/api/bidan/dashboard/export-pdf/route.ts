@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBidanDashboardSnapshot, extractRwCanonical } from "@/server/bidan-dashboard";
+import { getBidanDashboardSnapshot } from "@/server/bidan-dashboard";
+import { matchesRtRwFilter } from "@/lib/wilayah-config";
 import { requireAuthenticatedModule } from "../../../_authorization";
 import {
   generateHtmlDokumenPdf,
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const domisiliParam = searchParams.get("domisili") || "SEMUA";
     const rwParam = searchParams.get("rw") || "SEMUA";
+    const rtParam = searchParams.get("rt") || "SEMUA";
     const ukuranParam = searchParams.get("ukuran") || "A4";
     const qParam = searchParams.get("q") || "";
     const sortParam = searchParams.get("sort") || "A-Z";
@@ -44,12 +46,11 @@ export async function GET(req: NextRequest) {
       wargaList = wargaList.filter((w) => (w.domisili || "Warga Asli") === domisiliParam);
     }
 
-    // 1. Filter RW (§11.2)
-    if (rwParam !== "SEMUA") {
-      wargaList = wargaList.filter((w) => {
-        const rwNorm = extractRwCanonical(w.rt_rw).toUpperCase();
-        return rwNorm.includes(rwParam.toUpperCase()) || w.rt_rw.toUpperCase().includes(rwParam.toUpperCase());
-      });
+    // 1. Filter RW & RT secara presisi (bukan pencocokan substring longgar)
+    if (rwParam !== "SEMUA" || rtParam !== "SEMUA") {
+      wargaList = wargaList.filter((w) =>
+        matchesRtRwFilter(w.rt_rw, rwParam, rtParam),
+      );
     }
 
     // 2. Prefix Search (starts with, case-insensitive) nama / NIK / no_kk (§11.1)
@@ -100,6 +101,12 @@ export async function GET(req: NextRequest) {
     }
 
     let subjudulRw = formatSubjudulRwWargaBelumSkrining(rwParam);
+    if (rtParam && !["SEMUA", "ALL", "SEMUA RT"].includes(rtParam.trim().toUpperCase())) {
+      const rtDigits = rtParam.replace(/\D/g, "").padStart(2, "0");
+      if (/^(0[1-9]|[1-9]\d)$/.test(rtDigits)) {
+        subjudulRw = `${subjudulRw} • RT ${rtDigits}`;
+      }
+    }
     if (domisiliParam !== "SEMUA" && domisiliParam !== "Semua Domisili") {
       subjudulRw = `${subjudulRw} • ${domisiliParam}`;
     }

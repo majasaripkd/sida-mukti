@@ -22,11 +22,15 @@ import { WargaCardsSection } from "./warga-cards-section";
 import { DownloadSasaranModal } from "./download-sasaran-modal";
 import {
   DOMISILI_FILTER_OPTIONS,
-  RW_OPTIONS,
   getSasaranOptions,
   STATUS_KEAKTIFAN_OPTIONS,
   SORT_OPTIONS,
 } from "./area-pengelolaan";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+} from "@/lib/wilayah-config";
 import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
   deduplicateWarga,
@@ -64,8 +68,10 @@ export function SasaranContainer({
   >(initialAturanStatusUsia);
 
   // ─── Filter States ───
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [rw, setRw] = useState<string>("");
+  const [rt, setRt] = useState<string>("");
   const [sasaran, setSasaran] = useState<string>("");
   // Default status keaktifan selaras dengan perhitungan kartu statistik ('Aktif')
   const [statusKeaktifan, setStatusKeaktifan] = useState<string>("Aktif");
@@ -127,6 +133,7 @@ export function SasaranContainer({
           params.set("domisili", domisili);
         }
         if (rw) params.set("rw", rw);
+        if (rt) params.set("rt", rt);
         if (statusKeaktifan) params.set("status", statusKeaktifan);
         if (sasaran) params.set("sasaran", sasaran);
         if (searchQuery) params.set("q", searchQuery);
@@ -185,7 +192,7 @@ export function SasaranContainer({
         }
       }
     },
-    [domisili, rw, statusKeaktifan, sasaran, searchQuery, sort],
+    [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery, sort],
   );
 
   // ─── Fetch Sasaran Counts Real-Time (Termasuk Filter Domisili) ───
@@ -204,6 +211,7 @@ export function SasaranContainer({
       const params = new URLSearchParams();
       params.set("domisili", domisili);
       if (rw) params.set("rw", rw);
+      if (rt) params.set("rt", rt);
       if (statusKeaktifan) params.set("status", statusKeaktifan);
 
       const res = await fetchClient(
@@ -259,7 +267,20 @@ export function SasaranContainer({
         setIsSyncing(false);
       }
     }
-  }, [domisili, rw, statusKeaktifan]);
+  }, [domisili, rw, rt, statusKeaktifan]);
+
+  // Reset RT saat RW berubah apabila RT tidak lagi valid
+  const handleRwChange = useCallback(
+    (nextRw: string) => {
+      setRw(nextRw);
+      if (!rt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === rt)) {
+        setRt("");
+      }
+    },
+    [rt, wilayahOptions],
+  );
 
   // Perbarui daftar pratinjau saat filter daftar berubah
   useEffect(() => {
@@ -268,16 +289,16 @@ export function SasaranContainer({
       return;
     }
     fetchWargaData(true);
-  }, [domisili, rw, statusKeaktifan, sasaran, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery, sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Perbarui angka 10 kartu statistik saat domisili, RW, atau status keaktifan berubah
+  // Perbarui angka 10 kartu statistik saat domisili, RW, RT, atau status keaktifan berubah
   useEffect(() => {
     if (isFirstSasaranRenderRef.current) {
       isFirstSasaranRenderRef.current = false;
       return;
     }
     fetchSasaranCounts();
-  }, [domisili, rw, statusKeaktifan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domisili, rw, rt, statusKeaktifan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── Real-Time Polling Loop Adaptif ───
   useEffect(() => {
@@ -390,13 +411,25 @@ export function SasaranContainer({
     fetchWargaData(true);
   }, [fetchSasaranCounts, fetchWargaData]);
 
+  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
+    allValue: "",
+    allLabel: "Semua RW",
+  });
+  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, rw, {
+    allValue: "",
+    allLabel: "Semua RT",
+  });
+
   // Label terpusat simetris untuk tombol pemicu filter
   const selectedDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === domisili)?.label ||
     domisili;
   const selectedRwLabel =
-    RW_OPTIONS.find((opt) => opt.value === rw)?.label ||
+    rwFilterOptions.find((opt) => opt.value === rw)?.label ||
     (rw ? `RW ${rw}` : "Semua RW");
+  const selectedRtLabel =
+    rtFilterOptions.find((opt) => opt.value === rt)?.label ||
+    (rt ? `RT ${rt}` : "Semua RT");
   const sasaranOptions = getSasaranOptions(aturanStatusUsia);
   const selectedSasaranLabel =
     sasaranOptions.find((opt) => opt.value === sasaran)?.label ||
@@ -466,8 +499,8 @@ export function SasaranContainer({
             </div>
           </div>
 
-          {/* Baris Bawah: 5 Kontrol Filter & Pengurutan */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
+          {/* Baris Bawah: 6 Kontrol Filter & Pengurutan (Domisili | Wilayah RW | Wilayah RT | Sasaran | Status Keaktifan | Urutkan) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-gray-100">
             {/* 1. Filter Domisili */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label
@@ -537,23 +570,85 @@ export function SasaranContainer({
                   className={cn(
                     "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
                     "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                    rw !== "" &&
+                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
                   )}
                 >
                   <span className="truncate">{selectedRwLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 text-gray-400 z-10" />
+                <ChevronDown
+                  className={cn(
+                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                    rw !== "" ? "text-green-700" : "text-gray-400",
+                  )}
+                />
                 <select
                   id="sasaran-dropdown-rw"
                   value={rw}
                   aria-label="Filter berdasarkan wilayah RW"
-                  onChange={(e) => setRw(e.target.value)}
+                  onChange={(e) => handleRwChange(e.target.value)}
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
                     fontSize: "12px",
                   }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
                 >
-                  {RW_OPTIONS.map((opt) => (
+                  {rwFilterOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 3. Dropdown Wilayah RT (Berjenjang mengikuti Wilayah RW) */}
+            <div className="flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="sasaran-dropdown-rt"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+              >
+                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Wilayah RT</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                    rt !== "" &&
+                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
+                  )}
+                >
+                  <span className="truncate">{selectedRtLabel}</span>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                    rt !== "" ? "text-green-700" : "text-gray-400",
+                  )}
+                />
+                <select
+                  id="sasaran-dropdown-rt"
+                  value={rt}
+                  aria-label="Filter berdasarkan wilayah RT"
+                  onChange={(e) => setRt(e.target.value)}
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {rtFilterOptions.map((opt) => (
                     <option
                       key={opt.value}
                       value={opt.value}

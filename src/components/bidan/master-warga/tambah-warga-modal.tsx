@@ -855,15 +855,14 @@ export function TambahWargaModal({
               <span className="text-[11px] text-gray-400">Default warga terdaftar baru</span>
             </div>
 
-            {/* Batas Kewenangan Status Medis */}
+            {/* Informasi Status Medis */}
             <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs text-amber-900">
               <span className="font-semibold flex items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
-                Kewenangan Status Medis
+                Informasi Status Medis
               </span>
               <p className="mt-0.5 text-amber-800 text-[11px] leading-relaxed">
-                Field Status Medis (Ibu Hamil, Ibu Nifas, Ibu Menyusui) tidak diinput saat pendaftaran warga baru oleh Bidan.
-                Status medis dikelola secara eksklusif oleh <strong className="font-semibold">Kader di Meja Pendaftaran</strong>.
+                Status Medis (Ibu Hamil, Ibu Nifas, Ibu Menyusui) tidak diinput saat penambahan warga baru. Setelah data tersimpan, status medis dapat diatur atau diperbarui melalui submenu Status Medis oleh Bidan maupun di Meja Pendaftaran oleh Kader.
               </p>
             </div>
           </div>

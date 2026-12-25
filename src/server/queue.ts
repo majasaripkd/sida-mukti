@@ -13,6 +13,11 @@ import prisma from "@/lib/prisma";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
 import { getAmbangUsia } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { buildExactRtRwFieldFilter } from "@/server/wilayah";
+import {
+  normalizeRtFilterValue,
+  normalizeRwFilterValue,
+} from "@/lib/wilayah-config";
 import {
   ALL_SASARAN_K2,
   ALL_SASARAN_K3,
@@ -94,6 +99,7 @@ export interface QueueDeskEntry {
   nik?: string | null;
   noKk?: string | null;
   jenisKelamin?: string | null;
+  domisili?: string | null;
   rtRw?: string | null;
   tanggalDaftar?: string | null;
   waktuDaftar?: string | null;
@@ -2658,6 +2664,12 @@ export async function getDeskQueues(category: DeskCategory): Promise<QueueDeskEn
     });
 }
 
+function mapDomisiliLabel(value: string | null | undefined): string | null {
+  if (value === "WARGA_ASLI" || value === "Warga Asli") return "Warga Asli";
+  if (value === "WARGA_LUAR" || value === "Warga Luar") return "Warga Luar";
+  return null;
+}
+
 export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
   const operationalDate = getOperationalDate();
   const queues = await prisma.antrean.findMany({
@@ -2675,6 +2687,7 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
               no_kk: true,
               nama: true,
               jenis_kelamin: true,
+              domisili: true,
               status_medis: true,
               tanggal_lahir: true,
               tanggal_meninggal: true,
@@ -2735,6 +2748,7 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
         nik: mw?.nik ?? null,
         noKk: mw?.no_kk ?? null,
         jenisKelamin: mw?.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : mw?.jenis_kelamin === "LAKI_LAKI" ? "Laki-laki" : null,
+        domisili: mapDomisiliLabel(mw?.domisili),
         rtRw: mw?.rt_rw ?? rp?.rt_rw_saat_daftar ?? null,
         tanggalDaftar: rp?.tanggal_pendaftaran ? rp.tanggal_pendaftaran.toISOString().split("T")[0] : dt.tanggal,
         waktuDaftar: rp?.waktu_daftar ? rp.waktu_daftar.toISOString() : null,
@@ -2757,12 +2771,16 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
     });
 }
 
+export type ArchiveSortOrder = "terbaru" | "terlama" | "nomor" | "nama-az";
+
 /**
  * Mengambil histori arsip pendaftaran dari tabel riwayat_pendaftaran secara Read-Only (§6.1, §10.1, §10.2, §12.2).
  *
  * Arsip hanya memuat data dari hari-hari sebelumnya (tanggal_pendaftaran < hari operasional berjalan).
  * Status yang ditampilkan di arsip hanya SELESAI dan DILEWATI (§8.2, §10.2).
  * Filter sasaran menggunakan field snapshot sasaran_saat_daftar, bukan master_warga.sasaran_individu (§8.3).
+ * Filter RW/RT menggunakan snapshot rt_rw_saat_daftar secara presisi via buildExactRtRwFieldFilter.
+ * Filter domisili membaca nilai terkini dari master_warga.domisili tanpa perubahan skema database.
  * Mendukung pemuatan data bertahap / pagination dinamis via limit dan offset.
  */
 export async function getRegistrationArchiveQueues(options?: {
@@ -2772,6 +2790,11 @@ export async function getRegistrationArchiveQueues(options?: {
   tanggalSampai?: Date;
   sasaran?: string;
   periode?: "MTD" | "YTD" | "SEMUA";
+  rw?: string;
+  rt?: string;
+  kluster?: "KLUSTER_2" | "KLUSTER_3" | "A" | "B";
+  domisili?: string;
+  sort?: ArchiveSortOrder;
   limit?: number;
   offset?: number;
 }): Promise<QueueDeskEntry[]> {
@@ -2781,18 +2804,21 @@ export async function getRegistrationArchiveQueues(options?: {
   const startOfMonth = new Date(Date.UTC(currentYear, currentMonth, 1));
   const startOfYear = new Date(Date.UTC(currentYear, 0, 1));
 
-  // §6.1: Arsip hanya memuat data dari hari-hari sebelumnya
-  const whereClause: Prisma.riwayat_pendaftaranWhereInput = {};
+  // Gunakan daftar AND eksplisit agar klausa OR dari filter wilayah & pencarian tidak saling menimpa
+  const andConditions: Prisma.riwayat_pendaftaranWhereInput[] = [];
 
   // §8.2: Status akhir arsip hanya SELESAI atau DILEWATI
-  // Apabila status filter spesifik diberikan, terapkan filter tersebut;
-  // jika tidak, default ke keduanya (SELESAI dan DILEWATI).
-  if (options?.status && options.status !== "ALL") {
-    whereClause.status_antrean = options.status;
+  if (
+    options?.status === status_antrean.SELESAI ||
+    options?.status === status_antrean.DILEWATI
+  ) {
+    andConditions.push({ status_antrean: options.status });
   } else {
-    whereClause.status_antrean = {
-      in: [status_antrean.SELESAI, status_antrean.DILEWATI],
-    };
+    andConditions.push({
+      status_antrean: {
+        in: [status_antrean.SELESAI, status_antrean.DILEWATI],
+      },
+    });
   }
 
   // §8.2: Filter rentang tanggal kustom atau periode MTD/YTD/Semua (Standar Arsip K2 & K3)
@@ -2809,50 +2835,113 @@ export async function getRegistrationArchiveQueues(options?: {
       batasAtas.setDate(batasAtas.getDate() + 1);
       tanggalFilter.lt = batasAtas < operationalDate ? batasAtas : operationalDate;
     }
-    whereClause.tanggal_pendaftaran = tanggalFilter;
+    andConditions.push({ tanggal_pendaftaran: tanggalFilter });
   } else if (options?.periode === "YTD") {
-    whereClause.tanggal_pendaftaran = {
-      gte: startOfYear,
-      lt: operationalDate,
-    };
+    andConditions.push({
+      tanggal_pendaftaran: {
+        gte: startOfYear,
+        lt: operationalDate,
+      },
+    });
   } else if (options?.periode === "SEMUA") {
-    whereClause.tanggal_pendaftaran = {
-      lt: operationalDate,
-    };
+    andConditions.push({
+      tanggal_pendaftaran: {
+        lt: operationalDate,
+      },
+    });
   } else {
     // Default: MTD (Month-to-Date)
-    whereClause.tanggal_pendaftaran = {
-      gte: startOfMonth,
-      lt: operationalDate,
-    };
+    andConditions.push({
+      tanggal_pendaftaran: {
+        gte: startOfMonth,
+        lt: operationalDate,
+      },
+    });
   }
 
   // §8.3: Filter sasaran menggunakan snapshot sasaran_saat_daftar (pencocokan presisi / exact match)
   if (options?.sasaran && options.sasaran.trim()) {
-    whereClause.sasaran_saat_daftar = {
-      equals: options.sasaran.trim(),
-      mode: "insensitive",
-    };
+    andConditions.push({
+      sasaran_saat_daftar: {
+        equals: options.sasaran.trim(),
+        mode: "insensitive",
+      },
+    });
+  }
+
+  // Filter wilayah RW/RT menggunakan snapshot historis rt_rw_saat_daftar secara eksak
+  const rwCode = normalizeRwFilterValue(options?.rw);
+  const rtCode = normalizeRtFilterValue(options?.rt);
+  const rtRwWhere = buildExactRtRwFieldFilter("rt_rw_saat_daftar", rwCode, rtCode);
+  if (rtRwWhere) {
+    andConditions.push(rtRwWhere as Prisma.riwayat_pendaftaranWhereInput);
+  }
+
+  // Filter kluster / jalur antrean berdasarkan prefix nomor antrean
+  const klusterRaw = options?.kluster?.trim().toUpperCase();
+  if (klusterRaw === "KLUSTER_2" || klusterRaw === "A") {
+    andConditions.push({ nomor_antrean: { startsWith: "A" } });
+  } else if (klusterRaw === "KLUSTER_3" || klusterRaw === "B") {
+    andConditions.push({ nomor_antrean: { startsWith: "B" } });
+  }
+
+  // Filter domisili membaca nilai terkini master_warga.domisili
+  if (options?.domisili) {
+    const domUpper = options.domisili.trim().toUpperCase();
+    if (domUpper === "WARGA ASLI" || domUpper === "WARGA_ASLI") {
+      andConditions.push({ master_warga: { domisili: "WARGA_ASLI" } });
+    } else if (domUpper === "WARGA LUAR" || domUpper === "WARGA_LUAR") {
+      andConditions.push({ master_warga: { domisili: "WARGA_LUAR" } });
+    }
   }
 
   // Pencarian teks (awalan/startsWith case-insensitive untuk nomor antrean dan nama warga, partial search untuk NIK dan No. KK)
   if (options?.search && options.search.trim()) {
     const q = options.search.trim();
-    whereClause.OR = [
-      { nomor_antrean: { startsWith: q, mode: "insensitive" } },
-      { master_warga: { nama: { startsWith: q, mode: "insensitive" } } },
-      { master_warga: { nik: { contains: q } } },
-      { master_warga: { no_kk: { contains: q } } },
+    andConditions.push({
+      OR: [
+        { nomor_antrean: { startsWith: q, mode: "insensitive" } },
+        { master_warga: { nama: { startsWith: q, mode: "insensitive" } } },
+        { master_warga: { nik: { contains: q } } },
+        { master_warga: { no_kk: { contains: q } } },
+      ],
+    });
+  }
+
+  const whereClause: Prisma.riwayat_pendaftaranWhereInput =
+    andConditions.length === 1 ? andConditions[0]! : { AND: andConditions };
+
+  const sortOrder: ArchiveSortOrder = options?.sort ?? "terbaru";
+  let orderByClause: Prisma.riwayat_pendaftaranOrderByWithRelationInput[];
+  if (sortOrder === "terlama") {
+    orderByClause = [
+      { tanggal_pendaftaran: "asc" },
+      { waktu_daftar: "asc" },
+      { id: "asc" },
+    ];
+  } else if (sortOrder === "nomor") {
+    orderByClause = [
+      { nomor_antrean: "asc" },
+      { tanggal_pendaftaran: "desc" },
+      { id: "desc" },
+    ];
+  } else if (sortOrder === "nama-az") {
+    orderByClause = [
+      { master_warga: { nama: "asc" } },
+      { tanggal_pendaftaran: "desc" },
+      { id: "desc" },
+    ];
+  } else {
+    orderByClause = [
+      { tanggal_pendaftaran: "desc" },
+      { waktu_daftar: "desc" },
+      { id: "desc" },
     ];
   }
 
   const records = await prisma.riwayat_pendaftaran.findMany({
     where: whereClause,
-    orderBy: [
-      { tanggal_pendaftaran: "desc" },
-      { waktu_daftar: "desc" },
-      { id: "desc" },
-    ],
+    orderBy: orderByClause,
     take: options?.limit !== undefined ? Math.max(1, options.limit) : undefined,
     skip: options?.offset !== undefined ? Math.max(0, options.offset) : undefined,
     include: {
@@ -2862,6 +2951,7 @@ export async function getRegistrationArchiveQueues(options?: {
           no_kk: true,
           nama: true,
           jenis_kelamin: true,
+          domisili: true,
           status_medis: true,
           tanggal_lahir: true,
           tanggal_meninggal: true,
@@ -2873,7 +2963,7 @@ export async function getRegistrationArchiveQueues(options?: {
 
   const aturanAktif = await getAturanStatusUsiaAktif();
 
-  return records.map((rp) => {
+  const mapped = records.map((rp) => {
     const mw = rp.master_warga;
     let statusUsia: string | null = null;
     let statusMedis: string | null = null;
@@ -2919,7 +3009,9 @@ export async function getRegistrationArchiveQueues(options?: {
       nik: mw?.nik ?? null,
       noKk: mw?.no_kk ?? null,
       jenisKelamin: mw?.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : mw?.jenis_kelamin === "LAKI_LAKI" ? "Laki-laki" : null,
-      rtRw: mw?.rt_rw ?? rp.rt_rw_saat_daftar ?? null,
+      domisili: mapDomisiliLabel(mw?.domisili),
+      // Utamakan snapshot historis rt_rw_saat_daftar agar selaras dengan filter wilayah arsip
+      rtRw: rp.rt_rw_saat_daftar || mw?.rt_rw || null,
       tanggalDaftar: rp.tanggal_pendaftaran.toISOString().split("T")[0],
       waktuDaftar: rp.waktu_daftar.toISOString(),
       waktuDilewati: rp.waktu_dilewati ? rp.waktu_dilewati.toISOString() : null,
@@ -2928,6 +3020,22 @@ export async function getRegistrationArchiveQueues(options?: {
       waktuDiperiksa: rp.waktu_diperiksa ? rp.waktu_diperiksa.toISOString() : null,
     };
   });
+
+  // Pastikan pengurutan nomor antrean bersifat numerik deterministik
+  if (sortOrder === "nomor") {
+    return mapped.sort((left, right) => {
+      if (left.category !== right.category) {
+        return left.category.localeCompare(right.category);
+      }
+      const numDiff = left.queueNumber - right.queueNumber;
+      if (numDiff !== 0) return numDiff;
+      const dateDiff = (right.tanggalDaftar ?? "").localeCompare(left.tanggalDaftar ?? "");
+      if (dateDiff !== 0) return dateDiff;
+      return (right.registrationId ?? 0) - (left.registrationId ?? 0);
+    });
+  }
+
+  return mapped;
 }
 
 async function transitionExpiredQueues(source: status_antrean[], event: jenis_event_antrean): Promise<number> {

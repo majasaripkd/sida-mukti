@@ -18,6 +18,9 @@ import {
   Users,
   ChevronDown,
   ArrowUpDown,
+  MapPin,
+  Home,
+  Layers,
 } from "lucide-react";
 
 /**
@@ -79,6 +82,18 @@ import {
   safeAbortController,
 } from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
+import {
+  buildSasaranFilterOptions,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+  matchesRtFilter,
+  matchesRwFilter,
+  parseRtRwParts,
+} from "@/lib/wilayah-config";
 
 interface CardActionButtonProps {
   id: string;
@@ -188,6 +203,119 @@ export const STATUS_FILTER_LABELS: Record<string, string> = {
 export type RiwayatPendaftaranTabId =
   (typeof RIWAYAT_PENDAFTARAN_TABS)[number]["id"];
 
+const TODAY_STATUS_OPTIONS = [
+  { value: "ALL", label: "Semua" },
+  { value: "MENUNGGU", label: "Menunggu" },
+  { value: "DIPANGGIL", label: "Dipanggil" },
+  { value: "SEDANG_DIPERIKSA", label: "Sedang Diperiksa" },
+  { value: "SELESAI", label: "Selesai" },
+] as const;
+
+const KLUSTER_FILTER_OPTIONS = [
+  { value: "", label: "Semua Kluster" },
+  { value: "KLUSTER_2", label: "Kluster 2 (A)" },
+  { value: "KLUSTER_3", label: "Kluster 3 (B)" },
+] as const;
+
+const DOMISILI_FILTER_OPTIONS = [
+  { value: "", label: "Semua Domisili" },
+  { value: "Warga Asli", label: "Warga Asli" },
+  { value: "Warga Luar", label: "Warga Luar" },
+] as const;
+
+const ARSIP_SORT_OPTIONS = [
+  { value: "terbaru", label: "Terbaru ke Terlama" },
+  { value: "terlama", label: "Terlama ke Terbaru" },
+  { value: "nomor", label: "Nomor Antrean" },
+  { value: "nama-az", label: "Nama A-Z" },
+] as const;
+
+export type ArchiveSortOrder = (typeof ARSIP_SORT_OPTIONS)[number]["value"];
+
+function normalizeKlusterFilterValue(
+  raw?: string | null,
+): "KLUSTER_2" | "KLUSTER_3" | null {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (normalized === "KLUSTER_2" || normalized === "K2" || normalized === "A") {
+    return "KLUSTER_2";
+  }
+  if (normalized === "KLUSTER_3" || normalized === "K3" || normalized === "B") {
+    return "KLUSTER_3";
+  }
+  return null;
+}
+
+function normalizeDomisiliFilterValue(
+  raw?: string | null,
+): "Warga Asli" | "Warga Luar" | null {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (normalized === "WARGA ASLI" || normalized === "WARGA_ASLI") {
+    return "Warga Asli";
+  }
+  if (normalized === "WARGA LUAR" || normalized === "WARGA_LUAR") {
+    return "Warga Luar";
+  }
+  return null;
+}
+
+/**
+ * Pengurutan data Tab Arsip Pendaftaran agar konsisten antara server dan browser.
+ */
+export function sortArchiveQueues(
+  items: QueueDeskEntry[],
+  sortOrder: ArchiveSortOrder,
+): QueueDeskEntry[] {
+  return [...items].sort((left, right) => {
+    if (sortOrder === "terlama") {
+      const dateDiff = (left.tanggalDaftar ?? "").localeCompare(
+        right.tanggalDaftar ?? "",
+      );
+      if (dateDiff !== 0) return dateDiff;
+      const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
+      const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
+      if (leftTime !== rightTime) return leftTime - rightTime;
+      return (left.registrationId ?? 0) - (right.registrationId ?? 0);
+    }
+
+    if (sortOrder === "nomor") {
+      if (left.category !== right.category) {
+        return left.category.localeCompare(right.category);
+      }
+      const numDiff = left.queueNumber - right.queueNumber;
+      if (numDiff !== 0) return numDiff;
+      const dateDiff = (right.tanggalDaftar ?? "").localeCompare(
+        left.tanggalDaftar ?? "",
+      );
+      if (dateDiff !== 0) return dateDiff;
+      return (right.registrationId ?? 0) - (left.registrationId ?? 0);
+    }
+
+    if (sortOrder === "nama-az") {
+      const nameDiff = (left.residentName ?? "").localeCompare(
+        right.residentName ?? "",
+        "id",
+        { sensitivity: "base" },
+      );
+      if (nameDiff !== 0) return nameDiff;
+      const dateDiff = (right.tanggalDaftar ?? "").localeCompare(
+        left.tanggalDaftar ?? "",
+      );
+      if (dateDiff !== 0) return dateDiff;
+      return (right.registrationId ?? 0) - (left.registrationId ?? 0);
+    }
+
+    // Default: "terbaru" (tanggal desc, waktu daftar desc, id desc)
+    const dateDiff = (right.tanggalDaftar ?? "").localeCompare(
+      left.tanggalDaftar ?? "",
+    );
+    if (dateDiff !== 0) return dateDiff;
+    const leftTime = left.waktuDaftar ? new Date(left.waktuDaftar).getTime() : 0;
+    const rightTime = right.waktuDaftar ? new Date(right.waktuDaftar).getTime() : 0;
+    if (rightTime !== leftTime) return rightTime - leftTime;
+    return (right.registrationId ?? 0) - (left.registrationId ?? 0);
+  });
+}
+
 export interface FilterArsipSafeguardOptions {
   status?: string;
   sasaran?: string;
@@ -195,6 +323,11 @@ export interface FilterArsipSafeguardOptions {
   tanggalSampai?: string;
   search?: string;
   periode?: "MTD" | "YTD" | "SEMUA";
+  rw?: string;
+  rt?: string;
+  kluster?: string;
+  domisili?: string;
+  sort?: ArchiveSortOrder;
 }
 
 export const PERIODE_PENDAFTARAN_OPTIONS = [
@@ -208,9 +341,13 @@ export const PERIODE_PENDAFTARAN_OPTIONS = [
  * Memastikan presisi penyaringan instan di memori browser:
  * 1. Filter status: Jika status !== "ALL", hanya data dengan status sesuai yang lolos.
  * 2. Filter sasaran: Jika sasaran terisi, hanya data dengan sasaranIndividu yang cocok persis (exact match) yang lolos.
- * 3. Filter rentang tanggal: Prioritas rentang tanggal kustom (tanggalDari/tanggalSampai).
+ * 3. Filter RW/RT: Pencocokan presisi terhadap snapshot rtRw (bukan substring longgar).
+ * 4. Filter kluster/jalur antrean: Prefix nomor antrean A (Kluster 2) / B (Kluster 3).
+ * 5. Filter domisili: Warga Asli / Warga Luar (exact match ternormalisasi).
+ * 6. Filter rentang tanggal: Prioritas rentang tanggal kustom (tanggalDari/tanggalSampai).
  *    Jika kosong, saring berdasarkan pilihan periode aktif (MTD, YTD, atau Semua).
- * 4. Filter search: Awalan (startsWith) nomor antrean / nama warga, contains untuk NIK / KK.
+ * 7. Filter search: Awalan (startsWith) nomor antrean / nama warga, contains untuk NIK / KK.
+ * 8. Pengurutan opsional selaras dengan backend bila `sort` diberikan.
  */
 export function filterArsipClientSafeguard(
   items: QueueDeskEntry[],
@@ -220,7 +357,9 @@ export function filterArsipClientSafeguard(
   const debouncedSearch = (filters.search ?? "").trim().toLowerCase();
   const targetSasaran = (filters.sasaran ?? "").trim().toLowerCase();
   const statusFilter = filters.status ?? "ALL";
-  const { tanggalDari, tanggalSampai, periode } = filters;
+  const targetKluster = normalizeKlusterFilterValue(filters.kluster);
+  const targetDomisili = normalizeDomisiliFilterValue(filters.domisili);
+  const { tanggalDari, tanggalSampai, periode, rw, rt } = filters;
 
   const todayStr = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Jakarta",
@@ -234,7 +373,7 @@ export function filterArsipClientSafeguard(
   const startOfMonthStr = `${currentYear}-${currentMonth}-01`;
   const startOfYearStr = `${currentYear}-01-01`;
 
-  return items.filter((item) => {
+  const filtered = items.filter((item) => {
     if (seenIds.has(item.id)) return false;
     seenIds.add(item.id);
 
@@ -253,7 +392,35 @@ export function filterArsipClientSafeguard(
       }
     }
 
-    // Safeguard 3: Rentang tanggal pendaftaran (YYYY-MM-DD)
+    // Safeguard 3: Filter RW dan RT presisi (mengacu snapshot rtRw)
+    if (!matchesRwFilter(item.rtRw, rw)) {
+      return false;
+    }
+    if (!matchesRtFilter(item.rtRw, rt)) {
+      return false;
+    }
+
+    // Safeguard 4: Filter kluster / jalur antrean (prefix A / B)
+    if (targetKluster) {
+      const expectedPrefix = targetKluster === "KLUSTER_2" ? "A" : "B";
+      const receipt = (item.receiptNumber ?? "").trim().toUpperCase();
+      const matchesKluster = receipt
+        ? receipt.startsWith(expectedPrefix)
+        : item.category === targetKluster;
+      if (!matchesKluster) {
+        return false;
+      }
+    }
+
+    // Safeguard 5: Filter domisili
+    if (targetDomisili) {
+      const itemDomisili = normalizeDomisiliFilterValue(item.domisili);
+      if (itemDomisili !== targetDomisili) {
+        return false;
+      }
+    }
+
+    // Safeguard 6: Rentang tanggal pendaftaran (YYYY-MM-DD)
     const itemDate =
       (item.tanggalDaftar && /^\d{4}-\d{2}-\d{2}/.test(item.tanggalDaftar)
         ? item.tanggalDaftar.substring(0, 10)
@@ -286,7 +453,7 @@ export function filterArsipClientSafeguard(
       }
     }
 
-    // Safeguard 4: Prefix match (Nomor Antrean & Nama Warga), substring match (NIK & KK)
+    // Safeguard 7: Prefix match (Nomor Antrean & Nama Warga), substring match (NIK & KK)
     if (debouncedSearch) {
       const matchQueueNumber = item.receiptNumber
         .toLowerCase()
@@ -306,9 +473,15 @@ export function filterArsipClientSafeguard(
 
     return true;
   });
+
+  if (filters.sort) {
+    return sortArchiveQueues(filtered, filters.sort);
+  }
+
+  return filtered;
 }
 
-export type RiwayatSortOrder = "nomor" | "waktu-asc" | "waktu-desc";
+export type RiwayatSortOrder = "nomor" | "waktu-asc" | "waktu-desc" | "nama-az";
 
 /**
  * Logika pengurutan data operasional (Antrean Hari Ini & Antrean Dilewati).
@@ -318,6 +491,7 @@ export type RiwayatSortOrder = "nomor" | "waktu-asc" | "waktu-desc";
  *    - "nomor": Nomor antrean kecil ke besar (ASC).
  *    - "waktu-asc": Waktu pendaftaran terlama ke terbaru (ASC).
  *    - "waktu-desc": Waktu pendaftaran terbaru ke terlama (DESC).
+ *    - "nama-az": Nama warga A-Z.
  */
 export function sortOperationalQueues(
   items: QueueDeskEntry[],
@@ -350,6 +524,16 @@ export function sortOperationalQueues(
       const diff = rightTime - leftTime;
       if (diff !== 0) return diff;
       return right.queueNumber - left.queueNumber;
+    }
+
+    if (sortOrder === "nama-az") {
+      const nameDiff = (left.residentName ?? "").localeCompare(
+        right.residentName ?? "",
+        "id",
+        { sensitivity: "base" },
+      );
+      if (nameDiff !== 0) return nameDiff;
+      return left.queueNumber - right.queueNumber;
     }
 
     // Bawaan: Urut Nomor Antrean secara deterministik ASC
@@ -559,18 +743,46 @@ export interface RiwayatPendaftaranContainerProps {
   activeTab?: RiwayatPendaftaranTabId;
   /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
   hideTabBar?: boolean;
+  /** Aturan status usia aktif dari server untuk menyusun opsi dropdown Sasaran dinamis. */
+  initialAturanStatusUsia?: readonly AturanStatusUsiaItem[] | null;
 }
 
 export function RiwayatPendaftaranContainer({
   initialTab = "antrean-hari-ini",
   activeTab: controlledActiveTab,
   hideTabBar = false,
+  initialAturanStatusUsia,
 }: Readonly<RiwayatPendaftaranContainerProps> = {}) {
   const [internalActiveTab, setInternalActiveTab] =
     useState<RiwayatPendaftaranTabId>(initialTab);
   const activeTab = controlledActiveTab ?? internalActiveTab;
   const activeTabRef = useRef<RiwayatPendaftaranTabId>(activeTab);
   activeTabRef.current = activeTab;
+
+  // Opsi dinamis Sasaran & Wilayah RT/RW (Arsip menyertakan pasangan historis nonaktif)
+  const { wilayah: wilayahOptions } = useWilayahOptions({
+    includeHistorical: activeTab === "arsip-pendaftaran",
+  });
+  const sasaranFilterOptions = useMemo(
+    () => buildSasaranFilterOptions(initialAturanStatusUsia),
+    [initialAturanStatusUsia],
+  );
+  const operationalRtOptions = useMemo(
+    () =>
+      buildRtFilterOptions(wilayahOptions, "", {
+        allValue: "",
+        allLabel: "Semua RT",
+      }),
+    [wilayahOptions],
+  );
+  const arsipRwOptions = useMemo(
+    () =>
+      buildRwFilterOptions(wilayahOptions, {
+        allValue: "",
+        allLabel: "Semua RW",
+      }),
+    [wilayahOptions],
+  );
 
   // State antrean hari ini & dilewati
   const [queues, setQueues] = useState<QueueDeskEntry[]>([]);
@@ -594,6 +806,10 @@ export function RiwayatPendaftaranContainer({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [klusterFilter, setKlusterFilter] = useState<string>("");
+  const [sasaranFilter, setSasaranFilter] = useState<string>("");
+  const [rtFilter, setRtFilter] = useState<string>("");
+  const [onlyRecalled, setOnlyRecalled] = useState<boolean>(false);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Filter Interaktif Khusus Tab Arsip Pendaftaran (§8.1, §8.2, §8.3)
@@ -604,6 +820,56 @@ export function RiwayatPendaftaranContainer({
   const [arsipTanggalSampai, setArsipTanggalSampai] = useState<string>("");
   const [arsipSasaran, setArsipSasaran] = useState<string>("");
   const [arsipStatusFilter, setArsipStatusFilter] = useState<string>("ALL");
+  const [arsipRw, setArsipRw] = useState<string>("");
+  const [arsipRt, setArsipRt] = useState<string>("");
+  const [arsipKluster, setArsipKluster] = useState<string>("");
+  const [arsipDomisili, setArsipDomisili] = useState<string>("");
+  const [arsipSortOrder, setArsipSortOrder] =
+    useState<ArchiveSortOrder>("terbaru");
+
+  const arsipRtOptions = useMemo(
+    () =>
+      buildRtFilterOptions(wilayahOptions, arsipRw, {
+        allValue: "",
+        allLabel: "Semua RT",
+      }),
+    [wilayahOptions, arsipRw],
+  );
+
+  // Reset otomatis RT arsip bila RW berubah sehingga RT tidak lagi valid
+  const handleArsipRwChange = useCallback(
+    (nextRw: string) => {
+      setArsipRw(nextRw);
+      if (!arsipRt) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === arsipRt)) {
+        setArsipRt("");
+      }
+    },
+    [arsipRt, wilayahOptions],
+  );
+
+  // Jaga keselarasan filter wilayah bila daftar wilayah diperbarui dari server
+  useEffect(() => {
+    if (rtFilter && !operationalRtOptions.some((opt) => opt.value === rtFilter)) {
+      setRtFilter("");
+    }
+    if (
+      arsipRw &&
+      !wilayahOptions.rw_list.some(
+        (item) =>
+          item.kode_rw === arsipRw &&
+          (item.is_active || item.is_historical_only),
+      )
+    ) {
+      setArsipRw("");
+      setArsipRt("");
+      return;
+    }
+    if (arsipRt && !arsipRtOptions.some((opt) => opt.value === arsipRt)) {
+      setArsipRt("");
+    }
+  }, [wilayahOptions, rtFilter, operationalRtOptions, arsipRw, arsipRt, arsipRtOptions]);
 
   // Kontrol Pilihan Pengurutan Tab Antrean Hari Ini & Antrean Dilewati (§Poin 7)
   const [sortOrder, setSortOrder] = useState<RiwayatSortOrder>("nomor");
@@ -926,6 +1192,11 @@ export function RiwayatPendaftaranContainer({
         if (arsipTanggalSampai) params.set("tanggal_sampai", arsipTanggalSampai);
         if (arsipSasaran) params.set("sasaran", arsipSasaran);
         if (arsipPeriodeFilter) params.set("periode", arsipPeriodeFilter);
+        if (arsipRw) params.set("rw", arsipRw);
+        if (arsipRt) params.set("rt", arsipRt);
+        if (arsipKluster) params.set("kluster", arsipKluster);
+        if (arsipDomisili) params.set("domisili", arsipDomisili);
+        if (arsipSortOrder) params.set("sort", arsipSortOrder);
 
         const responseArchive = await fetchClient(
           `/api/queue/registration/history?${params.toString()}`,
@@ -990,6 +1261,11 @@ export function RiwayatPendaftaranContainer({
       arsipTanggalSampai,
       arsipSasaran,
       arsipPeriodeFilter,
+      arsipRw,
+      arsipRt,
+      arsipKluster,
+      arsipDomisili,
+      arsipSortOrder,
       dismissErrorToast,
       presentErrorToast,
     ]
@@ -1142,16 +1418,53 @@ export function RiwayatPendaftaranContainer({
         tanggalSampai: arsipTanggalSampai,
         search: debouncedSearch,
         periode: arsipPeriodeFilter,
+        rw: arsipRw,
+        rt: arsipRt,
+        kluster: arsipKluster,
+        domisili: arsipDomisili,
+        sort: arsipSortOrder,
       });
     }
 
     const seenIds = new Set<string>();
+    const targetSasaran = sasaranFilter.trim().toLowerCase();
     const filtered = activeDataset.filter((item) => {
       if (seenIds.has(item.id)) return false;
       seenIds.add(item.id);
 
-      // Status filter
-      if (statusFilter !== "ALL" && item.status !== statusFilter) {
+      // Status filter (khusus Antrean Hari Ini; Antrean Dilewati selalu berstatus DILEWATI)
+      if (
+        activeTab === "antrean-hari-ini" &&
+        statusFilter !== "ALL" &&
+        item.status !== statusFilter
+      ) {
+        return false;
+      }
+
+      // Filter kluster / jalur antrean
+      if (klusterFilter && item.category !== klusterFilter) {
+        return false;
+      }
+
+      // Filter sasaran saat daftar (exact match case-insensitive snapshot)
+      if (targetSasaran) {
+        const itemSasaran = (item.sasaranIndividu ?? "").trim().toLowerCase();
+        if (itemSasaran !== targetSasaran) {
+          return false;
+        }
+      }
+
+      // Filter RT presisi (tanpa mewajibkan RW karena operasional berlangsung di 1 RW)
+      if (rtFilter && parseRtRwParts(item.rtRw).rt !== rtFilter) {
+        return false;
+      }
+
+      // Filter "Hanya Panggilan Ulang" khusus Antrean Hari Ini
+      if (
+        activeTab === "antrean-hari-ini" &&
+        onlyRecalled &&
+        !Boolean(item.recalledAt)
+      ) {
         return false;
       }
 
@@ -1187,12 +1500,21 @@ export function RiwayatPendaftaranContainer({
     activeDataset,
     archiveQueues,
     statusFilter,
+    klusterFilter,
+    sasaranFilter,
+    rtFilter,
+    onlyRecalled,
     debouncedSearch,
     arsipStatusFilter,
     arsipSasaran,
     arsipTanggalDari,
     arsipTanggalSampai,
     arsipPeriodeFilter,
+    arsipRw,
+    arsipRt,
+    arsipKluster,
+    arsipDomisili,
+    arsipSortOrder,
     sortOrder,
   ]);
 
@@ -1203,11 +1525,20 @@ export function RiwayatPendaftaranContainer({
     activeTab,
     debouncedSearch,
     statusFilter,
+    klusterFilter,
+    sasaranFilter,
+    rtFilter,
+    onlyRecalled,
     arsipTanggalDari,
     arsipTanggalSampai,
     arsipSasaran,
     arsipStatusFilter,
     arsipPeriodeFilter,
+    arsipRw,
+    arsipRt,
+    arsipKluster,
+    arsipDomisili,
+    arsipSortOrder,
     sortOrder,
   ]);
 
@@ -1348,24 +1679,64 @@ export function RiwayatPendaftaranContainer({
     onRefresh: handleManualRefresh,
   });
 
+  // Cek apakah filter operasional sedang aktif (Antrean Hari Ini / Antrean Dilewati)
+  const hasActiveOperationalFilters = Boolean(
+    searchQuery ||
+      (activeTab === "antrean-hari-ini" && statusFilter !== "ALL") ||
+      klusterFilter ||
+      sasaranFilter ||
+      rtFilter ||
+      (activeTab === "antrean-hari-ini" && onlyRecalled) ||
+      sortOrder !== "nomor",
+  );
+
+  // Reset filter operasional (Antrean Hari Ini / Antrean Dilewati)
+  const handleResetOperationalFilters = () => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setStatusFilter("ALL");
+    setKlusterFilter("");
+    setSasaranFilter("");
+    setRtFilter("");
+    setOnlyRecalled(false);
+    setSortOrder("nomor");
+  };
+
   // Cek apakah filter arsip sedang aktif
   const hasActiveArsipFilters = Boolean(
     arsipPeriodeFilter !== "MTD" ||
-    arsipTanggalDari ||
-    arsipTanggalSampai ||
-    arsipSasaran ||
-    arsipStatusFilter !== "ALL" ||
-    searchQuery
+      arsipTanggalDari ||
+      arsipTanggalSampai ||
+      arsipSasaran ||
+      arsipStatusFilter !== "ALL" ||
+      arsipRw ||
+      arsipRt ||
+      arsipKluster ||
+      arsipDomisili ||
+      arsipSortOrder !== "terbaru" ||
+      searchQuery,
   );
 
   // Reset filter khusus arsip
   const handleResetArsipFilters = () => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
     setArsipPeriodeFilter("MTD");
     setArsipTanggalDari("");
     setArsipTanggalSampai("");
     setArsipSasaran("");
     setArsipStatusFilter("ALL");
+    setArsipRw("");
+    setArsipRt("");
+    setArsipKluster("");
+    setArsipDomisili("");
+    setArsipSortOrder("terbaru");
     setSearchQuery("");
+    setDebouncedSearch("");
   };
 
   return (
@@ -1377,8 +1748,27 @@ export function RiwayatPendaftaranContainer({
           label="Navigasi Menu Riwayat Pendaftaran"
           onTabChange={(id) => {
             setInternalActiveTab(id as RiwayatPendaftaranTabId);
+            if (searchTimeoutRef.current) {
+              clearTimeout(searchTimeoutRef.current);
+            }
+            setSearchQuery("");
+            setDebouncedSearch("");
             setStatusFilter("ALL");
+            setKlusterFilter("");
+            setSasaranFilter("");
+            setRtFilter("");
+            setOnlyRecalled(false);
             setSortOrder("nomor");
+            setArsipPeriodeFilter("MTD");
+            setArsipTanggalDari("");
+            setArsipTanggalSampai("");
+            setArsipSasaran("");
+            setArsipStatusFilter("ALL");
+            setArsipRw("");
+            setArsipRt("");
+            setArsipKluster("");
+            setArsipDomisili("");
+            setArsipSortOrder("terbaru");
             lastPollErrorKeyRef.current = null;
             forceNotifyOnOnlineRef.current = false;
             dismissErrorToast();
@@ -1515,50 +1905,82 @@ export function RiwayatPendaftaranContainer({
               </div>
 
               {/* Filter Status & Kontrol Pengurutan (Tab Antrean Hari Ini & Dilewati) */}
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="group relative w-36 sm:w-44 min-w-0">
-                  <Filter
-                    size={14}
-                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                  />
-                  <div className="flex items-center justify-center h-8 w-full rounded-md border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
-                    <span className="truncate">{STATUS_FILTER_LABELS[statusFilter] ?? "Semua"}</span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* Dropdown Status hanya untuk Antrean Hari Ini (tanpa opsi Dilewati) */}
+                {activeTab === "antrean-hari-ini" && (
+                  <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[136px]">
+                    <Filter
+                      size={14}
+                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                    />
+                    <div
+                      className={cn(
+                        "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                        statusFilter !== "ALL" &&
+                          "border-primary/40 bg-primary/5 text-primary",
+                      )}
+                    >
+                      <span className="truncate">
+                        {STATUS_FILTER_LABELS[statusFilter] ?? "Semua"}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      size={14}
+                      className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                    />
+                    <select
+                      id="filter-status-select"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      aria-label="Filter status antrean"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                      }}
+                      className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                    >
+                      {TODAY_STATUS_OPTIONS.map((opt) => (
+                        <option
+                          key={opt.value}
+                          value={opt.value}
+                          className="text-center font-roboto text-xs"
+                          style={{
+                            fontFamily:
+                              "var(--font-roboto), Roboto, sans-serif",
+                            fontSize: "12px",
+                            textAlign: "center",
+                          }}
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <ChevronDown
-                    size={14}
-                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                  />
-                  <select
-                    id="filter-status-select"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    aria-label="Filter status antrean"
-                    style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
-                  >
-                    <option value="ALL" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Semua</option>
-                    <option value="MENUNGGU" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Menunggu</option>
-                    <option value="DIPANGGIL" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Dipanggil</option>
-                    <option value="SEDANG_DIPERIKSA" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Sedang Diperiksa</option>
-                    <option value="SELESAI" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Selesai</option>
-                    <option value="DILEWATI" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Dilewati</option>
-                  </select>
-                </div>
+                )}
 
                 {/* Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7) */}
-                {(activeTab === "antrean-hari-ini" || activeTab === "antrean-dilewati") && (
-                  <div className="group relative w-36 sm:w-44 min-w-0 shrink-0">
+                {(activeTab === "antrean-hari-ini" ||
+                  activeTab === "antrean-dilewati") && (
+                  <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[144px] shrink-0">
                     <ArrowUpDown
                       size={14}
                       className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
                     />
-                    <div className="flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
+                    <div
+                      className={cn(
+                        "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                        sortOrder !== "nomor" &&
+                          "border-primary/40 bg-primary/5 text-primary",
+                      )}
+                    >
                       <span className="truncate">
                         {sortOrder === "nomor"
                           ? "Nomor Antrean"
                           : sortOrder === "waktu-asc"
                             ? "Terlama ke Terbaru"
-                            : "Terbaru ke Terlama"}
+                            : sortOrder === "waktu-desc"
+                              ? "Terbaru ke Terlama"
+                              : "Nama A-Z"}
                       </span>
                     </div>
                     <ChevronDown
@@ -1572,18 +1994,64 @@ export function RiwayatPendaftaranContainer({
                           : "sort-antrean-dilewati-select"
                       }
                       value={sortOrder}
-                      onChange={(e) => setSortOrder(e.target.value as RiwayatSortOrder)}
+                      onChange={(e) =>
+                        setSortOrder(e.target.value as RiwayatSortOrder)
+                      }
                       aria-label={
                         activeTab === "antrean-hari-ini"
                           ? "Pilihan urutan antrean hari ini"
                           : "Pilihan urutan antrean dilewati"
                       }
-                      style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                      }}
                       className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
                     >
-                      <option value="nomor" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Nomor Antrean</option>
-                      <option value="waktu-asc" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Terlama ke Terbaru</option>
-                      <option value="waktu-desc" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Terbaru ke Terlama</option>
+                      <option
+                        value="nomor"
+                        className="text-center font-roboto text-xs"
+                        style={{
+                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                          fontSize: "12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        Nomor Antrean
+                      </option>
+                      <option
+                        value="waktu-asc"
+                        className="text-center font-roboto text-xs"
+                        style={{
+                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                          fontSize: "12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        Terlama ke Terbaru
+                      </option>
+                      <option
+                        value="waktu-desc"
+                        className="text-center font-roboto text-xs"
+                        style={{
+                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                          fontSize: "12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        Terbaru ke Terlama
+                      </option>
+                      <option
+                        value="nama-az"
+                        className="text-center font-roboto text-xs"
+                        style={{
+                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                          fontSize: "12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        Nama A-Z
+                      </option>
                     </select>
                   </div>
                 )}
@@ -1592,121 +2060,663 @@ export function RiwayatPendaftaranContainer({
           )}
         </div>
 
-        {/* Baris 2: Filter Interaktif Khusus Tab Arsip Pendaftaran (§8.2, §8.3) */}
-        {activeTab === "arsip-pendaftaran" && (
+        {/* Baris 2: Filter Tambahan Tab Antrean Hari Ini & Antrean Dilewati */}
+        {(activeTab === "antrean-hari-ini" ||
+          activeTab === "antrean-dilewati") && (
           <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-            {/* Filter Sasaran Individu (Snapshot sasaran_saat_daftar §8.3) */}
-            <div className="group relative w-full sm:w-40 min-w-0 shrink-0">
-              <Users
-                size={14}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-              />
-              <div className="flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
-                <span className="truncate">{arsipSasaran || "Semua Sasaran"}</span>
+            <div
+              className={cn(
+                "grid grid-cols-2 gap-2 flex-1 min-w-0",
+                activeTab === "antrean-hari-ini"
+                  ? "sm:grid-cols-4"
+                  : "sm:grid-cols-3",
+              )}
+            >
+              {/* 1. Kluster / Jalur Antrean */}
+              <div className="group relative w-full min-w-0">
+                <Layers
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    klusterFilter !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {KLUSTER_FILTER_OPTIONS.find(
+                      (opt) => opt.value === klusterFilter,
+                    )?.label || "Semua Kluster"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id={
+                    activeTab === "antrean-hari-ini"
+                      ? "filter-hari-ini-kluster-select"
+                      : "filter-dilewati-kluster-select"
+                  }
+                  value={klusterFilter}
+                  onChange={(e) => setKlusterFilter(e.target.value)}
+                  aria-label="Filter kluster atau jalur antrean"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {KLUSTER_FILTER_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <ChevronDown
-                size={14}
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-              />
-              <select
-                id="filter-arsip-sasaran-select"
-                value={arsipSasaran}
-                onChange={(e) => setArsipSasaran(e.target.value)}
-                aria-label="Filter sasaran individu saat daftar"
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
-              >
-                <option value="" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Semua Sasaran</option>
-                <option value="Bayi" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Bayi</option>
-                <option value="Balita" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Balita</option>
-                <option value="Apras" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Apras</option>
-                <option value="Anak" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Anak</option>
-                <option value="Remaja" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Remaja</option>
-                <option value="Dewasa" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Dewasa</option>
-                <option value="Lansia" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Lansia</option>
-                <option value="Ibu Hamil" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Ibu Hamil</option>
-                <option value="Ibu Nifas" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Ibu Nifas</option>
-                <option value="Ibu Menyusui" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Ibu Menyusui</option>
-              </select>
-            </div>
 
-            {/* Filter Status Akhir: Selesai atau Dilewati (§8.2) */}
-            <div className="group relative w-full sm:w-44 min-w-[160px] shrink-0">
-              <Filter
-                size={14}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-              />
-              <div className="flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
-                <span className="truncate">
-                  {arsipStatusFilter === "SELESAI"
-                    ? "Selesai"
-                    : arsipStatusFilter === "DILEWATI"
-                      ? "Dilewati"
-                      : "Semua"}
-                </span>
+              {/* 2. Sasaran Saat Daftar (dinamis dari aturanStatusUsia) */}
+              <div className="group relative w-full min-w-0">
+                <Users
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    sasaranFilter !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {sasaranFilterOptions.find(
+                      (opt) => opt.value === sasaranFilter,
+                    )?.label || "Semua Sasaran"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id={
+                    activeTab === "antrean-hari-ini"
+                      ? "filter-hari-ini-sasaran-select"
+                      : "filter-dilewati-sasaran-select"
+                  }
+                  value={sasaranFilter}
+                  onChange={(e) => setSasaranFilter(e.target.value)}
+                  aria-label="Filter sasaran saat daftar"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {sasaranFilterOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <ChevronDown
-                size={14}
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-              />
-              <select
-                id="filter-arsip-status-select"
-                value={arsipStatusFilter}
-                onChange={(e) => setArsipStatusFilter(e.target.value)}
-                aria-label="Filter status akhir arsip"
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
-              >
-                <option value="ALL" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Semua</option>
-                <option value="SELESAI" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Selesai</option>
-                <option value="DILEWATI" className="text-center font-roboto text-xs" style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}>Dilewati</option>
-              </select>
-            </div>
 
-            {/* Tombol Pemuatan Bertahap (Load More / Pagination Arsip Pendaftaran - Poin 6) */}
-            {/* Pada Desktop (lg:): Di sebelah kanan filter semua status akhir */}
-            {/* Pada Tablet dan Mobile (< lg:): Di bagian bawah filter semua status akhir */}
-            <div className="w-full lg:w-auto shrink-0 flex items-center">
-              <Button
-                id="btn-arsip-load-more"
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleLoadMoreArsip}
-                disabled={visibleCount >= filteredDataset.length || isLoadingMore}
-                className="h-8 w-full lg:w-auto gap-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors rounded-md border border-input shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
-                title={
-                  visibleCount < filteredDataset.length
-                    ? `Muat data arsip berikutnya (${filteredDataset.length - visibleCount} tersisa)`
-                    : "Seluruh data arsip telah dimuat"
-                }
-              >
-                {isLoadingMore ? (
-                  <Loader2 size={13} className="animate-spin text-primary shrink-0" />
-                ) : (
-                  <ChevronDown size={13} className="text-primary shrink-0" />
+              {/* 3. RT (dinamis tanpa filter RW karena kegiatan operasional 1 RW) */}
+              <div
+                className={cn(
+                  "group relative w-full min-w-0",
+                  activeTab === "antrean-dilewati" && "col-span-2 sm:col-span-1",
                 )}
-                <span>
-                  {visibleCount < filteredDataset.length
-                    ? `Muat Lebih Banyak (${Math.min(16, filteredDataset.length - visibleCount)})`
-                    : `Semua Data Dimuat (${filteredDataset.length})`}
-                </span>
-              </Button>
+              >
+                <MapPin
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    rtFilter !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {operationalRtOptions.find((opt) => opt.value === rtFilter)
+                      ?.label || (rtFilter ? `RT ${rtFilter}` : "Semua RT")}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id={
+                    activeTab === "antrean-hari-ini"
+                      ? "filter-hari-ini-rt-select"
+                      : "filter-dilewati-rt-select"
+                  }
+                  value={rtFilter}
+                  onChange={(e) => setRtFilter(e.target.value)}
+                  aria-label="Filter wilayah RT"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {operationalRtOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 4. Toggle Hanya Panggilan Ulang (khusus Antrean Hari Ini) */}
+              {activeTab === "antrean-hari-ini" && (
+                <button
+                  id="toggle-hanya-panggilan-ulang"
+                  type="button"
+                  aria-pressed={onlyRecalled}
+                  onClick={() => setOnlyRecalled((prev) => !prev)}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1.5 h-8 w-full rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap",
+                    onlyRecalled
+                      ? "border-primary bg-primary/10 text-primary shadow-2xs"
+                      : "border-input bg-background text-foreground hover:bg-muted",
+                  )}
+                >
+                  <PhoneCall size={13} className="shrink-0" />
+                  <span className="truncate">Hanya Panggilan Ulang</span>
+                </button>
+              )}
             </div>
 
-            {/* Tombol Reset Filter jika ada filter arsip yang aktif */}
-            {hasActiveArsipFilters && (
+            {hasActiveOperationalFilters && (
               <Button
+                id={
+                  activeTab === "antrean-hari-ini"
+                    ? "btn-reset-filter-hari-ini"
+                    : "btn-reset-filter-dilewati"
+                }
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={handleResetArsipFilters}
-                className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center sm:ml-auto rounded-md"
+                onClick={handleResetOperationalFilters}
+                className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center shrink-0 rounded-md"
               >
                 <RotateCcw size={12} />
                 <span>Reset Filter</span>
               </Button>
             )}
+          </div>
+        )}
+
+        {/* Baris 2: Filter Interaktif Khusus Tab Arsip Pendaftaran (§8.2, §8.3) */}
+        {activeTab === "arsip-pendaftaran" && (
+          <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs">
+            {/* Grid Filter Presisi & Sorting: 4 kolom simetris (sm+), 2 kolom (mobile) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {/* 1. Filter RW (snapshot historis rt_rw_saat_daftar) */}
+              <div className="group relative w-full min-w-0">
+                <MapPin
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipRw !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {arsipRwOptions.find((opt) => opt.value === arsipRw)
+                      ?.label || (arsipRw ? `RW ${arsipRw}` : "Semua RW")}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-rw-select"
+                  value={arsipRw}
+                  onChange={(e) => handleArsipRwChange(e.target.value)}
+                  aria-label="Filter wilayah RW saat daftar"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {arsipRwOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 2. Filter RT cascading (snapshot historis rt_rw_saat_daftar) */}
+              <div className="group relative w-full min-w-0">
+                <MapPin
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipRt !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {arsipRtOptions.find((opt) => opt.value === arsipRt)
+                      ?.label || (arsipRt ? `RT ${arsipRt}` : "Semua RT")}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-rt-select"
+                  value={arsipRt}
+                  onChange={(e) => setArsipRt(e.target.value)}
+                  aria-label="Filter wilayah RT saat daftar"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {arsipRtOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 3. Filter Kluster / Jalur Antrean */}
+              <div className="group relative w-full min-w-0">
+                <Layers
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipKluster !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {KLUSTER_FILTER_OPTIONS.find(
+                      (opt) => opt.value === arsipKluster,
+                    )?.label || "Semua Kluster"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-kluster-select"
+                  value={arsipKluster}
+                  onChange={(e) => setArsipKluster(e.target.value)}
+                  aria-label="Filter kluster atau jalur antrean arsip"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {KLUSTER_FILTER_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 4. Filter Sasaran Individu Dinamis (Snapshot sasaran_saat_daftar §8.3) */}
+              <div className="group relative w-full min-w-0">
+                <Users
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipSasaran !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {sasaranFilterOptions.find(
+                      (opt) => opt.value === arsipSasaran,
+                    )?.label || "Semua Sasaran"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-sasaran-select"
+                  value={arsipSasaran}
+                  onChange={(e) => setArsipSasaran(e.target.value)}
+                  aria-label="Filter sasaran individu saat daftar"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {sasaranFilterOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 5. Filter Domisili (membaca nilai terkini master_warga.domisili) */}
+              <div className="group relative w-full min-w-0">
+                <Home
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipDomisili !== "" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {DOMISILI_FILTER_OPTIONS.find(
+                      (opt) => opt.value === arsipDomisili,
+                    )?.label || "Semua Domisili"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-domisili-select"
+                  value={arsipDomisili}
+                  onChange={(e) => setArsipDomisili(e.target.value)}
+                  aria-label="Filter domisili arsip"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {DOMISILI_FILTER_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 6. Filter Status Akhir: Selesai atau Dilewati (§8.2) */}
+              <div className="group relative w-full min-w-0">
+                <Filter
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipStatusFilter !== "ALL" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {arsipStatusFilter === "SELESAI"
+                      ? "Selesai"
+                      : arsipStatusFilter === "DILEWATI"
+                        ? "Dilewati"
+                        : "Semua"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="filter-arsip-status-select"
+                  value={arsipStatusFilter}
+                  onChange={(e) => setArsipStatusFilter(e.target.value)}
+                  aria-label="Filter status akhir arsip"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  <option
+                    value="ALL"
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    Semua
+                  </option>
+                  <option
+                    value="SELESAI"
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    Selesai
+                  </option>
+                  <option
+                    value="DILEWATI"
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    Dilewati
+                  </option>
+                </select>
+              </div>
+
+              {/* 7. Sorting Arsip Pendaftaran (col-span-2 agar baris kedua penuh & simetris) */}
+              <div className="col-span-2 sm:col-span-2 group relative w-full min-w-0">
+                <ArrowUpDown
+                  size={14}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    arsipSortOrder !== "terbaru" &&
+                      "border-primary/40 bg-primary/5 text-primary",
+                  )}
+                >
+                  <span className="truncate">
+                    {ARSIP_SORT_OPTIONS.find(
+                      (opt) => opt.value === arsipSortOrder,
+                    )?.label || "Terbaru ke Terlama"}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                />
+                <select
+                  id="sort-arsip-select"
+                  value={arsipSortOrder}
+                  onChange={(e) =>
+                    setArsipSortOrder(e.target.value as ArchiveSortOrder)
+                  }
+                  aria-label="Urutkan arsip pendaftaran"
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                >
+                  {ARSIP_SORT_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Baris Aksi Arsip: Muat Lebih Banyak & Reset Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="w-full sm:w-auto shrink-0 flex items-center">
+                <Button
+                  id="btn-arsip-load-more"
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLoadMoreArsip}
+                  disabled={
+                    visibleCount >= filteredDataset.length || isLoadingMore
+                  }
+                  className="h-8 w-full sm:w-auto gap-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors rounded-md border border-input shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
+                  title={
+                    visibleCount < filteredDataset.length
+                      ? `Muat data arsip berikutnya (${filteredDataset.length - visibleCount} tersisa)`
+                      : "Seluruh data arsip telah dimuat"
+                  }
+                >
+                  {isLoadingMore ? (
+                    <Loader2
+                      size={13}
+                      className="animate-spin text-primary shrink-0"
+                    />
+                  ) : (
+                    <ChevronDown
+                      size={13}
+                      className="text-primary shrink-0"
+                    />
+                  )}
+                  <span>
+                    {visibleCount < filteredDataset.length
+                      ? `Muat Lebih Banyak (${Math.min(16, filteredDataset.length - visibleCount)})`
+                      : `Semua Data Dimuat (${filteredDataset.length})`}
+                  </span>
+                </Button>
+              </div>
+
+              {hasActiveArsipFilters && (
+                <Button
+                  id="btn-reset-filter-arsip"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResetArsipFilters}
+                  className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center rounded-md"
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset Filter</span>
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1803,9 +2813,13 @@ export function RiwayatPendaftaranContainer({
                 Tidak ada data antrean yang sesuai.
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {debouncedSearch || statusFilter !== "ALL" || hasActiveArsipFilters
-                  ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
-                  : "Belum ada catatan antrean pada tab ini."}
+                {activeTab === "arsip-pendaftaran"
+                  ? hasActiveArsipFilters
+                    ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
+                    : "Belum ada catatan antrean pada tab ini."
+                  : hasActiveOperationalFilters
+                    ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
+                    : "Belum ada catatan antrean pada tab ini."}
               </p>
             </div>
           ) : (

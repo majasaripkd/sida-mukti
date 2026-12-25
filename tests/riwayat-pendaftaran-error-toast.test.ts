@@ -417,6 +417,9 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
     let fetchResponder: (url: string) => Response | Promise<Response> = () => jsonResponse([], 200);
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/wilayah")) {
+        return jsonResponse({ success: true, data: { rw_list: [], active_rw_codes: [], all_rw_codes: [], all_rt_codes: [], rt_by_rw: {}, active_rt_by_rw: {}, include_historical: false, timestamp: new Date().toISOString() } }, 200);
+      }
       return fetchResponder(url);
     }) as typeof fetch;
 

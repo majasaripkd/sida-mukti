@@ -1,7 +1,22 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Search, UserPlus, Loader2, Users, CheckCircle2, AlertCircle, X } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import {
+  Search,
+  UserPlus,
+  Loader2,
+  Users,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  Filter,
+  ArrowUpDown,
+  MapPin,
+  Home,
+  ChevronDown,
+  RotateCcw,
+  UserRound,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -25,7 +40,73 @@ import {
   safeAbortController,
 } from "@/lib/fetch-client";
 import type { WargaWithDerived, PaginatedWargaResult } from "@/server/data";
-import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import {
+  buildSasaranFilterOptions,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
+import { useWilayahOptions } from "@/hooks/use-wilayah-options";
+import {
+  buildRtFilterOptions,
+  buildRwFilterOptions,
+  matchesRtRwFilter,
+} from "@/lib/wilayah-config";
+
+const DOMISILI_FILTER_OPTIONS = [
+  { value: "", label: "Semua Domisili" },
+  { value: "Warga Asli", label: "Warga Asli" },
+  { value: "Warga Luar", label: "Warga Luar" },
+] as const;
+
+const JENIS_KELAMIN_FILTER_OPTIONS = [
+  { value: "", label: "Semua Jenis Kelamin" },
+  { value: "Laki-laki", label: "Laki-laki" },
+  { value: "Perempuan", label: "Perempuan" },
+] as const;
+
+const STATUS_KEAKTIFAN_FILTER_OPTIONS = [
+  { value: "Aktif", label: "Aktif" },
+  { value: "Pindah", label: "Pindah" },
+  { value: "Meninggal", label: "Meninggal" },
+  { value: "Semua", label: "Semua Status" },
+] as const;
+
+const SORT_FILTER_OPTIONS = [
+  { value: "a-z", label: "Nama A-Z" },
+  { value: "z-a", label: "Nama Z-A" },
+  { value: "baru-lama", label: "Terbaru Ditambahkan" },
+  { value: "lama-baru", label: "Terlama Ditambahkan" },
+] as const;
+
+type PendaftaranSortValue = (typeof SORT_FILTER_OPTIONS)[number]["value"];
+
+interface WargaFilterState {
+  q: string;
+  sasaran: string;
+  rw: string;
+  rt: string;
+  domisili: string;
+  jenisKelamin: string;
+  statusKeaktifan: string;
+  sort: PendaftaranSortValue;
+}
+
+function buildWargaFilterKey(filters: WargaFilterState): string {
+  return JSON.stringify(filters);
+}
+
+function appendWargaFilterParams(
+  params: URLSearchParams,
+  filters: WargaFilterState,
+): void {
+  if (filters.q) params.set("q", filters.q);
+  if (filters.sasaran) params.set("sasaran", filters.sasaran);
+  if (filters.rw) params.set("rw", filters.rw);
+  if (filters.rt) params.set("rt", filters.rt);
+  if (filters.domisili) params.set("domisili", filters.domisili);
+  if (filters.jenisKelamin) params.set("jenis_kelamin", filters.jenisKelamin);
+  params.set("status", filters.statusKeaktifan || "Aktif");
+  params.set("sort", filters.sort || "a-z");
+}
 
 interface PendaftaranContainerProps {
   initialWargaResult: PaginatedWargaResult;
@@ -74,8 +155,68 @@ export function PendaftaranContainer({
   const [debouncedQuery, setDebouncedQuery] = useState<string>("");
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Filter dinamis menu Pendaftaran (selaras dengan default SSR: Status Keaktifan = Aktif, Sort = Nama A-Z)
+  const { wilayah: wilayahOptions } = useWilayahOptions();
+  const [sasaranFilter, setSasaranFilter] = useState<string>("");
+  const [rwFilter, setRwFilter] = useState<string>("");
+  const [rtFilter, setRtFilter] = useState<string>("");
+  const [domisiliFilter, setDomisiliFilter] = useState<string>("");
+  const [jenisKelaminFilter, setJenisKelaminFilter] = useState<string>("");
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<string>("Aktif");
+  const [sortFilter, setSortFilter] = useState<PendaftaranSortValue>("a-z");
+
+  const sasaranOptions = useMemo(
+    () => buildSasaranFilterOptions(initialAturanStatusUsia),
+    [initialAturanStatusUsia],
+  );
+  const rwOptions = useMemo(
+    () =>
+      buildRwFilterOptions(wilayahOptions, {
+        allValue: "",
+        allLabel: "Semua RW",
+      }),
+    [wilayahOptions],
+  );
+  const rtOptions = useMemo(
+    () =>
+      buildRtFilterOptions(wilayahOptions, rwFilter, {
+        allValue: "",
+        allLabel: "Semua RT",
+      }),
+    [wilayahOptions, rwFilter],
+  );
+
+  const currentFilters = useMemo<WargaFilterState>(
+    () => ({
+      q: debouncedQuery,
+      sasaran: sasaranFilter,
+      rw: rwFilter,
+      rt: rtFilter,
+      domisili: domisiliFilter,
+      jenisKelamin: jenisKelaminFilter,
+      statusKeaktifan: statusKeaktifanFilter,
+      sort: sortFilter,
+    }),
+    [
+      debouncedQuery,
+      sasaranFilter,
+      rwFilter,
+      rtFilter,
+      domisiliFilter,
+      jenisKelaminFilter,
+      statusKeaktifanFilter,
+      sortFilter,
+    ],
+  );
+  const currentFilterKey = useMemo(
+    () => buildWargaFilterKey(currentFilters),
+    [currentFilters],
+  );
+
   // Refs untuk sinkronisasi real-time adaptif & pencegahan race condition Konfirmasi Identitas
-  const debouncedQueryRef = useRef<string>("");
+  const filtersRef = useRef<WargaFilterState>(currentFilters);
+  const filterKeyRef = useRef<string>(currentFilterKey);
+  const isFirstFilterFetchRef = useRef<boolean>(true);
   const wargaCountRef = useRef<number>(initialWargaResult.warga.length);
   const isTabVisibleRef = useRef<boolean>(true);
   const lastUserActivityRef = useRef<number>(Date.now());
@@ -83,6 +224,7 @@ export function PendaftaranContainer({
   const backoffDelayRef = useRef<number>(2000);
   const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
   const konfirmasiAbortRef = useRef<AbortController | null>(null);
   const konfirmasiFetchSeqRef = useRef<number>(0);
   const isKonfirmasiOpenRef = useRef<boolean>(false);
@@ -138,6 +280,65 @@ export function PendaftaranContainer({
     setDebouncedQuery("");
   }, []);
 
+  // Reset pilihan RT otomatis bila RW berubah sehingga RT tidak lagi valid
+  const handleRwChange = useCallback(
+    (nextRw: string) => {
+      setRwFilter(nextRw);
+      if (!rtFilter) return;
+      const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
+      if (!validRts.some((opt) => opt.value === rtFilter)) {
+        setRtFilter("");
+      }
+    },
+    [rtFilter, wilayahOptions],
+  );
+
+  // Jaga pilihan RW/RT tetap valid ketika daftar wilayah diperbarui
+  useEffect(() => {
+    if (
+      rwFilter &&
+      !wilayahOptions.rw_list.some(
+        (item) => item.kode_rw === rwFilter && item.is_active,
+      )
+    ) {
+      setRwFilter("");
+      setRtFilter("");
+      return;
+    }
+    if (rtFilter) {
+      const validRts = buildRtFilterOptions(wilayahOptions, rwFilter);
+      if (!validRts.some((opt) => opt.value === rtFilter)) {
+        setRtFilter("");
+      }
+    }
+  }, [wilayahOptions, rwFilter, rtFilter]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery ||
+      sasaranFilter ||
+      rwFilter ||
+      rtFilter ||
+      domisiliFilter ||
+      jenisKelaminFilter ||
+      statusKeaktifanFilter !== "Aktif" ||
+      sortFilter !== "a-z",
+  );
+
+  const handleResetFilters = useCallback(() => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+    setSearchQuery("");
+    setDebouncedQuery("");
+    setSasaranFilter("");
+    setRwFilter("");
+    setRtFilter("");
+    setDomisiliFilter("");
+    setJenisKelaminFilter("");
+    setStatusKeaktifanFilter("Aktif");
+    setSortFilter("a-z");
+  }, []);
+
   // Sinkronisasi status pendaftaran antrean warga hari ini
   useEffect(() => {
     let isCancelled = false;
@@ -177,8 +378,9 @@ export function PendaftaranContainer({
 
   // Sinkronisasi ref untuk polling latar belakang & status modal konfirmasi
   useEffect(() => {
-    debouncedQueryRef.current = debouncedQuery;
-  }, [debouncedQuery]);
+    filtersRef.current = currentFilters;
+    filterKeyRef.current = currentFilterKey;
+  }, [currentFilters, currentFilterKey]);
 
   useEffect(() => {
     wargaCountRef.current = wargaList.length;
@@ -188,18 +390,25 @@ export function PendaftaranContainer({
     isKonfirmasiOpenRef.current = konfirmasiWarga !== null;
   }, [konfirmasiWarga]);
 
-  // Fetch data saat debounced query berubah
+  // Fetch data saat pencarian atau filter berubah (lewati mount pertama karena data SSR sudah sinkron)
   useEffect(() => {
+    if (isFirstFilterFetchRef.current) {
+      isFirstFilterFetchRef.current = false;
+      return;
+    }
+
     let isCancelled = false;
     const controller = new AbortController();
+    // Batalkan request infinite scroll lama agar tidak mencampur data filter sebelumnya
+    safeAbortController(loadMoreAbortRef.current);
+    loadMoreAbortRef.current = null;
+    setIsLoadingMore(false);
 
-    async function fetchSearchResults() {
+    async function fetchFilteredResults() {
       setIsLoading(true);
       try {
         const params = new URLSearchParams();
-        if (debouncedQuery) {
-          params.set("q", debouncedQuery);
-        }
+        appendWargaFilterParams(params, currentFilters);
         params.set("offset", "0");
         params.set("limit", "16");
 
@@ -210,7 +419,7 @@ export function PendaftaranContainer({
             retries: 1,
             timeoutMs: 10_000,
             signal: controller.signal,
-            errorContext: "PendaftaranContainer.fetchSearchResults",
+            errorContext: "PendaftaranContainer.fetchFilteredResults",
           },
         );
         if (!res.ok) throw new Error("Gagal memuat data warga");
@@ -232,13 +441,13 @@ export function PendaftaranContainer({
       }
     }
 
-    fetchSearchResults();
+    fetchFilteredResults();
 
     return () => {
       isCancelled = true;
       safeAbortController(controller);
     };
-  }, [debouncedQuery]);
+  }, [currentFilters]);
 
   // Polling adaptif ringan untuk daftar warga agar perubahan status medis dari Bidan
   // langsung tersinkron otomatis (berhenti saat tab tersembunyi & resinkron saat aktif/online).
@@ -264,10 +473,9 @@ export function PendaftaranContainer({
 
       try {
         const params = new URLSearchParams();
-        const activeQuery = debouncedQueryRef.current;
-        if (activeQuery) {
-          params.set("q", activeQuery);
-        }
+        const activeFilters = filtersRef.current;
+        const activeFilterKey = filterKeyRef.current;
+        appendWargaFilterParams(params, activeFilters);
         params.set("offset", "0");
         params.set("limit", String(Math.min(200, Math.max(16, wargaCountRef.current))));
 
@@ -291,8 +499,8 @@ export function PendaftaranContainer({
 
         if (!isMounted || controller.signal.aborted) return;
         if (json?.success && Array.isArray(json.data)) {
-          // Hanya perbarui bila query pencarian tidak berubah di tengah request
-          if (debouncedQueryRef.current === activeQuery) {
+          // Hanya perbarui bila kombinasi pencarian & filter tidak berubah di tengah request
+          if (filterKeyRef.current === activeFilterKey) {
             setWargaList(json.data);
             wargaCountRef.current = json.data.length;
             if (typeof json.total === "number") setTotal(json.total);
@@ -371,6 +579,7 @@ export function PendaftaranContainer({
       isMounted = false;
       if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
       safeAbortController(pollAbortRef.current);
+      safeAbortController(loadMoreAbortRef.current);
       safeAbortController(konfirmasiAbortRef.current);
       window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -435,25 +644,37 @@ export function PendaftaranContainer({
   const handleLoadMore = useCallback(async () => {
     if (isLoadingMore || !hasMore) return;
 
+    safeAbortController(loadMoreAbortRef.current);
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+    const requestedFilterKey = filterKeyRef.current;
+
     setIsLoadingMore(true);
     try {
       const params = new URLSearchParams();
-      if (debouncedQuery) {
-        params.set("q", debouncedQuery);
-      }
-      params.set("offset", String(wargaList.length));
+      appendWargaFilterParams(params, filtersRef.current);
+      params.set("offset", String(wargaCountRef.current));
       params.set("limit", "16");
 
       const res = await fetchClient(
         `/api/meja-pendaftaran/warga?${params.toString()}`,
         {
+          cache: "no-store",
           retries: 1,
           timeoutMs: 10_000,
+          signal: controller.signal,
           errorContext: "PendaftaranContainer.handleLoadMore",
         },
       );
       if (!res.ok) throw new Error("Gagal memuat data tambahan");
       const json = await res.json();
+
+      if (
+        controller.signal.aborted ||
+        filterKeyRef.current !== requestedFilterKey
+      ) {
+        return;
+      }
 
       if (json.success && Array.isArray(json.data)) {
         setWargaList((prev) => {
@@ -462,18 +683,23 @@ export function PendaftaranContainer({
           const newItems = json.data.filter(
             (item: WargaWithDerived) => !existingIds.has(item.id),
           );
-          return [...prev, ...newItems];
+          const merged = [...prev, ...newItems];
+          wargaCountRef.current = merged.length;
+          return merged;
         });
         setTotal(json.total);
         setHasMore(json.hasMore);
       }
     } catch (error) {
-      if (isAbortError(error)) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       console.warn("Error loading more warga:", error);
     } finally {
-      setIsLoadingMore(false);
+      if (loadMoreAbortRef.current === controller) {
+        loadMoreAbortRef.current = null;
+        setIsLoadingMore(false);
+      }
     }
-  }, [isLoadingMore, hasMore, debouncedQuery, wargaList.length]);
+  }, [isLoadingMore, hasMore]);
 
 
   /**
@@ -527,9 +753,49 @@ export function PendaftaranContainer({
 
   // Handler setelah warga baru berhasil ditambahkan (§5.2)
   const handleWargaCreated = (newWarga: WargaWithDerived) => {
-    // Tambahkan ke awal list warga dan langsung buka konfirmasi identitas
-    setWargaList((prev) => [newWarga, ...prev.filter((w) => w.id !== newWarga.id)]);
-    setTotal((prev) => prev + 1);
+    const active = filtersRef.current;
+    const matchesStatus =
+      active.statusKeaktifan === "Semua" ||
+      newWarga.status_keaktifan_warga.toLowerCase() ===
+        active.statusKeaktifan.toLowerCase();
+    const matchesSasaran =
+      !active.sasaran ||
+      newWarga.sasaran_individu.toLowerCase() === active.sasaran.toLowerCase();
+    const matchesDomisili =
+      !active.domisili ||
+      newWarga.domisili.toLowerCase() === active.domisili.toLowerCase();
+    const matchesJk =
+      !active.jenisKelamin ||
+      newWarga.jenis_kelamin.toLowerCase() ===
+        active.jenisKelamin.toLowerCase();
+    const matchesWilayah = matchesRtRwFilter(
+      newWarga.rt_rw,
+      active.rw,
+      active.rt,
+    );
+    const qLower = active.q.trim().toLowerCase();
+    const matchesQuery =
+      !qLower ||
+      newWarga.nama.toLowerCase().startsWith(qLower) ||
+      newWarga.nik.toLowerCase().includes(qLower) ||
+      newWarga.no_kk.toLowerCase().includes(qLower);
+
+    if (
+      matchesStatus &&
+      matchesSasaran &&
+      matchesDomisili &&
+      matchesJk &&
+      matchesWilayah &&
+      matchesQuery
+    ) {
+      setWargaList((prev) => {
+        const next = [newWarga, ...prev.filter((w) => w.id !== newWarga.id)];
+        wargaCountRef.current = next.length;
+        return next;
+      });
+      setTotal((prev) => prev + 1);
+    }
+
     setIsTambahModalOpen(false);
     // Langsung buka konfirmasi identitas untuk warga baru (§5.2)
     setKonfirmasiWarga(newWarga);
@@ -664,59 +930,497 @@ export function PendaftaranContainer({
       )}
 
       {/* ─────────────────────────────────────────────────────────────────
-          1. KOLOM PENCARIAN (§2.1.1, §3.1, §3.2)
-          - Partial search: Nama, NIK, No. KK
-          - Debounce 300–500 ms (350 ms)
+          1. KOLOM PENCARIAN, TOMBOL AKSI & FILTER (§2.1.1, §2.1.2, §3.1, §3.2)
+          - Partial search: Nama, NIK, No. KK (Debounce 350 ms)
+          - Filter: Sasaran, RW, RT cascading, Domisili, Jenis Kelamin,
+            Status Keaktifan (default: Aktif), Sorting (default: Nama A-Z)
       ───────────────────────────────────────────────────────────────── */}
       <div
         style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal relative w-full max-w-2xl"
+        className="op-reveal flex flex-col space-y-3.5 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm"
       >
-        <div className="relative">
-          <Search className="absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 stroke-[2] pointer-events-none" />
-          <Input
-            id="kolom-pencarian-warga"
-            type="text"
-            placeholder="Cari warga berdasarkan Nama, NIK, atau No. KK"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 sm:pl-10 pr-8 sm:pr-10 h-11 bg-white rounded-xl border-gray-200 text-xs sm:text-sm placeholder:text-xs sm:placeholder:text-sm focus-visible:ring-2 focus-visible:ring-green-500/20 focus-visible:border-green-500 shadow-xs transition-all [&::-webkit-search-cancel-button]:hidden"
-          />
-          {searchQuery.length > 0 && (
-            <button
-              type="button"
-              id="search-clear-btn-pendaftaran"
-              onClick={handleClearSearch}
-              className={cn(
-                "absolute right-3 sm:right-3.5 top-1/2 -translate-y-1/2",
-                "flex h-5 w-5 items-center justify-center rounded-full",
-                "text-muted-foreground",
-                "transition-all duration-300 ease-in-out",
-                "hover:bg-gray-100 hover:text-foreground",
-                "active:scale-90 focus:outline-none focus:ring-1 focus:ring-ring",
-              )}
-              aria-label="Hapus pencarian"
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
+        {/* Top Bar: Kolom Pencarian + Tombol Tambah Warga & Reset Filter */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-0 max-w-2xl">
+            <Search className="absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 stroke-[2] pointer-events-none" />
+            <Input
+              id="kolom-pencarian-warga"
+              type="text"
+              placeholder="Cari warga berdasarkan Nama, NIK, atau No. KK"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 sm:pl-10 pr-8 sm:pr-10 h-10 bg-white rounded-xl border-gray-200 text-xs sm:text-sm placeholder:text-xs sm:placeholder:text-sm focus-visible:ring-2 focus-visible:ring-green-500/20 focus-visible:border-green-500 shadow-xs transition-all [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                id="search-clear-btn-pendaftaran"
+                onClick={handleClearSearch}
+                className={cn(
+                  "absolute right-3 sm:right-3.5 top-1/2 -translate-y-1/2",
+                  "flex h-5 w-5 items-center justify-center rounded-full",
+                  "text-muted-foreground",
+                  "transition-all duration-300 ease-in-out",
+                  "hover:bg-gray-100 hover:text-foreground",
+                  "active:scale-90 focus:outline-none focus:ring-1 focus:ring-ring",
+                )}
+                aria-label="Hapus pencarian"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
 
-      {/* ─────────────────────────────────────────────────────────────────
-          2. TOMBOL “TAMBAH WARGA BARU” (§2.1.2)
-          - Ditampilkan berurutan tepat di antara pencarian dan Card View
-      ───────────────────────────────────────────────────────────────── */}
-      <div style={revealStyle(OP_REVEAL_DELAY.controls)} className="op-reveal">
-        <Button
-          id="btn-tambah-warga-baru"
-          type="button"
-          onClick={() => setIsTambahModalOpen(true)}
-          className="bg-green-600 hover:bg-green-700 text-white font-medium text-sm px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xs transition-colors"
-        >
-          <UserPlus className="h-4 w-4 stroke-[2.5]" />
-          <span>Tambah Warga</span>
-        </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              id="btn-tambah-warga-baru"
+              type="button"
+              onClick={() => setIsTambahModalOpen(true)}
+              className="flex-1 sm:flex-initial bg-green-600 hover:bg-green-700 text-white font-medium text-xs sm:text-sm h-10 px-4 rounded-xl flex items-center justify-center gap-2 shadow-xs transition-colors whitespace-nowrap"
+            >
+              <UserPlus className="h-4 w-4 stroke-[2.5]" />
+              <span>Tambah Warga</span>
+            </Button>
+
+            {hasActiveFilters && (
+              <Button
+                id="btn-reset-filter-pendaftaran"
+                type="button"
+                variant="outline"
+                onClick={handleResetFilters}
+                className="h-10 px-3 rounded-xl border-gray-200 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Filter</span>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Filter & Sorting Grid (4 kolom di sm+, 2 kolom di mobile — simetris tanpa ruang kosong) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100">
+          {/* 1. Filter Sasaran (dinamis dari aturanStatusUsia) */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-sasaran"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Sasaran</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <Users className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  sasaranFilter !== "" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {sasaranOptions.find((opt) => opt.value === sasaranFilter)
+                    ?.label || "Semua Sasaran"}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  sasaranFilter !== "" ? "text-green-700" : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-sasaran"
+                value={sasaranFilter}
+                onChange={(e) => setSasaranFilter(e.target.value)}
+                aria-label="Filter berdasarkan sasaran"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {sasaranOptions.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 2. Filter RW (dinamis) */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-rw"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Wilayah RW</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <MapPin className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  rwFilter !== "" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {rwOptions.find((opt) => opt.value === rwFilter)?.label ||
+                    (rwFilter ? `RW ${rwFilter}` : "Semua RW")}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  rwFilter !== "" ? "text-green-700" : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-rw"
+                value={rwFilter}
+                onChange={(e) => handleRwChange(e.target.value)}
+                aria-label="Filter berdasarkan wilayah RW"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {rwOptions.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 3. Filter RT (berjenjang / cascading mengikuti RW) */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-rt"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Wilayah RT</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <MapPin className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  rtFilter !== "" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {rtOptions.find((opt) => opt.value === rtFilter)?.label ||
+                    (rtFilter ? `RT ${rtFilter}` : "Semua RT")}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  rtFilter !== "" ? "text-green-700" : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-rt"
+                value={rtFilter}
+                onChange={(e) => setRtFilter(e.target.value)}
+                aria-label="Filter berdasarkan wilayah RT"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {rtOptions.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 4. Filter Domisili */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-domisili"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Domisili</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <Home className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  domisiliFilter !== "" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {DOMISILI_FILTER_OPTIONS.find(
+                    (opt) => opt.value === domisiliFilter,
+                  )?.label || "Semua Domisili"}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  domisiliFilter !== "" ? "text-green-700" : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-domisili"
+                value={domisiliFilter}
+                onChange={(e) => setDomisiliFilter(e.target.value)}
+                aria-label="Filter berdasarkan domisili"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {DOMISILI_FILTER_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 5. Filter Jenis Kelamin */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-jenis-kelamin"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <UserRound className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Jenis Kelamin</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <UserRound className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  jenisKelaminFilter !== "" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {JENIS_KELAMIN_FILTER_OPTIONS.find(
+                    (opt) => opt.value === jenisKelaminFilter,
+                  )?.label || "Semua Jenis Kelamin"}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  jenisKelaminFilter !== ""
+                    ? "text-green-700"
+                    : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-jenis-kelamin"
+                value={jenisKelaminFilter}
+                onChange={(e) => setJenisKelaminFilter(e.target.value)}
+                aria-label="Filter berdasarkan jenis kelamin"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {JENIS_KELAMIN_FILTER_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 6. Filter Status Keaktifan (default: Aktif) */}
+          <div className="flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-status-keaktifan"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <Filter className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Status Keaktifan</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <Filter className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  statusKeaktifanFilter === "Aktif" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {STATUS_KEAKTIFAN_FILTER_OPTIONS.find(
+                    (opt) => opt.value === statusKeaktifanFilter,
+                  )?.label || statusKeaktifanFilter}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  statusKeaktifanFilter === "Aktif"
+                    ? "text-green-700"
+                    : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-status-keaktifan"
+                value={statusKeaktifanFilter}
+                onChange={(e) => setStatusKeaktifanFilter(e.target.value)}
+                aria-label="Filter berdasarkan status keaktifan"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {STATUS_KEAKTIFAN_FILTER_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 7. Sorting (col-span-2 agar baris kedua penuh & simetris di mobile maupun desktop) */}
+          <div className="col-span-2 sm:col-span-2 flex flex-col space-y-1 min-w-0">
+            <label
+              htmlFor="pendaftaran-filter-sorting"
+              className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Urutkan</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <ArrowUpDown className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+              <div
+                className={cn(
+                  "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-6 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                  "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                  sortFilter !== "a-z" &&
+                    "border-green-200 bg-green-50/20 text-green-800",
+                )}
+              >
+                <span className="truncate">
+                  {SORT_FILTER_OPTIONS.find((opt) => opt.value === sortFilter)
+                    ?.label || "Nama A-Z"}
+                </span>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
+                  sortFilter !== "a-z" ? "text-green-700" : "text-gray-400",
+                )}
+              />
+              <select
+                id="pendaftaran-filter-sorting"
+                value={sortFilter}
+                onChange={(e) =>
+                  setSortFilter(e.target.value as PendaftaranSortValue)
+                }
+                aria-label="Urutkan data warga"
+                style={{
+                  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                  fontSize: "12px",
+                }}
+                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+              >
+                {SORT_FILTER_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="text-center font-roboto text-xs"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ─────────────────────────────────────────────────────────────────
@@ -768,8 +1472,10 @@ export function PendaftaranContainer({
             </h3>
             <p className="mt-1 text-xs text-gray-500 max-w-sm mx-auto">
               {debouncedQuery
-                ? `Tidak ditemukan data warga dengan kata kunci “${debouncedQuery}”. Silakan coba kata kunci lain atau tambahkan warga baru.`
-                : "Belum ada data warga pada master_warga."}
+                ? `Tidak ditemukan data warga dengan kata kunci “${debouncedQuery}”. Silakan coba kata kunci lain atau sesuaikan filter.`
+                : hasActiveFilters
+                  ? "Tidak ditemukan data warga yang sesuai dengan filter aktif. Coba sesuaikan atau reset filter."
+                  : "Belum ada data warga pada master_warga."}
             </p>
           </div>
         ) : (

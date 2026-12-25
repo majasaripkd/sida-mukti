@@ -32,6 +32,7 @@ export default async function PendaftaranPage() {
         limit: 16,
         offset: 0,
         sort: "a-z",
+        status_keaktifan_warga: "Aktif",
       }),
       getRegistrationQueues().catch(() => []),
       getAturanStatusUsiaAktif(),

@@ -6,12 +6,87 @@ import {
   getWargaById,
 } from "@/server/warga";
 import { createWargaMejaPendaftaranSchema } from "@/lib/validations/schema";
+import {
+  normalizeRtFilterValue,
+  normalizeRwFilterValue,
+} from "@/lib/wilayah-config";
 import { requireRegistrationDesk } from "@/app/api/_authorization";
 import { ZodError } from "zod";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
+
+const ALLOWED_SASARAN_MAP = new Map<string, string>([
+  ["bayi", "Bayi"],
+  ["balita", "Balita"],
+  ["apras", "Apras"],
+  ["anak", "Anak"],
+  ["remaja", "Remaja"],
+  ["dewasa", "Dewasa"],
+  ["lansia", "Lansia"],
+  ["ibu hamil", "Ibu Hamil"],
+  ["ibu nifas", "Ibu Nifas"],
+  ["ibu menyusui", "Ibu Menyusui"],
+]);
+
+const ALLOWED_SORT_SET = new Set(["a-z", "z-a", "baru-lama", "lama-baru"]);
+
+function whitelistStatusKeaktifan(
+  raw: string | null,
+): "Aktif" | "Pindah" | "Meninggal" | "Semua" {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (normalized === "PINDAH") return "Pindah";
+  if (normalized === "MENINGGAL") return "Meninggal";
+  if (
+    normalized === "SEMUA" ||
+    normalized === "SEMUA STATUS" ||
+    normalized === "ALL"
+  ) {
+    return "Semua";
+  }
+  return "Aktif";
+}
+
+function whitelistDomisili(
+  raw: string | null,
+): "Warga Asli" | "Warga Luar" | undefined {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (normalized === "WARGA ASLI" || normalized === "WARGA_ASLI") {
+    return "Warga Asli";
+  }
+  if (normalized === "WARGA LUAR" || normalized === "WARGA_LUAR") {
+    return "Warga Luar";
+  }
+  return undefined;
+}
+
+function whitelistJenisKelamin(
+  raw: string | null,
+): "Laki-laki" | "Perempuan" | undefined {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (normalized === "LAKI-LAKI" || normalized === "LAKI_LAKI") {
+    return "Laki-laki";
+  }
+  if (normalized === "PEREMPUAN") {
+    return "Perempuan";
+  }
+  return undefined;
+}
+
+function whitelistSasaran(raw: string | null): string | undefined {
+  const normalized = raw?.trim().toLowerCase() ?? "";
+  return ALLOWED_SASARAN_MAP.get(normalized);
+}
+
+function whitelistSort(
+  raw: string | null,
+): "a-z" | "z-a" | "baru-lama" | "lama-baru" {
+  const normalized = raw?.trim().toLowerCase() ?? "";
+  return ALLOWED_SORT_SET.has(normalized)
+    ? (normalized as "a-z" | "z-a" | "baru-lama" | "lama-baru")
+    : "a-z";
+}
 
 /**
  * Route Handler GET /api/meja-pendaftaran/warga
@@ -56,15 +131,34 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const q = searchParams.get("q") || undefined;
-    const offset = parseInt(searchParams.get("offset") || "0", 10);
-    const limit = parseInt(searchParams.get("limit") || "16", 10);
+    const q = searchParams.get("q")?.trim() || undefined;
+    const sasaran = whitelistSasaran(searchParams.get("sasaran"));
+    const rw = normalizeRwFilterValue(searchParams.get("rw")) ?? undefined;
+    const rt = normalizeRtFilterValue(searchParams.get("rt")) ?? undefined;
+    const domisili = whitelistDomisili(searchParams.get("domisili"));
+    const jenisKelamin = whitelistJenisKelamin(
+      searchParams.get("jenis_kelamin"),
+    );
+    const statusKeaktifan = whitelistStatusKeaktifan(
+      searchParams.get("status"),
+    );
+    const sort = whitelistSort(searchParams.get("sort"));
+    const parsedOffset = parseInt(searchParams.get("offset") || "0", 10);
+    const parsedLimit = parseInt(searchParams.get("limit") || "16", 10);
 
     const result = await listWargaPaginated({
       query: q,
-      sort: "a-z",
-      offset: isNaN(offset) ? 0 : Math.max(0, offset),
-      limit: isNaN(limit) ? 16 : Math.max(1, limit),
+      sasaran_individu: sasaran,
+      rw,
+      rt,
+      domisili,
+      jenis_kelamin: jenisKelamin,
+      status_keaktifan_warga: statusKeaktifan,
+      sort,
+      offset: Number.isNaN(parsedOffset) ? 0 : Math.max(0, parsedOffset),
+      limit: Number.isNaN(parsedLimit)
+        ? 16
+        : Math.min(200, Math.max(1, parsedLimit)),
     });
 
     return NextResponse.json(

@@ -8,6 +8,7 @@ import { type QueueDashboardSynchronizationSnapshot } from "@/types/queue";
 import { PendaftaranStatCards } from "@/components/pendaftaran/pendaftaran-stat-cards";
 import { KartuRincianAntrean } from "@/components/pendaftaran/kartu-rincian-antrean";
 import { GrafikTrenAntrean } from "@/components/pendaftaran/grafik-tren-antrean";
+import { PendaftaranOperationalCards } from "@/components/pendaftaran/pendaftaran-operational-cards";
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
@@ -91,10 +92,23 @@ export function QueueDashboardSync() {
         <PendaftaranStatCards statCards={data?.statCards} isLoading={!data && isLoading} />
 
         {/* ─── KARTU RINCIAN ANTREAN KLUSTER 2 & 3 (§5) ─── */}
-        <KartuRincianAntrean categories={data?.categories} isLoading={!data && isLoading} />
+        <KartuRincianAntrean
+          categories={data?.categories}
+          kluster2Operational={data?.kluster2Operational}
+          kluster3Operational={data?.kluster3Operational}
+          isLoading={!data && isLoading}
+        />
 
         {/* ─── GRAFIK TREN ANTREAN (§6) ─── */}
         <GrafikTrenAntrean trendData={data?.trendAntrean} isLoading={!data && isLoading} />
+
+        {/* ─── KARTU OPERASIONAL TAMBAHAN MEJA PENDAFTARAN ─── */}
+        <PendaftaranOperationalCards
+          kluster2Operational={data?.kluster2Operational}
+          kluster3Operational={data?.kluster3Operational}
+          isAudioMasterEnabled={data?.isAudioMasterEnabled}
+          isLoading={!data && isLoading}
+        />
       </div>
     </MenuPage>
   );

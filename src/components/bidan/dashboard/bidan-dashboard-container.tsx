@@ -1,19 +1,25 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
+import type {
+  BidanDashboardRingkasanSekunder,
+  BidanDashboardSnapshot,
+} from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
 import { useRegisterHeaderSync } from '@/components/header-sync-provider';
 import { BidanStatCards } from './bidan-stat-cards';
 import { BidanChartsSection } from './bidan-charts-section';
+import { BidanInfoCardsSection } from './bidan-info-cards-section';
 
 interface BidanDashboardContainerProps {
   initialSnapshot: BidanDashboardSnapshot;
+  initialRingkasanSekunder?: BidanDashboardRingkasanSekunder;
 }
 
 // ─── Konstanta Real-Time HTTP Polling (_Global/01.md §1.2 & _Spesifik/Bidan_Dashboard.md §13) ───
 export const POLLING_INTERVAL_MS = 6000;
+export const SECONDARY_POLLING_INTERVAL_MS = 60000;
 export const BACKGROUND_POLLING_INTERVAL_MS = 20000;
 export const MAX_ACCEPTABLE_DELAY_MS = 15000;
 export const MAX_RETRY_COUNT = 3;
@@ -22,9 +28,13 @@ export const MAX_BACKOFF_MS = 30000;
 export const BACKOFF_MULTIPLIER = 1.5;
 
 export function BidanDashboardContainer({
-  initialSnapshot
+  initialSnapshot,
+  initialRingkasanSekunder
 }: Readonly<BidanDashboardContainerProps>) {
   const [snapshot, setSnapshot] = useState<BidanDashboardSnapshot>(initialSnapshot);
+  const [ringkasanSekunder, setRingkasanSekunder] =
+    useState<BidanDashboardRingkasanSekunder | null>(initialRingkasanSekunder ?? null);
+  const [isLoadingSekunder, setIsLoadingSekunder] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
@@ -37,7 +47,57 @@ export function BidanDashboardContainer({
   const backoffDelayRef = useRef<number>(INITIAL_BACKOFF_MS);
   const timeoutIdRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const secondaryAbortControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef<boolean>(true);
+
+  const fetchRingkasanSekunder = useCallback(async (isBackground = false) => {
+    if (isBackground && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+
+    safeAbortController(secondaryAbortControllerRef.current);
+    const controller = new AbortController();
+    secondaryAbortControllerRef.current = controller;
+
+    try {
+      if (!isBackground && isMountedRef.current) {
+        setIsLoadingSekunder(true);
+      }
+
+      const res = await fetchClient('/api/bidan/dashboard/ringkasan-sekunder', {
+        cache: 'no-store',
+        retries: isBackground ? 0 : 1,
+        timeoutMs: MAX_ACCEPTABLE_DELAY_MS,
+        signal: controller.signal,
+        errorContext: 'BidanDashboard.fetchRingkasanSekunder'
+      });
+
+      if (!res.ok) {
+        throw new Error(`Secondary summary error with status ${res.status}`);
+      }
+
+      const data: BidanDashboardRingkasanSekunder = await res.json();
+      if (!isMountedRef.current || controller.signal.aborted) {
+        return;
+      }
+
+      if (data && Array.isArray(data.jadwalTerdekat) && Array.isArray(data.aktivitasTerbaru)) {
+        setRingkasanSekunder(data);
+      }
+    } catch (err: unknown) {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+        return;
+      }
+      // Kegagalan ringkasan sekunder tidak mengganggu snapshot utama dashboard
+    } finally {
+      if (secondaryAbortControllerRef.current === controller) {
+        secondaryAbortControllerRef.current = null;
+      }
+      if (isMountedRef.current && !isBackground) {
+        setIsLoadingSekunder(false);
+      }
+    }
+  }, []);
 
   // Fungsi pengambilan data snapshot terbaru dengan AbortController & State Reconciliation (§1.2 & §13)
   const fetchLatestSnapshot = useCallback(async (isBackground = false) => {
@@ -189,17 +249,43 @@ export function BidanDashboardContainer({
       if (timeoutIdRef.current) clearTimeout(timeoutIdRef.current);
       safeAbortController(abortControllerRef.current);
       abortControllerRef.current = null;
+      safeAbortController(secondaryAbortControllerRef.current);
+      secondaryAbortControllerRef.current = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [fetchLatestSnapshot]);
 
+  // Polling terpisah ±60 detik hanya saat tab aktif untuk ringkasan sekunder
+  // (Jadwal Posyandu terdekat & 5 Log Aktivitas terbaru)
+  useEffect(() => {
+    if (!initialRingkasanSekunder) {
+      void fetchRingkasanSekunder(true);
+    }
+
+    const intervalId = setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
+        void fetchRingkasanSekunder(true);
+      }
+    }, SECONDARY_POLLING_INTERVAL_MS);
+
+    return () => {
+      clearInterval(intervalId);
+      safeAbortController(secondaryAbortControllerRef.current);
+      secondaryAbortControllerRef.current = null;
+    };
+  }, [fetchRingkasanSekunder, initialRingkasanSekunder]);
+
   // Handler sinkronisasi manual tombol "Sinkronkan"
   const handleManualSync = () => {
     retryCountRef.current = 0;
     backoffDelayRef.current = INITIAL_BACKOFF_MS;
     void fetchLatestSnapshot(false);
+    void fetchRingkasanSekunder(false);
   };
 
   const connectionText = isOnline
@@ -225,6 +311,15 @@ export function BidanDashboardContainer({
         <BidanChartsSection
           trenKehadiran={snapshot.trenKehadiranTahunBerjalan}
           kehadiranPerRw={snapshot.kehadiranPerRwBulanBerjalan}
+        />
+
+        {/* ─── 4. KARTU INFORMASI TAMBAHAN DASHBOARD BIDAN ─── */}
+        <BidanInfoCardsSection
+          risikoKlinis={snapshot.risikoKlinisBulanBerjalan}
+          sebaranSasaranAktif={snapshot.sebaranSasaranAktif}
+          kualitasData={snapshot.kualitasData}
+          ringkasanSekunder={ringkasanSekunder}
+          isLoadingSekunder={isLoadingSekunder}
         />
       </div>
     </MenuPage>

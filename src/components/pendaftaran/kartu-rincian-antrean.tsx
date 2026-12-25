@@ -1,18 +1,22 @@
 "use client";
 
 import React from "react";
-import { Clock, Megaphone, Stethoscope, Users } from "lucide-react";
-import type { QueueCategorySnapshot } from "@/types/queue";
+import { ArrowRight, Clock, Megaphone, Stethoscope, Users } from "lucide-react";
+import type { KlusterOperationalSummary, QueueCategorySnapshot } from "@/types/queue";
 import { CountUpNumber } from "@/components/ui/count-up-number";
 import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
 
 interface KartuRincianAntreanProps {
   categories?: QueueCategorySnapshot[];
+  kluster2Operational?: KlusterOperationalSummary;
+  kluster3Operational?: KlusterOperationalSummary;
   isLoading?: boolean;
 }
 
 export function KartuRincianAntrean({
   categories = [],
+  kluster2Operational,
+  kluster3Operational,
   isLoading = false,
 }: Readonly<KartuRincianAntreanProps>) {
   if (isLoading) {
@@ -59,6 +63,7 @@ export function KartuRincianAntrean({
       activeBg: "bg-green-50/70 border-green-200/60",
       activeText: "text-green-800",
       data: kluster2,
+      nextQueueNumber: kluster2Operational?.pratinjauMenunggu?.nomorAntrean ?? null,
     },
     {
       id: "kartu-rincian-kluster-3",
@@ -71,6 +76,7 @@ export function KartuRincianAntrean({
       activeBg: "bg-blue-50/70 border-blue-200/60",
       activeText: "text-blue-800",
       data: kluster3,
+      nextQueueNumber: kluster3Operational?.pratinjauMenunggu?.nomorAntrean ?? null,
     },
   ];
 
@@ -191,6 +197,34 @@ export function KartuRincianAntrean({
                     {waitingQueue === 0 ? "Tidak ada antrean menunggu" : "Dalam antrean"}
                   </p>
                 </div>
+              </div>
+
+              {/* Strip Ringkas Antrean Berikutnya (hanya nomor antrean & label non-sensitif) */}
+              <div
+                id={`next-queue-${card.accentColor === "green" ? "kluster-2" : "kluster-3"}`}
+                className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-border/80 bg-muted/25 px-3.5 py-2.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ArrowRight
+                    className={`h-3.5 w-3.5 shrink-0 stroke-[2] ${card.nextQueueNumber ? card.activeText : "text-muted-foreground"}`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Antrean Berikutnya
+                    </p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {card.nextQueueNumber ? "Giliran berikutnya menunggu dipanggil" : "Belum ada antrean menunggu"}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 text-base font-extrabold tracking-tight tabular-nums sm:text-lg ${
+                    card.nextQueueNumber ? card.activeText : "text-muted-foreground"
+                  }`}
+                >
+                  {card.nextQueueNumber ?? "—"}
+                </span>
               </div>
             </article>
           );

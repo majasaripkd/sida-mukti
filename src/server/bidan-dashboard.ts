@@ -19,6 +19,12 @@ import {
   sortKodeWilayah,
   type WilayahOptionsPayload,
 } from "@/lib/wilayah-config";
+import { getTodayJakartaDateString } from "@/lib/validations/jadwal";
+import {
+  hari_operasional,
+  kategori_aktivitas,
+  jenis_ikon_status,
+} from "@prisma/client";
 
 export { ALL_SASARAN_K2, ALL_SASARAN_K3 };
 
@@ -82,6 +88,64 @@ export interface BidanNotifikasiItem {
   created_at: string;
 }
 
+export interface BidanRisikoKlinisBreakdown {
+  tbcPositif: number;
+  risikoOtomatis: number;
+  rujukManual: number;
+}
+
+export interface BidanRisikoKlinisSummary extends BidanRisikoKlinisBreakdown {
+  k2: BidanRisikoKlinisBreakdown;
+  k3: BidanRisikoKlinisBreakdown;
+}
+
+export interface BidanSebaranSasaranItem {
+  sasaran: string;
+  kategori: "K2" | "K3";
+  jumlah: number;
+}
+
+export interface BidanSebaranSasaranAktif {
+  total: number;
+  k2Total: number;
+  k3Total: number;
+  k2: BidanSebaranSasaranItem[];
+  k3: BidanSebaranSasaranItem[];
+}
+
+export interface BidanKualitasDataSummary {
+  belumSkrining1Tahun: number;
+  totalNikSementaraAktif: number;
+  nikSementaraBelumSkrining?: number;
+}
+
+export interface BidanJadwalTerdekatItem {
+  id: number;
+  hari: string;
+  tanggalIso: string;
+  tanggalLabel: string;
+  jamBuka: string;
+  jamTutup: string;
+  rw: string;
+  isHariIni: boolean;
+}
+
+export interface BidanLogAktivitasRingkasItem {
+  id: string;
+  kategoriAktivitas: "Autentikasi" | "Data Warga" | "Sistem";
+  jenisIkonStatus: "Success" | "Info" | "Warning" | "Danger";
+  namaAktorSnapshot: string;
+  jabatanAktorSnapshot: string;
+  deskripsiAktivitas: string;
+  waktuAktivitas: string;
+}
+
+export interface BidanDashboardRingkasanSekunder {
+  timestamp: string;
+  jadwalTerdekat: BidanJadwalTerdekatItem[];
+  aktivitasTerbaru: BidanLogAktivitasRingkasItem[];
+}
+
 export interface BidanDashboardSnapshot {
   version: string;
   timestamp: string;
@@ -96,12 +160,178 @@ export interface BidanDashboardSnapshot {
     unreadCount: number;
     items: BidanNotifikasiItem[];
   };
+  risikoKlinisBulanBerjalan?: BidanRisikoKlinisSummary;
+  sebaranSasaranAktif?: BidanSebaranSasaranAktif;
+  kualitasData?: BidanKualitasDataSummary;
 }
 
 const BULAN_NAMES = [
   "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
 ];
+
+const BULAN_FULL_INDONESIA = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+];
+
+const HARI_ENUM_LABEL_MAP: Record<hari_operasional, string> = {
+  [hari_operasional.SENIN]: "Senin",
+  [hari_operasional.SELASA]: "Selasa",
+  [hari_operasional.RABU]: "Rabu",
+  [hari_operasional.KAMIS]: "Kamis",
+  [hari_operasional.JUMAT]: "Jumat",
+  [hari_operasional.SABTU]: "Sabtu",
+  [hari_operasional.MINGGU]: "Minggu",
+};
+
+const KATEGORI_AKTIVITAS_LABEL_MAP: Record<
+  kategori_aktivitas,
+  "Autentikasi" | "Data Warga" | "Sistem"
+> = {
+  [kategori_aktivitas.AUTENTIKASI]: "Autentikasi",
+  [kategori_aktivitas.DATA_WARGA]: "Data Warga",
+  [kategori_aktivitas.SISTEM]: "Sistem",
+};
+
+const JENIS_IKON_STATUS_LABEL_MAP: Record<
+  jenis_ikon_status,
+  "Success" | "Info" | "Warning" | "Danger"
+> = {
+  [jenis_ikon_status.SUCCESS]: "Success",
+  [jenis_ikon_status.INFO]: "Info",
+  [jenis_ikon_status.WARNING]: "Warning",
+  [jenis_ikon_status.DANGER]: "Danger",
+};
+
+function formatDateIsoUtc(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDateLabelIndonesiaUtc(date: Date): string {
+  const day = date.getUTCDate();
+  const month = BULAN_FULL_INDONESIA[date.getUTCMonth()] ?? "";
+  const year = date.getUTCFullYear();
+  return `${day} ${month} ${year}`;
+}
+
+function formatTimeHHmmUtc(timeInput: Date): string {
+  const hours = String(timeInput.getUTCHours()).padStart(2, "0");
+  const minutes = String(timeInput.getUTCMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+function checkNikSementaraFlag(nik: string): boolean {
+  return isNikSementara(nik) || nik.startsWith("TEMP-") || nik.includes("TEMP");
+}
+
+export interface InputRisikoKlinisBulanBerjalan {
+  activeWargaIdSet: Set<number>;
+  wargaSasaranMap: Map<number, string>;
+  skriningBulanBerjalan: Array<{
+    warga_id: number;
+    kesimpulan_rujukan: boolean;
+    indikator_tbc_positif?: boolean | null;
+    payload_jawaban?: unknown;
+  }>;
+}
+
+/**
+ * Menghitung ringkasan risiko klinis bulan berjalan berbasis warga aktif unik
+ * tanpa query database tambahan.
+ */
+export function hitungRisikoKlinisBulanBerjalan(
+  input: InputRisikoKlinisBulanBerjalan
+): BidanRisikoKlinisSummary {
+  const tbcAll = new Set<number>();
+  const tbcK2 = new Set<number>();
+  const tbcK3 = new Set<number>();
+
+  const risikoAll = new Set<number>();
+  const risikoK2 = new Set<number>();
+  const risikoK3 = new Set<number>();
+
+  const rujukAll = new Set<number>();
+  const rujukK2 = new Set<number>();
+  const rujukK3 = new Set<number>();
+
+  for (const s of input.skriningBulanBerjalan) {
+    if (!input.activeWargaIdSet.has(s.warga_id)) continue;
+
+    const sasaran = input.wargaSasaranMap.get(s.warga_id) ?? "Dewasa";
+    const kategori =
+      KATEGORI_UTAMA_PER_SASARAN[sasaran as SasaranIndividu] ??
+      (SASARAN_K2.has(sasaran) ? "K2" : "K3");
+    const isK2 = kategori === "K2";
+
+    if (s.indikator_tbc_positif === true) {
+      tbcAll.add(s.warga_id);
+      if (isK2) tbcK2.add(s.warga_id);
+      else tbcK3.add(s.warga_id);
+    }
+
+    if (s.kesimpulan_rujukan === true) {
+      risikoAll.add(s.warga_id);
+      if (isK2) risikoK2.add(s.warga_id);
+      else risikoK3.add(s.warga_id);
+    }
+
+    if (isSkriningDirujuk(s.payload_jawaban)) {
+      rujukAll.add(s.warga_id);
+      if (isK2) rujukK2.add(s.warga_id);
+      else rujukK3.add(s.warga_id);
+    }
+  }
+
+  return {
+    tbcPositif: tbcAll.size,
+    risikoOtomatis: risikoAll.size,
+    rujukManual: rujukAll.size,
+    k2: {
+      tbcPositif: tbcK2.size,
+      risikoOtomatis: risikoK2.size,
+      rujukManual: rujukK2.size,
+    },
+    k3: {
+      tbcPositif: tbcK3.size,
+      risikoOtomatis: risikoK3.size,
+      rujukManual: rujukK3.size,
+    },
+  };
+}
+
+/**
+ * Menyusun sebaran warga aktif per masing-masing sasaran individu (8 K2 dan 2 K3).
+ */
+export function buildSebaranSasaranAktif(
+  rincianK2: Record<string, number>,
+  rincianK3: Record<string, number>
+): BidanSebaranSasaranAktif {
+  const k2: BidanSebaranSasaranItem[] = ALL_SASARAN_K2.map((sasaran) => ({
+    sasaran,
+    kategori: "K2",
+    jumlah: Math.max(0, rincianK2[sasaran] ?? 0),
+  }));
+  const k3: BidanSebaranSasaranItem[] = ALL_SASARAN_K3.map((sasaran) => ({
+    sasaran,
+    kategori: "K3",
+    jumlah: Math.max(0, rincianK3[sasaran] ?? 0),
+  }));
+
+  const k2Total = k2.reduce((sum, item) => sum + item.jumlah, 0);
+  const k3Total = k3.reduce((sum, item) => sum + item.jumlah, 0);
+
+  return {
+    total: k2Total + k3Total,
+    k2Total,
+    k3Total,
+    k2,
+    k3,
+  };
+}
 
 
 
@@ -516,11 +746,29 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
   const aturanAktif = await getAturanStatusUsiaAktif();
 
   const wargaSasaranMap = new Map<number, string>();
+  const activeWargaIdSet = new Set<number>();
+  const rincianK2Aktif = createDefaultRincianK2();
+  const rincianK3Aktif = createDefaultRincianK3();
+  let totalNikSementaraAktif = 0;
 
   for (const w of wargaAktifList) {
+    activeWargaIdSet.add(w.id);
     const derived = hitungDerivedWarga(w.tanggal_lahir, null, w.status_medis, w.jenis_kelamin, aturanAktif);
     wargaSasaranMap.set(w.id, derived.sasaran_individu);
+
+    const kategori = KATEGORI_UTAMA_PER_SASARAN[derived.sasaran_individu] ?? "K3";
+    if (kategori === "K2") {
+      rincianK2Aktif[derived.sasaran_individu] = (rincianK2Aktif[derived.sasaran_individu] ?? 0) + 1;
+    } else {
+      rincianK3Aktif[derived.sasaran_individu] = (rincianK3Aktif[derived.sasaran_individu] ?? 0) + 1;
+    }
+
+    if (checkNikSementaraFlag(w.nik)) {
+      totalNikSementaraAktif++;
+    }
   }
+
+  const sebaranSasaranAktif = buildSebaranSasaranAktif(rincianK2Aktif, rincianK3Aktif);
 
   // 2. Ambil riwayat pendaftaran selesai di tahun berjalan
   // §6.4: hanya status_antrean = "Selesai" yang dihitung sebagai kehadiran
@@ -599,6 +847,7 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     select: {
       warga_id: true,
       kesimpulan_rujukan: true,
+      indikator_tbc_positif: true,
       kategori_form_skrining: true,
       payload_jawaban: true,
       riwayat_pendaftaran: {
@@ -616,6 +865,13 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
     skriningBulanBerjalan,
     pendaftaranSelesaiBulanBerjalanWargaIds
   }, aturanAktif);
+
+  // Hitung ringkasan risiko klinis bulan berjalan tanpa query tambahan
+  const risikoKlinisBulanBerjalan = hitungRisikoKlinisBulanBerjalan({
+    activeWargaIdSet,
+    wargaSasaranMap,
+    skriningBulanBerjalan,
+  });
 
 
   // 4. Grafik Tren Kehadiran Tahun Berjalan (12 bulan) (§6 & §8.1)
@@ -744,9 +1000,15 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
       jenis_kelamin: w.jenis_kelamin,
       rt_rw: w.rt_rw || "-",
       domisili: w.domisili === "WARGA_LUAR" ? "Warga Luar" : "Warga Asli",
-      isNikSementara: isNikSementara(w.nik) || w.nik.startsWith("TEMP-") || w.nik.includes("TEMP"),
+      isNikSementara: checkNikSementaraFlag(w.nik),
       created_at: w.created_at ? w.created_at.toISOString() : new Date().toISOString()
     }));
+
+  const kualitasData: BidanKualitasDataSummary = {
+    belumSkrining1Tahun: daftarWargaBelumSkrining.length,
+    totalNikSementaraAktif,
+    nikSementaraBelumSkrining: daftarWargaBelumSkrining.filter((w) => w.isNikSementara).length,
+  };
 
   // 7. Data Notifikasi untuk Modul Bidan (§2.3)
   let notifikasiItems: BidanNotifikasiItem[] = [];
@@ -809,6 +1071,94 @@ export async function getBidanDashboardSnapshot(): Promise<BidanDashboardSnapsho
       unreadCount,
       items: notifikasiItems,
     },
+    risikoKlinisBulanBerjalan,
+    sebaranSasaranAktif,
+    kualitasData,
+  };
+}
+
+/**
+ * Mengambil ringkasan sekunder read-only untuk Dashboard Bidan:
+ * - Maksimal 3 jadwal posyandu terdekat (tanggal >= hari ini zona Asia/Jakarta, TANPA auto-delete)
+ * - 5 catatan log_aktivitas terbaru (id BigInt dikonversi ke string agar aman serialisasi JSON)
+ */
+export async function getBidanDashboardRingkasanSekunder(): Promise<BidanDashboardRingkasanSekunder> {
+  const todayJakarta = getTodayJakartaDateString();
+  const todayDateUtc = new Date(`${todayJakarta}T00:00:00.000Z`);
+
+  const [rawJadwal, rawLogs] = await Promise.all([
+    prisma.jadwal_posyandu.findMany({
+      where: {
+        tanggal: {
+          gte: todayDateUtc,
+        },
+      },
+      orderBy: [
+        { tanggal: "asc" },
+        { jam_buka: "asc" },
+        { created_at: "asc" },
+      ],
+      take: 3,
+      select: {
+        id: true,
+        hari: true,
+        tanggal: true,
+        jam_buka: true,
+        jam_tutup: true,
+        rw: true,
+      },
+    }),
+    prisma.log_aktivitas.findMany({
+      orderBy: [
+        { waktu_aktivitas: "desc" },
+        { id: "desc" },
+      ],
+      take: 5,
+      select: {
+        id: true,
+        kategori_aktivitas: true,
+        jenis_ikon_status: true,
+        nama_aktor_snapshot: true,
+        jabatan_aktor_snapshot: true,
+        deskripsi_aktivitas: true,
+        waktu_aktivitas: true,
+      },
+    }),
+  ]);
+
+  const jadwalTerdekat: BidanJadwalTerdekatItem[] = rawJadwal.map((row) => {
+    const tanggalIso = formatDateIsoUtc(row.tanggal);
+    const trimmedRw = (row.rw ?? "").trim();
+    const rwDisplay = /^\d{1,2}$/.test(trimmedRw)
+      ? formatRwLabel(trimmedRw.padStart(2, "0"))
+      : trimmedRw || "-";
+
+    return {
+      id: row.id,
+      hari: HARI_ENUM_LABEL_MAP[row.hari] ?? String(row.hari),
+      tanggalIso,
+      tanggalLabel: formatDateLabelIndonesiaUtc(row.tanggal),
+      jamBuka: formatTimeHHmmUtc(row.jam_buka),
+      jamTutup: formatTimeHHmmUtc(row.jam_tutup),
+      rw: rwDisplay,
+      isHariIni: tanggalIso === todayJakarta,
+    };
+  });
+
+  const aktivitasTerbaru: BidanLogAktivitasRingkasItem[] = rawLogs.map((row) => ({
+    id: row.id.toString(),
+    kategoriAktivitas: KATEGORI_AKTIVITAS_LABEL_MAP[row.kategori_aktivitas] ?? "Sistem",
+    jenisIkonStatus: JENIS_IKON_STATUS_LABEL_MAP[row.jenis_ikon_status] ?? "Info",
+    namaAktorSnapshot: row.nama_aktor_snapshot,
+    jabatanAktorSnapshot: row.jabatan_aktor_snapshot,
+    deskripsiAktivitas: row.deskripsi_aktivitas,
+    waktuAktivitas: row.waktu_aktivitas.toISOString(),
+  }));
+
+  return {
+    timestamp: new Date().toISOString(),
+    jadwalTerdekat,
+    aktivitasTerbaru,
   };
 }
 

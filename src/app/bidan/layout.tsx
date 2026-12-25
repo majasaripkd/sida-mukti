@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 
 import { SidebarLayout, type SidebarNavigationItem } from "@/components/sidebar-layout";
 import { PushNotificationBanner } from "@/components/bidan/push-notification-banner";
+import { BidanNotificationsProvider } from "@/components/bidan/bidan-notifications-provider";
+import { BidanAccountMenu } from "@/components/bidan/bidan-account-menu";
 
 import {
   LayoutDashboard,
@@ -13,6 +15,7 @@ import {
   SlidersHorizontal,
   HeartPulse,
   Target,
+  BarChart3,
   ClipboardList,
   FileSpreadsheet,
   Activity,
@@ -23,32 +26,22 @@ import {
   UsersRound,
   Network,
   RefreshCw,
-  KeyRound,
-  UserRound,
-  ScrollText,
 } from "lucide-react";
 
 const bidanNavigation: readonly SidebarNavigationItem[] = [
   { href: "/bidan/dashboard", label: "Dashboard", icon: LayoutDashboard },
   {
-    href: "/bidan/master-warga/warga-belum-skrining",
-    matchPath: "/bidan/master-warga",
+    href: "/bidan/master-warga/data-warga",
     label: "Master Warga",
     icon: Users,
     alwaysNavigateToDefault: true,
     children: [
       {
-        href: "/bidan/master-warga/warga-belum-skrining",
-        label: "Warga Belum Skrining",
-        description: "Daftar warga tanpa riwayat skrining 1 tahun terakhir",
-        icon: UserX,
-        isDefault: true,
-      },
-      {
         href: "/bidan/master-warga/data-warga",
         label: "Data Warga",
         description: "Kelola seluruh data warga dan impor data",
         icon: Database,
+        isDefault: true,
       },
       {
         href: "/bidan/master-warga/status-usia",
@@ -68,6 +61,20 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         description: "Rekap statistik, filter, dan unduh data sasaran individu",
         icon: Target,
       },
+    ],
+  },
+  {
+    href: "/bidan/master-warga/warga-belum-skrining",
+    label: "Pelaporan",
+    icon: BarChart3,
+    children: [
+      {
+        href: "/bidan/master-warga/warga-belum-skrining",
+        label: "Warga Belum Skrining",
+        description: "Daftar warga tanpa riwayat skrining 1 tahun terakhir",
+        icon: UserX,
+        isDefault: true,
+      },
       {
         href: "/bidan/master-warga/hasil-skrining",
         label: "Hasil Skrining",
@@ -84,7 +91,6 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
   },
   {
     href: "/bidan/layanan/layanan-kesehatan",
-    matchPath: "/bidan/layanan",
     label: "Layanan",
     icon: Activity,
     children: [
@@ -111,8 +117,7 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
   },
   {
     href: "/bidan/user/data-kader",
-    matchPath: "/bidan/user",
-    label: "User",
+    label: "Kader",
     icon: UserCog,
     children: [
       {
@@ -134,41 +139,27 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         description: "Atur pembagian tugas meja pelayanan kader",
         icon: RefreshCw,
       },
-      {
-        href: "/bidan/user/account",
-        label: "Account",
-        description: "Kelola kata sandi akun setiap modul",
-        icon: KeyRound,
-      },
-      {
-        href: "/bidan/user/profile",
-        label: "Profile",
-        description: "Lihat dan perbarui profil Bidan Desa",
-        icon: UserRound,
-      },
-      {
-        href: "/bidan/user/log-aktivitas",
-        label: "Log Aktivitas",
-        description: "Pantau riwayat aktivitas sistem",
-        icon: ScrollText,
-      },
     ],
   },
 ];
 
 export default function BidanLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <>
+    <BidanNotificationsProvider>
       <SidebarLayout
         items={bidanNavigation}
         title="Bidan"
         displayTitle="Admin"
         roleLabel="(Bidan)"
         roleLabelLayout="inline"
+        sidebarFooter={({ isCollapsed }) => (
+          <BidanAccountMenu variant="sidebar-desktop" isCollapsed={isCollapsed} />
+        )}
+        headerAccountSlot={<BidanAccountMenu variant="header-mobile" />}
       >
         {children}
       </SidebarLayout>
       <PushNotificationBanner />
-    </>
+    </BidanNotificationsProvider>
   );
 }

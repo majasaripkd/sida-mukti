@@ -391,7 +391,7 @@ test("Penanganan Error Jaringan, AbortError, Retry GET, PWA, & DB Testing Aman",
       "src/components/kluster-2/riwayat-skrining-container.tsx",
       "src/components/kluster-3/riwayat-skrining-container.tsx",
       "src/components/bidan/dashboard/bidan-dashboard-container.tsx",
-      "src/components/top-header.tsx",
+      "src/components/bidan/bidan-notifications-provider.tsx",
       "src/components/pendaftaran/public-display-dialog.tsx",
     ];
 
@@ -414,7 +414,7 @@ test("Penanganan Error Jaringan, AbortError, Retry GET, PWA, & DB Testing Aman",
       "src/components/kluster-2/riwayat-skrining-container.tsx",
       "src/components/kluster-3/riwayat-skrining-container.tsx",
       "src/components/bidan/dashboard/bidan-dashboard-container.tsx",
-      "src/components/top-header.tsx",
+      "src/components/bidan/bidan-notifications-provider.tsx",
       "src/components/pendaftaran/public-display-dialog.tsx",
     ];
 

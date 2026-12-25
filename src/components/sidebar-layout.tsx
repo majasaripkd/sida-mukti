@@ -168,6 +168,10 @@ interface SidebarLayoutProps {
   roleLabel?: string;
   /** Tata letak label peran terhadap judul pada header sidebar desktop. */
   roleLabelLayout?: "stacked" | "inline";
+  /** Slot opsional di footer pojok kiri bawah sidebar desktop (di luar area scroll navigasi). */
+  sidebarFooter?: (context: { isCollapsed: boolean }) => ReactNode;
+  /** Slot opsional di pojok kanan atas TopHeader untuk tampilan tablet/mobile (< lg). */
+  headerAccountSlot?: ReactNode;
 }
 
 function getGroupKey(item: SidebarNavigationItem): string {
@@ -186,7 +190,9 @@ export function SidebarLayout({
   title,
   displayTitle,
   roleLabel,
-  roleLabelLayout = "stacked"
+  roleLabelLayout = "stacked",
+  sidebarFooter,
+  headerAccountSlot,
 }: Readonly<SidebarLayoutProps>) {
   const headerTitle = displayTitle ?? title;
   const pathname = usePathname();
@@ -463,12 +469,12 @@ export function SidebarLayout({
       : null;
 
   return (
-    <div className="flex min-h-screen flex-col bg-muted/40 text-foreground md:flex-row">
+    <div className="flex min-h-screen flex-col bg-muted/40 text-foreground lg:flex-row">
       {/* DESKTOP SIDEBAR */}
       <aside
         id="desktop-sidebar"
         suppressHydrationWarning
-        className={`hidden md:flex flex-col border-r bg-background md:sticky md:top-0 md:h-screen md:shrink-0 z-20 ${isMounted ? "transition-all duration-300" : ""
+        className={`hidden lg:flex flex-col border-r bg-background lg:sticky lg:top-0 lg:h-screen lg:shrink-0 z-20 ${isMounted ? "transition-all duration-300" : ""
           } ${isCollapsed ? "w-[4.5rem]" : "w-[15rem]"}`}
       >
         {/* Style & Script sinkron sebelum paint untuk mencegah FOUC (flash expand) saat refresh browser */}
@@ -482,7 +488,8 @@ export function SidebarLayout({
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-text,
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-chevron,
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-submenu,
-              #desktop-sidebar.sidebar-preload-collapsed .sidebar-inline-indicator {
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-inline-indicator,
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-footer-text {
                 max-width: 0 !important;
                 opacity: 0 !important;
                 margin-left: 0 !important;
@@ -500,6 +507,16 @@ export function SidebarLayout({
                 margin-left: auto !important;
                 margin-right: auto !important;
                 justify-content: center !important;
+              }
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-footer-btn {
+                width: 2.5rem !important;
+                height: 2.5rem !important;
+                padding: 0 !important;
+                margin-left: auto !important;
+                margin-right: auto !important;
+                justify-content: center !important;
+                border-color: transparent !important;
+                background-color: transparent !important;
               }
             `,
           }}
@@ -848,6 +865,17 @@ export function SidebarLayout({
           })}
         </nav>
 
+        {/* Footer opsional sidebar desktop (di luar area scroll navigasi) */}
+        {sidebarFooter && (
+          <div
+            className={`shrink-0 border-t border-border/80 ${
+              isCollapsed ? "p-2 flex justify-center" : "p-2.5"
+            }`}
+          >
+            {sidebarFooter({ isCollapsed })}
+          </div>
+        )}
+
         {/* Tooltip fixed untuk item disabled saat sidebar expanded agar tidak terpotong overflow-y-auto */}
         {!isCollapsed && expandedTooltip && (
           <div
@@ -863,14 +891,14 @@ export function SidebarLayout({
       {/* MAIN CONTENT AREA */}
       <HeaderSyncProvider>
         <div className="flex flex-1 flex-col min-w-0">
-          <TopHeader title={title} />
+          <TopHeader title={title} accountSlot={headerAccountSlot} />
 
           <div className="relative flex-1 flex flex-col min-w-0">
             {/* key={pathname} ensures re-mount and clean top-to-bottom reveal on route change */}
             <main
               ref={mainRef}
               key={pathname}
-              className="flex-1 p-4 md:p-8 pb-24 md:pb-8 overflow-x-clip"
+              className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8 overflow-x-clip"
             >
               {children}
             </main>
@@ -878,11 +906,14 @@ export function SidebarLayout({
         </div>
       </HeaderSyncProvider>
 
-      {/* MOBILE / TABLET BOTTOM NAVIGATION */}
-      {/* Hide on desktop (md:hidden). Hide if keyboard is open to prevent covering forms. */}
+      {/* MOBILE / TABLET BOTTOM NAVIGATION (EXPANDING PILL) */}
+      {/* Hide on desktop (lg:hidden). Hide if keyboard is open to prevent covering forms. */}
       {!isKeyboardOpen && (
-        <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t bg-background pb-safe pt-2 px-2 shadow-[0_-4px_24px_-4px_rgba(0,0,0,0.08)]">
-          <nav className="flex items-center justify-around w-full" aria-label="Bottom Navigation">
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-border/80 bg-background/95 backdrop-blur-md pb-safe pt-2 px-2 sm:px-4 shadow-[0_-4px_24px_-4px_rgba(0,0,0,0.08)]">
+          <nav
+            className="mx-auto flex w-full max-w-lg items-center justify-between gap-0.5 min-[360px]:gap-1.5 sm:gap-2"
+            aria-label="Bottom Navigation"
+          >
             {items.map((item) => {
               const hasChildren = Boolean(item.children && item.children.length > 0);
               const groupKey = getGroupKey(item);
@@ -891,34 +922,37 @@ export function SidebarLayout({
               const isDisabled = item.disabled === true && !active;
               const isSheetOpen = hasChildren && activeSheetKey === groupKey;
 
+              const itemStateClass = active
+                ? "shrink-0 h-10 rounded-full bg-primary px-2.5 min-[360px]:px-3.5 sm:px-4 text-primary-foreground shadow-sm"
+                : isSheetOpen
+                  ? "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full bg-primary/15 text-primary"
+                  : isDisabled
+                    ? "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full text-muted-foreground/40"
+                    : "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
+
               const content = (
                 <>
-                  {/* Pill Highlight Indicator */}
-                  <div className={`relative flex items-center justify-center rounded-full px-4 py-1 transition-colors duration-300 ease-in-out ${active
-                    ? "bg-primary text-primary-foreground"
-                    : isSheetOpen
-                      ? "bg-primary/15 text-primary"
-                      : isDisabled
-                        ? "text-muted-foreground/40"
-                        : "text-muted-foreground"
-                    }`}>
+                  <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
                     {Icon && (
                       <Icon
-                        size={20}
-                        className={`transition-colors duration-300 ease-in-out ${active ? "fill-primary-foreground stroke-primary-foreground" : ""}`}
+                        size={19}
+                        aria-hidden="true"
+                        className={`transition-colors duration-300 ease-in-out ${active ? "text-primary-foreground" : ""}`}
                       />
                     )}
                     {renderNavIndicator(item.indicator, 'bottom-corner', active)}
-                  </div>
-                  <span className={`text-[10px] font-medium tracking-tight truncate max-w-full text-center leading-tight transition-colors duration-300 ease-in-out ${active
-                    ? "text-primary font-bold"
-                    : isSheetOpen
-                      ? "text-primary font-semibold"
-                      : isDisabled
-                        ? "text-muted-foreground/40"
-                        : "text-muted-foreground"
-                    }`}>
-                    {item.label}
+                  </span>
+                  <span
+                    aria-hidden={!active || undefined}
+                    className={`grid transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out ${
+                      active
+                        ? "grid-cols-[1fr] opacity-100 ml-1.5"
+                        : "grid-cols-[0fr] opacity-0 ml-0"
+                    }`}
+                  >
+                    <span className="overflow-hidden whitespace-nowrap text-[11px] min-[360px]:text-xs font-semibold leading-none tracking-tight">
+                      {item.label}
+                    </span>
                   </span>
                 </>
               );
@@ -928,6 +962,8 @@ export function SidebarLayout({
                   <button
                     key={groupKey}
                     type="button"
+                    aria-label={item.label}
+                    title={item.label}
                     aria-haspopup="dialog"
                     aria-expanded={isSheetOpen}
                     aria-current={active ? "page" : undefined}
@@ -937,7 +973,7 @@ export function SidebarLayout({
                       prefetchGroup(item);
                       setActiveSheetKey((prev) => (prev === groupKey ? null : groupKey));
                     }}
-                    className="flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-1 text-center cursor-pointer"
+                    className={`inline-flex items-center justify-center transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary active:scale-95 cursor-pointer ${itemStateClass}`}
                   >
                     {content}
                   </button>
@@ -950,6 +986,8 @@ export function SidebarLayout({
                   href={item.href}
                   prefetch={!isDisabled}
                   scroll={false}
+                  aria-label={item.label}
+                  title={item.label}
                   onMouseEnter={() => { if (!isDisabled) router.prefetch(item.href); }}
                   onTouchStart={() => { if (!isDisabled) router.prefetch(item.href); }}
                   onClick={(e) => {
@@ -963,7 +1001,7 @@ export function SidebarLayout({
                   aria-current={active ? "page" : undefined}
                   aria-disabled={isDisabled ? "true" : undefined}
                   tabIndex={isDisabled ? -1 : undefined}
-                  className={`flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-1 text-center ${isDisabled ? "pointer-events-none" : ""}`}
+                  className={`inline-flex items-center justify-center transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isDisabled ? "pointer-events-none" : "active:scale-95"} ${itemStateClass}`}
                 >
                   {content}
                 </Link>
@@ -973,10 +1011,10 @@ export function SidebarLayout({
         </div>
       )}
 
-      {/* MOBILE / TABLET BOTTOM SHEET SUBMENU (< md) */}
+      {/* MOBILE / TABLET BOTTOM SHEET SUBMENU (< lg) */}
       {isMounted && !isKeyboardOpen && activeSheetItem && activeSheetItem.children && createPortal(
         <div
-          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end"
           role="dialog"
           aria-modal="true"
           aria-labelledby="bottom-sheet-submenu-title"

@@ -109,6 +109,16 @@ export function ProfileTab({ initialProfile }: ProfileTabProps) {
 
   const handleEditSuccess = (updated: BidanWithDerived) => {
     setProfile(updated);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("bidan-profile-updated", {
+          detail: {
+            foto_profil: updated.foto_profil,
+            nama_bidan: updated.nama_bidan,
+          },
+        }),
+      );
+    }
   };
 
   if (isLoading) {

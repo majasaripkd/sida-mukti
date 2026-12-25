@@ -56,15 +56,19 @@ test("Fitur Hapus Semua Notifikasi & Penyesuaian UI/UX Notifikasi Bidan — Test
     assert.equal(countAfter, 0, "Seluruh notifikasi Bidan harus terhapus bersih (count 0)");
   });
 
-  await t.test("2. Verifikasi UI top-header.tsx: toggle switch di header Pemberitahuan, ikon trash di kanan, dan pop-up card konfirmasi", async () => {
+  await t.test("2. Verifikasi UI bidan-account-menu.tsx & bidan-notifications-provider.tsx: toggle switch di header Pemberitahuan, ikon trash di kanan, dan pop-up card konfirmasi", async () => {
+    const accountMenuPath = path.resolve(__dirname, "../src/components/bidan/bidan-account-menu.tsx");
+    const providerPath = path.resolve(__dirname, "../src/components/bidan/bidan-notifications-provider.tsx");
     const topHeaderPath = path.resolve(__dirname, "../src/components/top-header.tsx");
-    const content = fs.readFileSync(topHeaderPath, "utf-8");
+    const content = fs.readFileSync(accountMenuPath, "utf-8");
+    const providerContent = fs.readFileSync(providerPath, "utf-8");
+    const topHeaderContent = fs.readFileSync(topHeaderPath, "utf-8");
 
-    // 2.1 Header dropdown Pemberitahuan tidak memuat label "Modul Bidan", tetap satu baris
+    // 2.1 Header panel Pemberitahuan tidak memuat label "Modul Bidan", tetap satu baris dengan tombol kembali
     const notifHeaderMatch = content.match(
       /<span className="font-semibold text-sm text-foreground">Pemberitahuan<\/span>[\s\S]*?<\/div>/
     );
-    assert.ok(notifHeaderMatch, "Header notifikasi dropdown harus ditemukan");
+    assert.ok(notifHeaderMatch, "Header notifikasi drill-down harus ditemukan");
     const headerMarkup = notifHeaderMatch[0];
     assert.ok(
       !headerMarkup.includes("Modul Bidan"),
@@ -90,19 +94,34 @@ test("Fitur Hapus Semua Notifikasi & Penyesuaian UI/UX Notifikasi Bidan — Test
       "Tombol toggle harus berada di sebelah kiri ikon tempat sampah (btn-hapus-semua-notifikasi)"
     );
 
-    // 2.3 Kotak kontrol notifikasi perangkat di dalam isi pop-up Pemberitahuan sudah dihapus
-    const dropdownBodyMatch = content.match(
-      /id="notifikasi-dropdown"[\s\S]*?<div className="max-h-80 overflow-y-auto space-y-2">/
-    );
-    assert.ok(dropdownBodyMatch, "Kontainer dropdown notifikasi harus ditemukan");
+    // 2.3 Panel drill-down Pemberitahuan menampilkan status Aktif / Nonaktif & daftar scrollable
     assert.ok(
-      !dropdownBodyMatch[0].includes('border-b border-border/50'),
-      "Kontainer kotak kontrol push di dalam isi dropdown harus sudah dihapus"
+      content.includes('id="notifikasi-dropdown"'),
+      "Kontainer panel Pemberitahuan harus mempertahankan id 'notifikasi-dropdown'"
     );
     assert.ok(
-      dropdownBodyMatch[0].includes("w-[calc(100vw-1.75rem)]") &&
-      dropdownBodyMatch[0].includes("sm:w-96"),
-      "Dropdown Pemberitahuan harus memiliki ukuran responsif pada mobile dan desktop"
+      content.includes("max-h-80 overflow-y-auto space-y-2"),
+      "Daftar notifikasi harus memiliki area scroll vertikal yang rapi"
+    );
+    assert.ok(
+      content.includes("'Aktif'") && content.includes("'Nonaktif'"),
+      "Submenu Pemberitahuan harus menampilkan status Aktif / Nonaktif notifikasi perangkat"
+    );
+    assert.ok(
+      content.includes("btn-kembali-menu-akun"),
+      "Submenu drill-down Pemberitahuan harus menyediakan tombol kembali ke menu akun"
+    );
+    assert.ok(
+      content.includes("void markAllAsRead()"),
+      "Penanda terbaca wajib dipanggil saat submenu Pemberitahuan dibuka"
+    );
+    assert.ok(
+      !topHeaderContent.includes('id="notifikasi-bell-btn"'),
+      "Ikon lonceng lama harus dihilangkan dari TopHeader"
+    );
+    assert.ok(
+      topHeaderContent.includes("isBidan ? (") && topHeaderContent.includes("accountSlot"),
+      "TopHeader khusus modul Bidan wajib menampilkan accountSlot di tablet/mobile tanpa tombol logout lama"
     );
 
     // 2.4 Pop-up card konfirmasi dengan pesan 'Hapus semua notifikasi?' tetap utuh
@@ -119,11 +138,11 @@ test("Fitur Hapus Semua Notifikasi & Penyesuaian UI/UX Notifikasi Bidan — Test
       "Harus memuat tombol aksi 'Ya' pada pop-up card konfirmasi"
     );
     assert.ok(
-      content.includes("fetch('/api/bidan/notifikasi'"),
-      "Harus memanggil endpoint /api/bidan/notifikasi saat konfirmasi Ya"
+      providerContent.includes("fetch('/api/bidan/notifikasi'"),
+      "Provider notifikasi harus memanggil endpoint /api/bidan/notifikasi saat konfirmasi Ya"
     );
     assert.ok(
-      content.includes("method: 'DELETE'"),
+      providerContent.includes("method: 'DELETE'"),
       "Metode HTTP yang dipanggil harus DELETE"
     );
   });

@@ -130,7 +130,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
 
   await t.test("3. Seluruh rute induk melakukan redirect ke submenu default masing-masing", () => {
     const redirects: Array<[string, string]> = [
-      ["src/app/bidan/master-warga/page.tsx", "/bidan/master-warga/warga-belum-skrining"],
+      ["src/app/bidan/master-warga/page.tsx", "/bidan/master-warga/data-warga"],
       ["src/app/bidan/layanan/page.tsx", "/bidan/layanan/layanan-kesehatan"],
       ["src/app/bidan/user/page.tsx", "/bidan/user/data-kader"],
       [
@@ -194,39 +194,67 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     }
   });
 
-  await t.test("5. Konfigurasi 4 layout modul memuat submenu lengkap & urutan default Master Warga", () => {
+  await t.test("5. Konfigurasi 4 layout modul memuat submenu lengkap & restrukturisasi 5 menu utama Bidan", () => {
     const bidanLayout = readRepoFile("src/app/bidan/layout.tsx");
-    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/warga-belum-skrining"'));
+    assert.ok(bidanLayout.includes('label: "Dashboard"'));
+    assert.ok(bidanLayout.includes('label: "Master Warga"'));
+    assert.ok(bidanLayout.includes('label: "Pelaporan"'));
+    assert.ok(bidanLayout.includes('label: "Layanan"'));
+    assert.ok(bidanLayout.includes('label: "Kader"'));
+    assert.ok(!bidanLayout.includes('label: "User"'), "Menu induk User wajib diganti menjadi Kader");
+    assert.ok(
+      bidanLayout.indexOf('label: "Dashboard"') < bidanLayout.indexOf('label: "Master Warga"') &&
+        bidanLayout.indexOf('label: "Master Warga"') < bidanLayout.indexOf('label: "Pelaporan"') &&
+        bidanLayout.indexOf('label: "Pelaporan"') < bidanLayout.indexOf('label: "Layanan"') &&
+        bidanLayout.indexOf('label: "Layanan"') < bidanLayout.indexOf('label: "Kader"'),
+      "Urutan 5 menu utama Bidan wajib Dashboard -> Master Warga -> Pelaporan -> Layanan -> Kader"
+    );
+
+    // Master Warga: 4 submenu, default Data Warga
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/data-warga"'));
     assert.ok(bidanLayout.includes("alwaysNavigateToDefault: true"));
     assert.ok(
-      bidanLayout.indexOf('label: "Warga Belum Skrining"') <
-        bidanLayout.indexOf('label: "Data Warga"'),
-      "Warga Belum Skrining wajib berada di urutan pertama di bawah Master Warga"
+      !bidanLayout.includes('matchPath: "/bidan/master-warga"'),
+      "Master Warga tidak boleh memakai matchPath /bidan/master-warga agar tidak ikut aktif di halaman Pelaporan"
     );
-    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/status-medis"'));
     assert.ok(
       bidanLayout.indexOf('label: "Data Warga"') <
-        bidanLayout.indexOf('label: "Status Medis"'),
-      "Submenu Status Medis wajib berada tepat di bawah Data Warga"
+        bidanLayout.indexOf('label: "Status Usia"') &&
+        bidanLayout.indexOf('label: "Status Usia"') <
+          bidanLayout.indexOf('label: "Status Medis"') &&
+        bidanLayout.indexOf('label: "Status Medis"') <
+          bidanLayout.indexOf('label: "Sasaran"'),
+      "Urutan submenu Master Warga wajib Data Warga -> Status Usia -> Status Medis -> Sasaran"
     );
-    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/sasaran"'));
-    assert.ok(
-      bidanLayout.indexOf('label: "Status Medis"') <
-        bidanLayout.indexOf('label: "Sasaran"'),
-      "Submenu Sasaran wajib berada tepat di bawah Status Medis"
-    );
+
+    // Pelaporan: 3 submenu, default Warga Belum Skrining
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/warga-belum-skrining"'));
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/hasil-skrining"'));
-    assert.ok(
-      bidanLayout.indexOf('label: "Sasaran"') <
-        bidanLayout.indexOf('label: "Hasil Skrining"'),
-      "Submenu Hasil Skrining wajib berada tepat di bawah Sasaran"
-    );
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/laporan"'));
     assert.ok(
-      bidanLayout.indexOf('label: "Hasil Skrining"') <
-        bidanLayout.indexOf('label: "Laporan"'),
-      "Submenu Laporan wajib berada tepat di bawah Hasil Skrining"
+      bidanLayout.indexOf('label: "Warga Belum Skrining"') <
+        bidanLayout.indexOf('label: "Hasil Skrining"') &&
+        bidanLayout.indexOf('label: "Hasil Skrining"') <
+          bidanLayout.indexOf('label: "Laporan"'),
+      "Urutan submenu Pelaporan wajib Warga Belum Skrining -> Hasil Skrining -> Laporan"
     );
+
+    // Kader: 3 submenu, menu akun/sistem dipisahkan ke Avatar Bidan
+    assert.ok(
+      !bidanLayout.includes('matchPath: "/bidan/user"'),
+      "Kader tidak boleh memakai matchPath /bidan/user agar tidak ikut aktif di halaman Profile/Account/Log Aktivitas"
+    );
+    assert.ok(
+      bidanLayout.indexOf('label: "Data Kader"') <
+        bidanLayout.indexOf('label: "Struktur Organisasi"') &&
+        bidanLayout.indexOf('label: "Struktur Organisasi"') <
+          bidanLayout.indexOf('label: "Rolling Tugas"'),
+      "Urutan submenu Kader wajib Data Kader -> Struktur Organisasi -> Rolling Tugas"
+    );
+    assert.ok(!bidanLayout.includes('href: "/bidan/user/account"'), "Account wajib dipindahkan dari sidebar ke menu Avatar");
+    assert.ok(!bidanLayout.includes('href: "/bidan/user/profile"'), "Profile wajib dipindahkan dari sidebar ke menu Avatar");
+    assert.ok(!bidanLayout.includes('href: "/bidan/user/log-aktivitas"'), "Log Aktivitas wajib dipindahkan dari sidebar ke menu Avatar");
+
     assert.ok(
       bidanLayout.includes('description: "Kelola seluruh data warga dan impor data"'),
       "Deskripsi submenu Data Warga wajib diperbarui tanpa menyebut laporan"
@@ -240,6 +268,10 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       "Deskripsi submenu Data Warga tidak boleh lagi menyebut sasaran individu"
     );
     assert.ok(bidanLayout.includes("isDefault: true"));
+    assert.ok(bidanLayout.includes("<BidanNotificationsProvider>"), "Layout Bidan wajib membungkus dengan BidanNotificationsProvider");
+    assert.ok(bidanLayout.includes("<BidanAccountMenu"), "Layout Bidan wajib memasang BidanAccountMenu");
+    assert.ok(bidanLayout.includes("sidebarFooter="), "Avatar desktop wajib dipasang di slot sidebarFooter");
+    assert.ok(bidanLayout.includes("headerAccountSlot="), "Avatar mobile/tablet wajib dipasang di slot headerAccountSlot");
     assert.ok(
       bidanLayout.indexOf("</SidebarLayout>") < bidanLayout.indexOf("<PushNotificationBanner"),
       "PushNotificationBanner wajib tetap berada di luar SidebarLayout"
@@ -287,6 +319,10 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(sidebar.includes("Utama"), "Submenu default pada Bottom Sheet wajib ditandai 'Utama'");
     assert.ok(sidebar.includes("sidebar_collapsed"), "Persistensi collapse sidebar wajib dipertahankan");
     assert.ok(sidebar.includes("useKeyboardDetector"), "Deteksi keyboard virtual wajib dipertahankan");
+    assert.ok(sidebar.includes("sidebarFooter?:"), "SidebarLayout wajib menyediakan slot opsional sidebarFooter");
+    assert.ok(sidebar.includes("headerAccountSlot?:"), "SidebarLayout wajib menyediakan slot opsional headerAccountSlot");
+    assert.ok(sidebar.includes("lg:flex") && sidebar.includes("lg:hidden"), "Breakpoint sidebar/bottom nav wajib menggunakan lg (1024px)");
+    assert.ok(sidebar.includes("grid-cols-[1fr]") && sidebar.includes("grid-cols-[0fr]"), "Bottom Navigation wajib memakai pola Expanding Pill");
   });
 
   await t.test("7. Kompatibilitas mundur container tab (default vs hideTabBar)", async () => {

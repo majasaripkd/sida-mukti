@@ -22,9 +22,9 @@ export default async function MejaKluster2DashboardPage({
   const { notifikasi } = await searchParams;
   const pesanNotifikasi =
     typeof notifikasi === "string" &&
-    Object.prototype.hasOwnProperty.call(notifikasiReferensiAntrean, notifikasi)
+      Object.prototype.hasOwnProperty.call(notifikasiReferensiAntrean, notifikasi)
       ? notifikasiReferensiAntrean[notifikasi as KodeNotifikasiReferensiAntrean]
       : undefined;
 
   return <KlusterDuaDashboardSync pesanNotifikasi={pesanNotifikasi} />;
-}
+}

@@ -340,10 +340,23 @@ async function fetchAturanWithMeta(options?: {
       usingFallback: !isValidFromDb,
     };
   } catch (error) {
-    if (!isMissingTableError(error)) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    if (hasCustomDb) {
+      console.warn(
+        "[status-usia] Gagal membaca tabel aturan_status_usia di dalam transaksi/client kustom:",
+        errorMessage,
+      );
+      throw error;
+    }
+    if (isMissingTableError(error)) {
+      console.warn(
+        "[status-usia] Tabel aturan_status_usia belum tersedia di database, fallback ke default canonical:",
+        errorMessage,
+      );
+    } else {
       console.warn(
         "[status-usia] Gagal membaca tabel aturan_status_usia, fallback ke default canonical:",
-        error instanceof Error ? error.message : String(error),
+        errorMessage,
       );
     }
     return {

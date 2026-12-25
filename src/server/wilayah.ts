@@ -579,10 +579,23 @@ export async function getWilayahOptions(options?: {
 
     return payload;
   } catch (error) {
-    if (!isMissingWilayahTableError(error)) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    if (hasCustomDb) {
+      console.warn(
+        "[wilayah] Gagal membaca tabel wilayah_rw/wilayah_rt di dalam transaksi/client kustom:",
+        errorMessage,
+      );
+      throw error;
+    }
+    if (isMissingWilayahTableError(error)) {
+      console.warn(
+        "[wilayah] Tabel wilayah_rw/wilayah_rt belum tersedia di database, menggunakan fallback aman:",
+        errorMessage,
+      );
+    } else {
       console.warn(
         "[wilayah] Gagal membaca tabel wilayah_rw/wilayah_rt, menggunakan fallback aman:",
-        error instanceof Error ? error.message : String(error),
+        errorMessage,
       );
     }
 
@@ -677,6 +690,7 @@ export async function assertRtRwSelectable(
     }
   }
 
+  const hasCustomDb = Boolean(options?.db);
   const client = options?.db ?? prisma;
   try {
     const rwRecord = await client.wilayah_rw.findUnique({
@@ -708,6 +722,15 @@ export async function assertRtRwSelectable(
   } catch (error) {
     if (error instanceof WilayahValidationError) throw error;
     if (isMissingWilayahTableError(error)) {
+      if (hasCustomDb) {
+        console.warn(
+          "[wilayah] Tabel wilayah_rw/wilayah_rt belum tersedia saat validasi RT/RW di dalam transaksi/client kustom.",
+        );
+        throw error;
+      }
+      console.warn(
+        "[wilayah] Tabel wilayah_rw/wilayah_rt belum tersedia saat validasi RT/RW, melanjutkan mode fallback.",
+      );
       return;
     }
     throw error;
@@ -733,6 +756,7 @@ export async function assertRwSelectable(
     if (prevRw === rwCode) return rwCode;
   }
 
+  const hasCustomDb = Boolean(options?.db);
   const client = options?.db ?? prisma;
   try {
     const rwRecord = await client.wilayah_rw.findUnique({
@@ -752,6 +776,15 @@ export async function assertRwSelectable(
   } catch (error) {
     if (error instanceof WilayahValidationError) throw error;
     if (isMissingWilayahTableError(error)) {
+      if (hasCustomDb) {
+        console.warn(
+          "[wilayah] Tabel wilayah_rw belum tersedia saat validasi RW di dalam transaksi/client kustom.",
+        );
+        throw error;
+      }
+      console.warn(
+        "[wilayah] Tabel wilayah_rw belum tersedia saat validasi RW, melanjutkan mode fallback.",
+      );
       return rwCode;
     }
     throw error;

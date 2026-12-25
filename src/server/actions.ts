@@ -2,6 +2,7 @@
 
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { AuthError } from "next-auth";
 import { redirect } from "next/navigation";
 
@@ -667,6 +668,13 @@ export async function updateAturanStatusUsiaAction(
   }
 }
 
+const PESAN_VALIDASI_ALOKASI_ANTREAN = new Set([
+  "Warga telah didaftarkan, silahkan daftar warga yang lain",
+  "Warga dengan status keaktifan Meninggal tidak dapat didaftarkan ke antrean.",
+  "Warga dengan status keaktifan Pindah tidak dapat didaftarkan ke antrean.",
+  "Batas maksimum nomor antrean harian (999) telah tercapai untuk kategori pelayanan ini.",
+]);
+
 /**
  * Server Action Alokasi Struk Antrean Pendaftaran (_Spesifik/Pendaftaran_Pendaftaran.md §1, §11, _Global/01.md §20.1).
  * Menghasilkan pratinjau struk antrean tanpa mengambil nomor antrean dari mesin / tanpa meng-increment counter.
@@ -703,11 +711,34 @@ export async function allocateQueueReceiptAction(
     });
     return { success: true, data: allocation };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Nomor antrean tidak dapat dialokasikan.";
+    if (error instanceof Error && PESAN_VALIDASI_ALOKASI_ANTREAN.has(error.message)) {
+      return {
+        success: false,
+        error: error.message,
+        alreadyRegistered: error.message.includes("Warga telah didaftarkan"),
+      };
+    }
+
+    console.error("[allocateQueueReceiptAction] Gagal menyiapkan pratinjau struk antrean:", {
+      wargaId: parsed.data.wargaId,
+      error,
+    });
+
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2025"
+    ) {
+      return {
+        success: false,
+        error: "Data warga tidak ditemukan. Silakan muat ulang halaman dan coba lagi.",
+        alreadyRegistered: false,
+      };
+    }
+
     return {
       success: false,
-      error: message,
-      alreadyRegistered: message.includes("Warga telah didaftarkan"),
+      error: "Terjadi gangguan sementara pada sistem saat menyiapkan struk antrean. Silakan coba beberapa saat lagi.",
+      alreadyRegistered: false,
     };
   }
 }

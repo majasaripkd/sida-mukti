@@ -11,7 +11,7 @@ import {
 
 import prisma from "@/lib/prisma";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
-import { getAmbangUsia } from "@/lib/status-usia-config";
+import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { buildExactRtRwFieldFilter } from "@/server/wilayah";
 import {
@@ -386,7 +386,11 @@ export async function advanceSynchronizationVersion(
   return state.versi;
 }
 
-async function getCurrentWargaCategory(tx: QueueDbClient, wargaId: number): Promise<{
+async function getCurrentWargaCategory(
+  tx: QueueDbClient,
+  wargaId: number,
+  preloadedAturanAktif?: AturanStatusUsiaItem[],
+): Promise<{
   category: QueueCategory;
   rtRw: string;
   sasaranIndividu: string;
@@ -429,7 +433,9 @@ async function getCurrentWargaCategory(tx: QueueDbClient, wargaId: number): Prom
           ? "Ibu Menyusui"
           : (warga.status_medis as string | null);
 
-  const aturanAktif = await getAturanStatusUsiaAktif({ db: tx as Prisma.TransactionClient });
+  const aturanAktif =
+    preloadedAturanAktif ??
+    (await getAturanStatusUsiaAktif({ db: tx as Prisma.TransactionClient }));
   const derived = hitungDerivedWarga(
     warga.tanggal_lahir,
     warga.tanggal_meninggal,
@@ -1033,6 +1039,10 @@ export async function previewQueueReceipt(input: {
   wargaId: number;
   preventDuplicate?: boolean;
 }): Promise<QueueReceiptAllocation> {
+  // Baca aturan status usia di luar transaksi Serializable agar fallback aman
+  // tidak pernah memicu transaksi aborted (25P02) apabila tabel aturan belum tersedia.
+  const aturanAktif = await getAturanStatusUsiaAktif();
+
   return runSerializable(async (tx) => {
     const operationalDate = getOperationalDate();
 
@@ -1051,7 +1061,7 @@ export async function previewQueueReceipt(input: {
       }
     }
 
-    const warga = await getCurrentWargaCategory(tx, input.wargaId);
+    const warga = await getCurrentWargaCategory(tx, input.wargaId, aturanAktif);
 
     // Intip nomor antrean berikutnya dari mesin tanpa meng-increment counter
     const currentCounter = await tx.counter_nomor_antrean.findUnique({

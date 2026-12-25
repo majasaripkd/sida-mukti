@@ -53,7 +53,12 @@ function MejaKluster2LayoutInner({ children }: Readonly<{ children: ReactNode }>
   ];
 
   return (
-    <SidebarLayout items={kluster2Navigation} title="Meja Kluster 2">
+    <SidebarLayout
+      items={kluster2Navigation}
+      title="Meja Kluster 2"
+      roleLabel="Kader"
+      roleLabelLayout="stacked"
+    >
       {children}
     </SidebarLayout>
   );

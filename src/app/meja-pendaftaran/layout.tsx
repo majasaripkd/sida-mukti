@@ -184,7 +184,12 @@ function MejaPendaftaranLayoutInner({ children }: Readonly<{ children: ReactNode
   ];
 
   return (
-    <SidebarLayout items={pendaftaranNavigation} title="Meja Pendaftaran">
+    <SidebarLayout
+      items={pendaftaranNavigation}
+      title="Meja Pendaftaran"
+      roleLabel="Kader"
+      roleLabelLayout="stacked"
+    >
       {children}
     </SidebarLayout>
   );

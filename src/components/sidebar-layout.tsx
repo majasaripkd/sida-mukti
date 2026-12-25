@@ -162,6 +162,12 @@ interface SidebarLayoutProps {
   children: ReactNode;
   items: readonly SidebarNavigationItem[];
   title: string;
+  /** Teks judul khusus tampilan pada header sidebar desktop (tidak mengubah identitas internal `title`). */
+  displayTitle?: string;
+  /** Label peran khusus tampilan pada header sidebar desktop (mis. "Kader" atau "(Bidan)"). */
+  roleLabel?: string;
+  /** Tata letak label peran terhadap judul pada header sidebar desktop. */
+  roleLabelLayout?: "stacked" | "inline";
 }
 
 function getGroupKey(item: SidebarNavigationItem): string {
@@ -177,8 +183,12 @@ function matchRoutePath(pathname: string | null, href: string): boolean {
 export function SidebarLayout({
   children,
   items,
-  title
+  title,
+  displayTitle,
+  roleLabel,
+  roleLabelLayout = "stacked"
 }: Readonly<SidebarLayoutProps>) {
+  const headerTitle = displayTitle ?? title;
   const pathname = usePathname();
   const router = useRouter();
   const isKeyboardOpen = useKeyboardDetector();
@@ -509,12 +519,35 @@ export function SidebarLayout({
 
         <div className="flex h-16 shrink-0 items-center border-b px-3 overflow-hidden">
           <div
-            className={`flex items-center min-w-0 flex-1 overflow-hidden transition-all duration-300 ease-in-out ${isCollapsed ? "max-w-0 opacity-0" : "max-w-[10rem] opacity-100 pl-1"
+            aria-hidden={isCollapsed || undefined}
+            className={`sidebar-text flex items-center min-w-0 flex-1 overflow-hidden transition-all duration-300 ease-in-out ${isCollapsed ? "max-w-0 opacity-0" : "max-w-[11.5rem] opacity-100 pl-1 pr-1"
               }`}
           >
-            <span className="sidebar-text text-lg font-semibold truncate whitespace-nowrap">
-              {title}
-            </span>
+            {roleLabel ? (
+              roleLabelLayout === "inline" ? (
+                <div className="flex min-w-0 items-baseline gap-1.5 overflow-hidden whitespace-nowrap">
+                  <span className="shrink-0 text-lg font-semibold leading-tight text-foreground">
+                    {headerTitle}
+                  </span>
+                  <span className="truncate text-xs font-semibold leading-tight text-secondary-foreground">
+                    {roleLabel}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex min-w-0 flex-col justify-center">
+                  <span className="truncate whitespace-nowrap text-lg font-semibold leading-tight text-foreground">
+                    {headerTitle}
+                  </span>
+                  <span className="mt-0.5 truncate whitespace-nowrap text-xs font-semibold leading-tight text-secondary-foreground">
+                    {roleLabel}
+                  </span>
+                </div>
+              )
+            ) : (
+              <span className="truncate whitespace-nowrap text-lg font-semibold text-foreground">
+                {headerTitle}
+              </span>
+            )}
           </div>
           <button
             type="button"

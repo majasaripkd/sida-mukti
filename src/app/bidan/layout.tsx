@@ -159,7 +159,13 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
 export default function BidanLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <>
-      <SidebarLayout items={bidanNavigation} title="Bidan">
+      <SidebarLayout
+        items={bidanNavigation}
+        title="Bidan"
+        displayTitle="Admin"
+        roleLabel="(Bidan)"
+        roleLabelLayout="inline"
+      >
         {children}
       </SidebarLayout>
       <PushNotificationBanner />

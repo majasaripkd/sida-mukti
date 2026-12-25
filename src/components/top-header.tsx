@@ -175,7 +175,7 @@ function HeaderClockAndGreeting() {
       <h1
         id="header-greeting"
         suppressHydrationWarning
-        className="text-[11px] xs:text-xs sm:text-base md:text-lg font-bold tracking-tight text-foreground whitespace-nowrap shrink-0"
+        className="text-[11px] sm:text-base md:text-lg font-bold tracking-tight text-foreground whitespace-nowrap shrink-0"
       >
         {greeting}
       </h1>
@@ -242,15 +242,21 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
   }
 
   return (
-    <header className="sticky top-0 z-30 grid grid-cols-[1fr_auto] items-center border-b bg-background/95 backdrop-blur-md px-2.5 sm:px-4 md:px-6 py-1.5 sm:py-2 md:py-3 md:h-20 min-h-14 sm:min-h-16 shadow-xs transition-all gap-x-1.5 sm:gap-x-3">
+    <header
+      className={`sticky top-0 z-30 grid grid-cols-[minmax(0,1fr)_auto] items-center border-b bg-background/95 backdrop-blur-md px-2.5 sm:px-4 md:px-6 py-1.5 sm:py-2 md:py-3 md:h-20 md:content-center min-h-14 sm:min-h-16 shadow-xs transition-all gap-x-1.5 sm:gap-x-3 md:gap-x-2.5 lg:gap-x-3 ${
+        isBidan
+          ? 'md:grid-cols-[auto_minmax(0,1fr)_auto] lg:grid-cols-[auto_minmax(0,1fr)]'
+          : 'md:grid-cols-[auto_minmax(0,1fr)_auto]'
+      }`}
+    >
       {/* Area Kiri: Greeting Dinamis dan Waktu Real-Time (§2.1, §2.2) */}
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <div className="col-start-1 row-start-1 flex items-center gap-1.5 sm:gap-2 min-w-0">
         <HeaderClockAndGreeting />
       </div>
 
-      {/* Area Kanan Top Header (§2.4) — Row 1 di mobile, Row 1-2 di desktop */}
+      {/* Area Kanan Top Header (§2.4) — Row 1 di mobile, Row 1-2 di tablet/desktop */}
       <div
-        className={`row-span-1 md:row-span-2 flex items-center gap-1 sm:gap-2 md:gap-3 justify-end shrink-0 ${
+        className={`col-start-2 row-start-1 md:col-start-3 md:row-span-2 flex items-center gap-1 sm:gap-2 md:gap-3 justify-end shrink-0 ${
           isBidan ? 'lg:hidden' : ''
         }`}
       >
@@ -264,38 +270,40 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
         )}
       </div>
 
-      {/* Area Subjudul / Ucapan Canonical + Kontrol Sinkronisasi Tunggal (Row 2) (§2.3) */}
-      <div
-        className={`col-span-2 flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 mt-0.5 md:mt-1 min-w-0 ${
-          isBidan ? 'lg:col-span-2' : 'md:col-span-1'
-        }`}
-      >
+      {/* Wrapper Baris 2 di < md; md:contents menempatkan slogan di baris 2 dan kontrol sinkron tunggal di baris 1 kanan pill waktu pada md+ */}
+      <div className="col-span-2 row-start-2 flex items-center justify-between gap-2 mt-0.5 min-w-0 md:contents">
         <p
           id="header-canonical-subtitle"
-          className="text-[10px] sm:text-xs text-muted-foreground leading-tight sm:leading-normal truncate min-w-0"
+          className="text-[10px] sm:text-xs text-muted-foreground leading-tight sm:leading-normal truncate min-w-0 md:col-start-1 md:col-span-2 md:row-start-2 md:mt-1"
         >
           {ucapanCanonical}
         </p>
 
         {headerSync && (
-          <DashboardSyncControl
-            variant="navbar"
-            buttonId={headerSync.buttonId}
-            connectionText={headerSync.connectionText}
-            isLoading={headerSync.isLoading}
-            isOnline={headerSync.isOnline}
-            isReconnecting={headerSync.isReconnecting}
-            onRefresh={headerSync.onRefresh}
-            refreshLabel={headerSync.refreshLabel}
-            suffixText={
-              headerSync.lastSyncTime ? (
-                <span>
-                  • <span className="hidden sm:inline">Diperbarui: </span>
-                  {headerSync.lastSyncTime} WIB
-                </span>
-              ) : undefined
-            }
-          />
+          <div className="flex items-center shrink-0 md:col-start-2 md:row-start-1 md:justify-self-start md:mt-0">
+            <span
+              aria-hidden="true"
+              className="hidden md:block h-4 w-px bg-border shrink-0 md:mr-2.5 lg:mr-3"
+            />
+            <DashboardSyncControl
+              variant="navbar"
+              buttonId={headerSync.buttonId}
+              connectionText={headerSync.connectionText}
+              isLoading={headerSync.isLoading}
+              isOnline={headerSync.isOnline}
+              isReconnecting={headerSync.isReconnecting}
+              onRefresh={headerSync.onRefresh}
+              refreshLabel={headerSync.refreshLabel}
+              suffixText={
+                headerSync.lastSyncTime ? (
+                  <span>
+                    • <span className="hidden sm:inline">Diperbarui: </span>
+                    {headerSync.lastSyncTime} WIB
+                  </span>
+                ) : undefined
+              }
+            />
+          </div>
         )}
       </div>
     </header>

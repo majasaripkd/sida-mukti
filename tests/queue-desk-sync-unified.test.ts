@@ -84,7 +84,11 @@ test("Queue Desk Panel & Dashboard Unified Sync Test Suite", async (t) => {
     );
   });
 
-  await t.test("3. Source code verification: Kluster 2 & Kluster 3 unified refresh handler and prop forwarding", () => {
+  await t.test("3. Source code verification: Kluster Antrean page handles manualSyncTrigger and K2/K3 Dashboards stay synced cleanly", () => {
+    const antreanCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/kluster-antrean-sync.tsx"),
+      "utf-8"
+    );
     const k2Code = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/kluster-dua-dashboard-sync.tsx"),
       "utf-8"
@@ -94,42 +98,46 @@ test("Queue Desk Panel & Dashboard Unified Sync Test Suite", async (t) => {
       "utf-8"
     );
 
+    // State manualSyncTrigger & penerusan ke QueueDeskPanel berada di KlusterAntreanSync
+    assert.ok(
+      antreanCode.includes("const [manualSyncTrigger, setManualSyncTrigger] = useState(0);"),
+      "KlusterAntreanSync wajib mendeklarasikan state manualSyncTrigger"
+    );
+    assert.ok(
+      antreanCode.includes("const handleManualRefresh = useCallback(() => {"),
+      "KlusterAntreanSync wajib mendefinisikan useCallback handleManualRefresh"
+    );
+    assert.ok(
+      antreanCode.includes("setManualSyncTrigger((prev) => prev + 1);"),
+      "KlusterAntreanSync wajib menginkrementasi manualSyncTrigger di handleManualRefresh"
+    );
+    assert.ok(
+      antreanCode.includes("useRegisterHeaderSync"),
+      "KlusterAntreanSync wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync"
+    );
+    assert.ok(
+      antreanCode.includes("onRefresh: handleManualRefresh"),
+      "KlusterAntreanSync wajib meneruskan handleManualRefresh ke onRefresh useRegisterHeaderSync"
+    );
+    assert.ok(
+      antreanCode.includes("manualSyncTrigger={manualSyncTrigger}"),
+      "KlusterAntreanSync wajib meneruskan manualSyncTrigger ke QueueDeskPanel"
+    );
+
+    // Dashboard K2 & K3 tetap sinkron lewat navbar dan tidak lagi memuat QueueDeskPanel langsung
     for (const [klusterName, code] of [["Kluster 2", k2Code], ["Kluster 3", k3Code]]) {
       if (!code) throw new Error("code is missing");
-      // State manualSyncTrigger
-      assert.ok(
-        code.includes("const [manualSyncTrigger, setManualSyncTrigger] = useState(0);"),
-        `${klusterName} wajib mendeklarasikan state manualSyncTrigger`
-      );
-
-      // Handler handleManualRefresh
-      assert.ok(
-        code.includes("const handleManualRefresh = useCallback(() => {"),
-        `${klusterName} wajib mendefinisikan useCallback handleManualRefresh`
-      );
-      assert.ok(
-        code.includes("setManualSyncTrigger((prev) => prev + 1);"),
-        `${klusterName} wajib menginkrementasi manualSyncTrigger di handleManualRefresh`
-      );
-
-      // Koneksi ke navbar melalui useRegisterHeaderSync
       assert.ok(
         code.includes("useRegisterHeaderSync"),
-        `${klusterName} wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync`
-      );
-      assert.ok(
-        code.includes("onRefresh: handleManualRefresh"),
-        `${klusterName} wajib meneruskan handleManualRefresh ke onRefresh useRegisterHeaderSync`
+        `${klusterName} Dashboard wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync`
       );
       assert.ok(
         !code.includes("titleSuffix="),
-        `${klusterName} tidak boleh lagi memakai titleSuffix di MenuPage`
+        `${klusterName} Dashboard tidak boleh lagi memakai titleSuffix di MenuPage`
       );
-
-      // Penerusan prop ke QueueDeskPanel
       assert.ok(
-        code.includes("manualSyncTrigger={manualSyncTrigger}"),
-        `${klusterName} wajib meneruskan manualSyncTrigger ke QueueDeskPanel`
+        !code.includes("QueueDeskPanel"),
+        `${klusterName} Dashboard tidak boleh lagi merender QueueDeskPanel setelah dipindahkan ke menu Antrean`
       );
     }
   });

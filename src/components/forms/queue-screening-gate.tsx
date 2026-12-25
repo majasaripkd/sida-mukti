@@ -486,8 +486,8 @@ export function QueueScreeningGate({
   const handleRedirectToDashboard = useCallback(() => {
     window.location.assign(
       category === "KLUSTER_2"
-        ? "/meja-kluster-2/dashboard"
-        : "/meja-kluster-3/dashboard",
+        ? "/meja-kluster-2/antrean"
+        : "/meja-kluster-3/antrean",
     );
   }, [category]);
 
@@ -1205,7 +1205,7 @@ export function QueueScreeningGate({
       if (context.queueId) {
         removeScreeningDraft(context.queueId);
       }
-      window.location.assign(category === "KLUSTER_2" ? "/meja-kluster-2/dashboard" : "/meja-kluster-3/dashboard");
+      window.location.assign(category === "KLUSTER_2" ? "/meja-kluster-2/antrean" : "/meja-kluster-3/antrean");
     } catch (error) {
       setMessage(
         getFriendlyErrorMessage(
@@ -1728,7 +1728,7 @@ export function QueueScreeningGate({
               Data form tersimpan
             </h2>
             <p className="mt-1 text-xs text-muted-foreground leading-relaxed max-w-xs">
-              Hasil skrining berhasil dicatat. Silakan klik tombol di bawah untuk kembali ke dashboard dan memanggil warga selanjutnya.
+              Hasil skrining berhasil dicatat. Silakan klik tombol di bawah untuk kembali ke menu Antrean dan memanggil warga selanjutnya.
             </p>
             <div className="mt-4 w-full">
               <Button

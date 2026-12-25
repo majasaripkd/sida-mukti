@@ -34,8 +34,8 @@ test("Bidan Master Warga — Navbar Sync Indicator & Hidden Page Title Test Suit
       "MenuPage tidak boleh memiliki space-y-6 yang menyisakan celah kosong"
     );
     assert.ok(
-      markup.includes("empty:hidden"),
-      "Slot portal toggle dashboard wajib memiliki empty:hidden agar tidak menyisakan baris kosong"
+      !markup.includes("dashboard-header-toggle-portal"),
+      "MenuPage tidak boleh lagi menyisakan slot portal toggle dashboard yang kosong"
     );
     assert.ok(
       markup.includes("Master Warga"),
@@ -192,16 +192,12 @@ test("Bidan Master Warga — Navbar Sync Indicator & Hidden Page Title Test Suit
     );
 
     assert.ok(
-      menuPageCode.includes('id="dashboard-header-toggle-portal"'),
-      "MenuPage wajib mempertahankan portal target toggle"
+      !menuPageCode.includes("dashboard-header-toggle-portal"),
+      "MenuPage tidak boleh lagi memuat portal target toggle"
     );
     assert.ok(
       menuPageCode.includes("sr-only"),
       "MenuPage wajib menyembunyikan heading page-title dengan sr-only"
-    );
-    assert.ok(
-      menuPageCode.includes("empty:hidden"),
-      "MenuPage wajib menyembunyikan slot portal kosong dengan empty:hidden"
     );
   });
 });

@@ -11,7 +11,6 @@ import { GrafikTrenAntrean } from "@/components/pendaftaran/grafik-tren-antrean"
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
-import { CollapsibleStatSection } from "./collapsible-stat-section";
 import { useVersionedPolling } from "./use-versioned-polling";
 import { usePendaftaranSync } from "@/components/pendaftaran/pendaftaran-sync-provider";
 import { fetchClient } from "@/lib/fetch-client";
@@ -89,9 +88,7 @@ export function QueueDashboardSync() {
         ) : null}
 
         {/* ─── 4 STAT CARD OPERASIONAL ANTREAN (§4) ─── */}
-        <CollapsibleStatSection>
-          <PendaftaranStatCards statCards={data?.statCards} isLoading={!data && isLoading} />
-        </CollapsibleStatSection>
+        <PendaftaranStatCards statCards={data?.statCards} isLoading={!data && isLoading} />
 
         {/* ─── KARTU RINCIAN ANTREAN KLUSTER 2 & 3 (§5) ─── */}
         <KartuRincianAntrean categories={data?.categories} isLoading={!data && isLoading} />

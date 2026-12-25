@@ -23,8 +23,10 @@ import {
   ALL_SASARAN_K3,
   getFormYangDiizinkanUntukMeja,
   getKategoriPelayananUtama,
+  isEligibleSharedFormKesehatanJiwa,
   KATEGORI_FORM_SKRINING,
   type JenisFormSkrining,
+  type SasaranIndividu,
 } from "@/lib/skrining";
 import { hitungUsiaKehamilanSaatIni } from "@/lib/kehamilan";
 import type { JarakAnakOption } from "@/lib/validations/k2-ibu-hamil";
@@ -34,9 +36,25 @@ import {
   type IdentitasData1xPersalinanInput,
 } from "@/lib/validations/k2-ibu-nifas-menyusui";
 import {
+  evaluasiIndikatorSection2Aks,
+  hitungTingkatKetergantunganAks,
+  hitungTotalSkorAks,
+} from "@/lib/validations/k3-aks";
+import { evaluasiIndikatorSection2Skilas } from "@/lib/validations/k3-skilas";
+import { evaluasiKesimpulanRujukanKesehatanJiwa } from "@/lib/validations/k3-kesehatan-jiwa";
+import {
   queueCategories,
+  type KlusterActiveSessionInfo,
+  type KlusterDuaInsights,
   type KlusterDuaStatCards,
+  type KlusterFollowUpItem,
+  type KlusterFollowUpSource,
+  type KlusterOperationalSummary,
+  type KlusterQueueServiceTimes,
+  type KlusterRwSummaryItem,
+  type KlusterTigaInsights,
   type KlusterTigaStatCards,
+  type KlusterWaitingPreview,
   type QueueCategory,
   type QueueCallSignal,
   type QueueChangeType,
@@ -583,6 +601,637 @@ export async function getQueueSynchronizationSnapshot(
   return getQueueSynchronizationSnapshotInTransaction(prisma, categories, options);
 }
 
+export function parsePayloadObject(payload: unknown): Record<string, unknown> | null {
+  if (!payload) return null;
+  let parsed: unknown = payload;
+  if (typeof payload === "string") {
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  return parsed as Record<string, unknown>;
+}
+
+const MAX_REASONABLE_SERVICE_MINUTES = 12 * 60;
+const FOLLOW_UP_LIMIT = 5;
+
+const BALITA_BB_USIA_BERMASALAH = new Set([
+  "Berat badan sangat kurang",
+  "Berat badan kurang",
+  "Risiko berat badan lebih",
+]);
+
+const BALITA_BB_PB_TB_BERMASALAH = new Set([
+  "Gizi Buruk",
+  "Gizi Kurang",
+  "Berisiko Gizi Lebih",
+  "Gizi Lebih",
+  "Obesitas",
+]);
+
+function extractRwLabel(rtRw: string | null | undefined): string {
+  if (!rtRw) return "Lainnya";
+  const trimmed = rtRw.trim();
+  if (!trimmed) return "Lainnya";
+  const slashIdx = trimmed.indexOf("/");
+  if (slashIdx >= 0) {
+    const rawRw = trimmed.slice(slashIdx + 1).trim();
+    if (!rawRw) return "Lainnya";
+    const digits = rawRw.replace(/^RW\s*/i, "").trim();
+    if (/^\d+$/.test(digits)) {
+      return `RW ${digits.padStart(2, "0")}`;
+    }
+    return `RW ${digits}`;
+  }
+  const normalized = trimmed.replace(/^RW\s*/i, "").trim();
+  if (/^\d+$/.test(normalized)) {
+    return `RW ${normalized.padStart(2, "0")}`;
+  }
+  return trimmed;
+}
+
+function shortenFormLabel(jenisForm: string): string {
+  return jenisForm.replace(/^Form\s+/i, "").trim() || jenisForm;
+}
+
+function roundToOneDecimal(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function mapStatusMedisLabel(statusMedis: status_medis | null | undefined): string | null {
+  if (statusMedis === "IBU_HAMIL") return "Ibu Hamil";
+  if (statusMedis === "IBU_NIFAS") return "Ibu Nifas";
+  if (statusMedis === "IBU_MENYUSUI") return "Ibu Menyusui";
+  return statusMedis ?? null;
+}
+
+interface TodayClusterQueueRow {
+  id: string;
+  kategori: kategori_pelayanan_skrining;
+  nomor_antrean: number;
+  status: status_antrean;
+  dipanggil_pada: Date | null;
+  versi_sinkronisasi: bigint;
+  riwayat_pendaftaran: {
+    warga_id: number;
+    rt_rw_saat_daftar: string;
+    nomor_antrean: string;
+    sasaran_saat_daftar: string;
+    waktu_daftar: Date;
+    waktu_dipanggil: Date | null;
+    waktu_selesai: Date | null;
+    waktu_panggil_ulang: Date | null;
+    master_warga: {
+      nama: string;
+      jenis_kelamin: string;
+      tanggal_lahir: Date;
+      tanggal_meninggal: Date | null;
+      status_medis: status_medis | null;
+    } | null;
+  } | null;
+}
+
+interface TodayScreeningRow {
+  warga_id: number;
+  kategori_form_skrining: string;
+  kesimpulan_rujukan: boolean;
+  indikator_tbc_positif: boolean;
+  payload_jawaban: Prisma.JsonValue;
+  riwayat_pendaftaran: {
+    nomor_antrean: string;
+    sasaran_saat_daftar: string;
+  } | null;
+  master_warga: {
+    nama: string;
+  } | null;
+}
+
+function buildClusterOperationalSummary(
+  category: QueueCategory,
+  todayQueues: TodayClusterQueueRow[],
+  screeningRows: TodayScreeningRow[],
+): KlusterOperationalSummary {
+  const categoryQueues = todayQueues.filter((q) => q.kategori === category);
+
+  let menunggu = 0;
+  let dipanggilAtauDiperiksa = 0;
+  let selesai = 0;
+  let dilewati = 0;
+
+  let totalWaitMin = 0;
+  let waitSamples = 0;
+  let totalDurationMin = 0;
+  let durationSamples = 0;
+
+  const rwMap = new Map<string, number>();
+
+  for (const q of categoryQueues) {
+    if (q.status === status_antrean.MENUNGGU) menunggu += 1;
+    else if (q.status === status_antrean.DIPANGGIL || q.status === status_antrean.SEDANG_DIPERIKSA) {
+      dipanggilAtauDiperiksa += 1;
+    } else if (q.status === status_antrean.SELESAI) selesai += 1;
+    else if (q.status === status_antrean.DILEWATI) dilewati += 1;
+
+    const rp = q.riwayat_pendaftaran;
+    if (!rp) continue;
+
+    const rwLabel = extractRwLabel(rp.rt_rw_saat_daftar);
+    rwMap.set(rwLabel, (rwMap.get(rwLabel) ?? 0) + 1);
+
+    if (rp.waktu_dipanggil && rp.waktu_daftar) {
+      const waitMin = (rp.waktu_dipanggil.getTime() - rp.waktu_daftar.getTime()) / 60_000;
+      if (Number.isFinite(waitMin) && waitMin >= 0 && waitMin <= MAX_REASONABLE_SERVICE_MINUTES) {
+        totalWaitMin += waitMin;
+        waitSamples += 1;
+      }
+    }
+
+    if (rp.waktu_selesai && rp.waktu_dipanggil) {
+      const durMin = (rp.waktu_selesai.getTime() - rp.waktu_dipanggil.getTime()) / 60_000;
+      if (Number.isFinite(durMin) && durMin >= 0 && durMin <= MAX_REASONABLE_SERVICE_MINUTES) {
+        totalDurationMin += durMin;
+        durationSamples += 1;
+      }
+    }
+  }
+
+  const activeQueue = categoryQueues
+    .filter(
+      (q) => q.status === status_antrean.DIPANGGIL || q.status === status_antrean.SEDANG_DIPERIKSA,
+    )
+    .sort(
+      (left, right) =>
+        (right.dipanggil_pada?.getTime() ?? 0) - (left.dipanggil_pada?.getTime() ?? 0) ||
+        Number(right.versi_sinkronisasi - left.versi_sinkronisasi) ||
+        left.nomor_antrean - right.nomor_antrean,
+    )[0];
+
+  const sesiAktif: KlusterActiveSessionInfo | null = activeQueue
+    ? {
+        queueId: activeQueue.id,
+        nomorAntrean: formatQueueNumber(category, activeQueue.nomor_antrean),
+        namaWarga: activeQueue.riwayat_pendaftaran?.master_warga?.nama ?? "Warga",
+        sasaranIndividu: activeQueue.riwayat_pendaftaran?.sasaran_saat_daftar ?? "-",
+        status:
+          activeQueue.status === status_antrean.SEDANG_DIPERIKSA
+            ? "SEDANG_DIPERIKSA"
+            : "DIPANGGIL",
+        waktuDipanggil: (
+          activeQueue.dipanggil_pada ??
+          activeQueue.riwayat_pendaftaran?.waktu_dipanggil ??
+          null
+        )?.toISOString() ?? null,
+      }
+    : null;
+
+  const firstWaiting = categoryQueues
+    .filter((q) => q.status === status_antrean.MENUNGGU)
+    .sort((left, right) => {
+      const leftRecall = left.riwayat_pendaftaran?.waktu_panggil_ulang ?? null;
+      const rightRecall = right.riwayat_pendaftaran?.waktu_panggil_ulang ?? null;
+      if (leftRecall && !rightRecall) return -1;
+      if (!leftRecall && rightRecall) return 1;
+      if (leftRecall && rightRecall) {
+        const diff = leftRecall.getTime() - rightRecall.getTime();
+        if (diff !== 0) return diff;
+      }
+      const leftTime = left.riwayat_pendaftaran?.waktu_daftar?.getTime() ?? 0;
+      const rightTime = right.riwayat_pendaftaran?.waktu_daftar?.getTime() ?? 0;
+      if (leftTime !== rightTime) return leftTime - rightTime;
+      return left.nomor_antrean - right.nomor_antrean;
+    })[0];
+
+  const pratinjauMenunggu: KlusterWaitingPreview | null = firstWaiting
+    ? {
+        queueId: firstWaiting.id,
+        nomorAntrean: formatQueueNumber(category, firstWaiting.nomor_antrean),
+        namaWarga: firstWaiting.riwayat_pendaftaran?.master_warga?.nama ?? "Warga",
+        sasaranIndividu: firstWaiting.riwayat_pendaftaran?.sasaran_saat_daftar ?? "-",
+        waktuDaftar: firstWaiting.riwayat_pendaftaran?.waktu_daftar?.toISOString() ?? null,
+      }
+    : null;
+
+  const waktuLayanan: KlusterQueueServiceTimes = {
+    rataRataTungguMenit: waitSamples > 0 ? roundToOneDecimal(totalWaitMin / waitSamples) : null,
+    jumlahSampelTunggu: waitSamples,
+    rataRataDurasiSkriningMenit:
+      durationSamples > 0 ? roundToOneDecimal(totalDurationMin / durationSamples) : null,
+    jumlahSampelDurasi: durationSamples,
+  };
+
+  // Agregasi daftar tindak lanjut unik per warga_id dengan label sumber eksplisit
+  const followUpMap = new Map<
+    number,
+    {
+      wargaId: number;
+      nomorAntrean: string;
+      namaWarga: string;
+      sasaranIndividu: string;
+      rujukManual: boolean;
+      rujukOtomatis: boolean;
+      tbcPositif: boolean;
+      forms: Set<string>;
+    }
+  >();
+
+  const rujukManualSet = new Set<number>();
+  const rujukOtomatisSet = new Set<number>();
+  const tbcPositifSet = new Set<number>();
+
+  for (const row of screeningRows) {
+    const parsed = parsePayloadObject(row.payload_jawaban);
+    const isManual = parsed?.rujuk === "Ya";
+    const isOtomatis = row.kesimpulan_rujukan === true;
+    const isTbc = row.indikator_tbc_positif === true;
+
+    if (isManual) rujukManualSet.add(row.warga_id);
+    if (isOtomatis) rujukOtomatisSet.add(row.warga_id);
+    if (isTbc) tbcPositifSet.add(row.warga_id);
+
+    if (!isManual && !isOtomatis && !isTbc) continue;
+
+    let entry = followUpMap.get(row.warga_id);
+    if (!entry) {
+      entry = {
+        wargaId: row.warga_id,
+        nomorAntrean: row.riwayat_pendaftaran?.nomor_antrean ?? "-",
+        namaWarga: row.master_warga?.nama ?? "Warga",
+        sasaranIndividu: row.riwayat_pendaftaran?.sasaran_saat_daftar ?? "-",
+        rujukManual: false,
+        rujukOtomatis: false,
+        tbcPositif: false,
+        forms: new Set<string>(),
+      };
+      followUpMap.set(row.warga_id, entry);
+    }
+
+    if (isManual) entry.rujukManual = true;
+    if (isOtomatis) entry.rujukOtomatis = true;
+    if (isTbc) entry.tbcPositif = true;
+    entry.forms.add(shortenFormLabel(row.kategori_form_skrining));
+  }
+
+  const allFollowUps: KlusterFollowUpItem[] = Array.from(followUpMap.values())
+    .map((item) => {
+      let sumberRujukan: KlusterFollowUpSource | null = null;
+      if (item.rujukManual && item.rujukOtomatis) sumberRujukan = "KEDUANYA";
+      else if (item.rujukManual) sumberRujukan = "MANUAL";
+      else if (item.rujukOtomatis) sumberRujukan = "OTOMATIS";
+
+      return {
+        wargaId: item.wargaId,
+        nomorAntrean: item.nomorAntrean,
+        namaWarga: item.namaWarga,
+        sasaranIndividu: item.sasaranIndividu,
+        rujukManual: item.rujukManual,
+        rujukOtomatis: item.rujukOtomatis,
+        tbcPositif: item.tbcPositif,
+        sumberRujukan,
+        formTerkait: Array.from(item.forms),
+      };
+    })
+    .sort((a, b) => {
+      const rank = (item: KlusterFollowUpItem): number => {
+        if (item.tbcPositif && (item.rujukManual || item.rujukOtomatis)) return 0;
+        if (item.tbcPositif) return 1;
+        if (item.sumberRujukan === "KEDUANYA") return 2;
+        if (item.sumberRujukan === "MANUAL") return 3;
+        return 4;
+      };
+      const rDiff = rank(a) - rank(b);
+      if (rDiff !== 0) return rDiff;
+      return a.nomorAntrean.localeCompare(b.nomorAntrean, "id-ID", { numeric: true });
+    });
+
+  const sebaranRwHariIni: KlusterRwSummaryItem[] = Array.from(rwMap.entries())
+    .map(([rw, total]) => ({ rw, total }))
+    .sort((a, b) => a.rw.localeCompare(b.rw, "id-ID", { numeric: true }));
+
+  return {
+    sesiAktif,
+    pratinjauMenunggu,
+    distribusiStatus: {
+      menunggu,
+      dipanggilAtauDiperiksa,
+      selesai,
+      dilewati,
+    },
+    waktuLayanan,
+    daftarTindakLanjut: allFollowUps.slice(0, FOLLOW_UP_LIMIT),
+    totalTindakLanjut: allFollowUps.length,
+    totalRujukManual: rujukManualSet.size,
+    totalRujukOtomatis: rujukOtomatisSet.size,
+    totalTbcPositif: tbcPositifSet.size,
+    sebaranRwHariIni,
+  };
+}
+
+function buildKlusterDuaInsights(
+  screeningRows: TodayScreeningRow[],
+  pengingatKesehatanJiwa: KlusterDuaInsights["pengingatKesehatanJiwa"],
+): KlusterDuaInsights {
+  const ibuHamilKek = new Set<number>();
+  const ibuHamilKurvaBbTidakSesuai = new Set<number>();
+  const ibuHamilKurvaTdTidakSesuai = new Set<number>();
+  const balitaBbUsiaBermasalah = new Set<number>();
+  const balitaBbPbTbBermasalah = new Set<number>();
+  const anakRemajaAnemia = new Set<number>();
+  const anakRemajaImtTidakNormal = new Set<number>();
+
+  const bayiBalitaAprasDiperiksa = new Set<number>();
+  const imunisasi = new Set<number>();
+  const vitaminA = new Set<number>();
+  const obatCacing = new Set<number>();
+  const mtPanganLokal = new Set<number>();
+  const asiEksklusif = new Set<number>();
+
+  const ibuHamilDiperiksa = new Set<number>();
+  const bumilDapatTtd = new Set<number>();
+  const bumilKonsumsiTtdSetiapHari = new Set<number>();
+  const bumilDapatPmt = new Set<number>();
+  const bumilKonsumsiPmtSetiapHari = new Set<number>();
+
+  const ibuNifasMenyusuiDiperiksa = new Set<number>();
+  const kbPascaPersalinan = new Set<number>();
+
+  for (const row of screeningRows) {
+    const p = parsePayloadObject(row.payload_jawaban);
+    const form = row.kategori_form_skrining;
+
+    if (form === "Form Ibu Hamil") {
+      ibuHamilDiperiksa.add(row.warga_id);
+      if (!p) continue;
+      if (p.kek === "< 23.5 cm") ibuHamilKek.add(row.warga_id);
+      if (p.sesuai_kurva_bb === "Tidak") ibuHamilKurvaBbTidakSesuai.add(row.warga_id);
+      if (p.sesuai_kurva_sistole_diastole === "Tidak") ibuHamilKurvaTdTidakSesuai.add(row.warga_id);
+      if (p.ibu_hamil_mendapatkan_ttd === "Ya") bumilDapatTtd.add(row.warga_id);
+      if (p.ibu_hamil_konsumsi_ttd === "Setiap Hari") bumilKonsumsiTtdSetiapHari.add(row.warga_id);
+      if (p.ibu_hamil_mendapatkan_pmt === "Ya") bumilDapatPmt.add(row.warga_id);
+      if (p.ibu_hamil_konsumsi_pmt === "Setiap Hari") bumilKonsumsiPmtSetiapHari.add(row.warga_id);
+    } else if (form === "Form Bayi/Balita/Apras") {
+      bayiBalitaAprasDiperiksa.add(row.warga_id);
+      if (!p) continue;
+      if (typeof p.kesimpulan_bb_usia === "string" && BALITA_BB_USIA_BERMASALAH.has(p.kesimpulan_bb_usia)) {
+        balitaBbUsiaBermasalah.add(row.warga_id);
+      }
+      if (typeof p.kesimpulan_bb_pb_tb === "string" && BALITA_BB_PB_TB_BERMASALAH.has(p.kesimpulan_bb_pb_tb)) {
+        balitaBbPbTbBermasalah.add(row.warga_id);
+      }
+      if (p.imunisasi === "Ya") imunisasi.add(row.warga_id);
+      if (p.vitamin_a === "Ya") vitaminA.add(row.warga_id);
+      if (p.obat_cacing === "Ya") obatCacing.add(row.warga_id);
+      if (p.mt_pangan_lokal === "Ya") mtPanganLokal.add(row.warga_id);
+      if (p.asi_eksklusif === "Ya") asiEksklusif.add(row.warga_id);
+    } else if (form === "Form Anak/Remaja") {
+      if (!p) continue;
+      if (p.anemia === "Ya") anakRemajaAnemia.add(row.warga_id);
+      const imtLabel =
+        typeof p.klasifikasi_imt === "string"
+          ? p.klasifikasi_imt
+          : typeof p.imt_klasifikasi === "string"
+            ? p.imt_klasifikasi
+            : null;
+      if (imtLabel && imtLabel.trim() !== "" && imtLabel !== "Normal (N)") {
+        anakRemajaImtTidakNormal.add(row.warga_id);
+      }
+    } else if (form === "Form Ibu Nifas/Menyusui") {
+      ibuNifasMenyusuiDiperiksa.add(row.warga_id);
+      if (!p) continue;
+      if (p.kb_pasca_persalinan === "Ya") kbPascaPersalinan.add(row.warga_id);
+    }
+  }
+
+  return {
+    risikoGiziKia: {
+      ibuHamilKek: ibuHamilKek.size,
+      ibuHamilKurvaBbTidakSesuai: ibuHamilKurvaBbTidakSesuai.size,
+      ibuHamilKurvaTdTidakSesuai: ibuHamilKurvaTdTidakSesuai.size,
+      balitaBbUsiaBermasalah: balitaBbUsiaBermasalah.size,
+      balitaBbPbTbBermasalah: balitaBbPbTbBermasalah.size,
+      anakRemajaAnemia: anakRemajaAnemia.size,
+      anakRemajaImtTidakNormal: anakRemajaImtTidakNormal.size,
+    },
+    cakupanLayanan: {
+      bayiBalitaAprasDiperiksa: bayiBalitaAprasDiperiksa.size,
+      imunisasi: imunisasi.size,
+      vitaminA: vitaminA.size,
+      obatCacing: obatCacing.size,
+      mtPanganLokal: mtPanganLokal.size,
+      asiEksklusif: asiEksklusif.size,
+      ibuHamilDiperiksa: ibuHamilDiperiksa.size,
+      bumilDapatTtd: bumilDapatTtd.size,
+      bumilKonsumsiTtdSetiapHari: bumilKonsumsiTtdSetiapHari.size,
+      bumilDapatPmt: bumilDapatPmt.size,
+      bumilKonsumsiPmtSetiapHari: bumilKonsumsiPmtSetiapHari.size,
+      ibuNifasMenyusuiDiperiksa: ibuNifasMenyusuiDiperiksa.size,
+      kbPascaPersalinan: kbPascaPersalinan.size,
+    },
+    pengingatKesehatanJiwa,
+  };
+}
+
+function buildKlusterTigaInsights(
+  todayK3Queues: TodayClusterQueueRow[],
+  screeningRows: TodayScreeningRow[],
+  aturanAktif: AturanStatusUsiaItem[],
+): KlusterTigaInsights {
+  const ambang = getAmbangUsia(aturanAktif);
+
+  const totalWargaHadir = new Set<number>();
+  const totalDewasaEligibleHadir = new Set<number>();
+  const totalLansiaEligibleHadir = new Set<number>();
+
+  for (const q of todayK3Queues) {
+    const rp = q.riwayat_pendaftaran;
+    if (!rp) continue;
+    totalWargaHadir.add(rp.warga_id);
+
+    const mw = rp.master_warga;
+    if (mw) {
+      const jkLabel = mw.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : "Laki-laki";
+      const derived = hitungDerivedWarga(
+        mw.tanggal_lahir,
+        mw.tanggal_meninggal,
+        mapStatusMedisLabel(mw.status_medis),
+        jkLabel,
+        aturanAktif,
+      );
+      if (derived.usia >= ambang.dewasaMinTahun) {
+        totalDewasaEligibleHadir.add(rp.warga_id);
+      }
+      if (derived.usia >= ambang.lansiaMinTahun) {
+        totalLansiaEligibleHadir.add(rp.warga_id);
+      }
+    } else if (rp.sasaran_saat_daftar === "Lansia") {
+      totalDewasaEligibleHadir.add(rp.warga_id);
+      totalLansiaEligibleHadir.add(rp.warga_id);
+    } else if (rp.sasaran_saat_daftar === "Dewasa") {
+      totalDewasaEligibleHadir.add(rp.warga_id);
+    }
+  }
+
+  const dewasaLansiaTerisi = new Set<number>();
+  const kesehatanJiwaTerisi = new Set<number>();
+  const skilasTerisi = new Set<number>();
+  const aksTerisi = new Set<number>();
+
+  const tekananDarahTinggi = new Set<number>();
+  const gulaDarahTinggi = new Set<number>();
+  const imtTidakNormal = new Set<number>();
+  const imtObesitas = new Set<number>();
+  const skorPumaLebihDari6 = new Set<number>();
+
+  const aksByWarga = new Map<
+    number,
+    { tingkat: string | null; wajibRujuk: boolean }
+  >();
+
+  const skilasAdaRisiko = new Set<number>();
+  const skilasLilaKurang21 = new Set<number>();
+  const skilasGangguanDengar = new Set<number>();
+
+  const kjPerluTindakLanjut = new Set<number>();
+  const kjPikiranMengakhiriHidup = new Set<number>();
+
+  for (const row of screeningRows) {
+    const p = parsePayloadObject(row.payload_jawaban);
+    const form = row.kategori_form_skrining;
+
+    if (form === "Form Dewasa/Lansia") {
+      dewasaLansiaTerisi.add(row.warga_id);
+      if (!p) continue;
+      if (p.tekanan_darah === "Tinggi (T)") tekananDarahTinggi.add(row.warga_id);
+      if (p.gula_darah === "Tinggi (T)") gulaDarahTinggi.add(row.warga_id);
+      const imtLabel =
+        typeof p.imt_klasifikasi === "string"
+          ? p.imt_klasifikasi
+          : typeof p.klasifikasi_imt === "string"
+            ? p.klasifikasi_imt
+            : null;
+      if (imtLabel && imtLabel.trim() !== "" && imtLabel !== "Normal (N)") {
+        imtTidakNormal.add(row.warga_id);
+      }
+      if (imtLabel === "Obesitas (O)") {
+        imtObesitas.add(row.warga_id);
+      }
+      const skorPumaRaw = p.skor_puma;
+      const skorPuma =
+        typeof skorPumaRaw === "number"
+          ? skorPumaRaw
+          : typeof skorPumaRaw === "string" && skorPumaRaw.trim() !== ""
+            ? Number(skorPumaRaw)
+            : NaN;
+      if ((Number.isFinite(skorPuma) && skorPuma > 6) || p.puma_kategori === ">6") {
+        skorPumaLebihDari6.add(row.warga_id);
+      }
+    } else if (form === "Form AKS") {
+      aksTerisi.add(row.warga_id);
+      if (!p) {
+        if (!aksByWarga.has(row.warga_id)) {
+          aksByWarga.set(row.warga_id, { tingkat: null, wajibRujuk: false });
+        }
+        continue;
+      }
+      const computedTotal = hitungTotalSkorAks(p);
+      const rawTotal = typeof p.total_skor === "number" ? p.total_skor : null;
+      const effectiveTotal = computedTotal ?? rawTotal;
+      const tingkat =
+        typeof p.tingkat_ketergantungan === "string" && p.tingkat_ketergantungan.trim() !== ""
+          ? p.tingkat_ketergantungan
+          : hitungTingkatKetergantunganAks(effectiveTotal);
+      const wajibRujuk =
+        evaluasiIndikatorSection2Aks(p) || (effectiveTotal !== null && effectiveTotal < 20);
+      aksByWarga.set(row.warga_id, { tingkat, wajibRujuk });
+    } else if (form === "Form SKILAS") {
+      skilasTerisi.add(row.warga_id);
+      if (!p) continue;
+      if (evaluasiIndikatorSection2Skilas(p)) {
+        skilasAdaRisiko.add(row.warga_id);
+      }
+      if (p.lila_kurang_21cm === "Ya") {
+        skilasLilaKurang21.add(row.warga_id);
+      }
+      if (p.gangguan_pendengaran_tes_bisik === "Ya") {
+        skilasGangguanDengar.add(row.warga_id);
+      }
+    } else if (form === "Form Kesehatan Jiwa") {
+      kesehatanJiwaTerisi.add(row.warga_id);
+      if (!p) continue;
+      const evaluasi = evaluasiKesimpulanRujukanKesehatanJiwa(p);
+      if (evaluasi.kesimpulanRujukan) {
+        kjPerluTindakLanjut.add(row.warga_id);
+      }
+      const answers =
+        p.jawaban_pertanyaan && typeof p.jawaban_pertanyaan === "object"
+          ? (p.jawaban_pertanyaan as Record<string, unknown>)
+          : p;
+      const q15 = answers.q15;
+      if (q15 === 1 || q15 === "1" || q15 === true) {
+        kjPikiranMengakhiriHidup.add(row.warga_id);
+      }
+    }
+  }
+
+  let aksMandiri = 0;
+  let aksRingan = 0;
+  let aksSedang = 0;
+  let aksBerat = 0;
+  let aksTotalKetergantungan = 0;
+  let aksWajibRujuk = 0;
+
+  for (const item of aksByWarga.values()) {
+    if (item.wajibRujuk) aksWajibRujuk += 1;
+    const t = item.tingkat ?? "";
+    if (t.startsWith("Mandiri")) aksMandiri += 1;
+    else if (t.startsWith("Ringan")) aksRingan += 1;
+    else if (t.startsWith("Sedang")) aksSedang += 1;
+    else if (t.startsWith("Berat")) aksBerat += 1;
+    else if (t.startsWith("Total")) aksTotalKetergantungan += 1;
+  }
+
+  return {
+    cakupanForm: {
+      totalWargaHadir: totalWargaHadir.size,
+      totalDewasaEligibleHadir: totalDewasaEligibleHadir.size,
+      totalLansiaEligibleHadir: totalLansiaEligibleHadir.size,
+      dewasaLansiaTerisi: dewasaLansiaTerisi.size,
+      kesehatanJiwaTerisi: kesehatanJiwaTerisi.size,
+      skilasTerisi: skilasTerisi.size,
+      aksTerisi: aksTerisi.size,
+    },
+    faktorRisikoPtm: {
+      tekananDarahTinggi: tekananDarahTinggi.size,
+      gulaDarahTinggi: gulaDarahTinggi.size,
+      imtTidakNormal: imtTidakNormal.size,
+      imtObesitas: imtObesitas.size,
+      skorPumaLebihDari6: skorPumaLebihDari6.size,
+    },
+    fungsiLansia: {
+      aksTotal: aksTerisi.size,
+      aksMandiri,
+      aksRingan,
+      aksSedang,
+      aksBerat,
+      aksTotalKetergantungan,
+      aksWajibRujuk,
+      skilasTotal: skilasTerisi.size,
+      skilasAdaRisiko: skilasAdaRisiko.size,
+      skilasLilaKurang21: skilasLilaKurang21.size,
+      skilasGangguanDengar: skilasGangguanDengar.size,
+    },
+    kesehatanJiwa: {
+      sudahSkriningHariIni: kesehatanJiwaTerisi.size,
+      perluTindakLanjut: kjPerluTindakLanjut.size,
+      pikiranMengakhiriHidup: kjPikiranMengakhiriHidup.size,
+    },
+  };
+}
+
 export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueDashboardSynchronizationSnapshot> {
   const snapshot = await getQueueSynchronizationSnapshotInTransaction(prisma);
   const operationalDate = getOperationalDate();
@@ -603,6 +1252,8 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     selesaiK3,
     hasilSkriningK2,
     hasilSkriningK3,
+    todayQueues,
+    aturanAktif,
   ] = await Promise.all([
     prisma.event_sinkronisasi_antrean.findMany({
       where: {
@@ -659,7 +1310,7 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     prisma.antrean.count({
       where: { tanggal_operasional: operationalDate, kategori: kategori_pelayanan_skrining.KLUSTER_3, status: status_antrean.SELESAI },
     }),
-    // Kluster 2 Stat Cards: Hasil skrining K2 hari ini (§3.2, §3.3)
+    // Kluster 2 Stat Cards & Insights: Hasil skrining K2 hari ini (§3.2, §3.3)
     prisma.hasil_skrining.findMany({
       where: {
         tanggal_kunjungan: operationalDate,
@@ -669,12 +1320,24 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
       },
       select: {
         warga_id: true,
+        kategori_form_skrining: true,
         kesimpulan_rujukan: true,
         indikator_tbc_positif: true,
         payload_jawaban: true,
+        riwayat_pendaftaran: {
+          select: {
+            nomor_antrean: true,
+            sasaran_saat_daftar: true,
+          },
+        },
+        master_warga: {
+          select: {
+            nama: true,
+          },
+        },
       },
     }),
-    // Kluster 3 Stat Cards: Hasil skrining K3 hari ini (§3.2, §3.3, §3.4)
+    // Kluster 3 Stat Cards & Insights: Hasil skrining K3 hari ini (§3.2, §3.3, §3.4)
     prisma.hasil_skrining.findMany({
       where: {
         tanggal_kunjungan: operationalDate,
@@ -684,11 +1347,57 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
       },
       select: {
         warga_id: true,
+        kategori_form_skrining: true,
         kesimpulan_rujukan: true,
         indikator_tbc_positif: true,
         payload_jawaban: true,
+        riwayat_pendaftaran: {
+          select: {
+            nomor_antrean: true,
+            sasaran_saat_daftar: true,
+          },
+        },
+        master_warga: {
+          select: {
+            nama: true,
+          },
+        },
       },
     }),
+    // Snapshot antrean hari ini untuk sesi aktif, distribusi status, waktu layanan, sebaran RW, dan eligibility K2/K3
+    prisma.antrean.findMany({
+      where: { tanggal_operasional: operationalDate },
+      select: {
+        id: true,
+        kategori: true,
+        nomor_antrean: true,
+        status: true,
+        dipanggil_pada: true,
+        versi_sinkronisasi: true,
+        riwayat_pendaftaran: {
+          select: {
+            warga_id: true,
+            rt_rw_saat_daftar: true,
+            nomor_antrean: true,
+            sasaran_saat_daftar: true,
+            waktu_daftar: true,
+            waktu_dipanggil: true,
+            waktu_selesai: true,
+            waktu_panggil_ulang: true,
+            master_warga: {
+              select: {
+                nama: true,
+                jenis_kelamin: true,
+                tanggal_lahir: true,
+                tanggal_meninggal: true,
+                status_medis: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    getAturanStatusUsiaAktif(),
   ]);
 
   const statCards: QueueOperationalStatCards = {
@@ -729,17 +1438,8 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
   const trendAntrean = await getQueueTrendDataInTransaction(prisma, operationalDate);
 
   const isSkriningDirujuk = (payload: unknown): boolean => {
-    if (!payload) return false;
-    let parsed: unknown = payload;
-    if (typeof payload === "string") {
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        return false;
-      }
-    }
-    if (!parsed || typeof parsed !== "object") return false;
-    return (parsed as Record<string, unknown>).rujuk === "Ya";
+    const parsed = parsePayloadObject(payload);
+    return parsed?.rujuk === "Ya";
   };
 
   const sasaranWajibDirujukSet = new Set<number>();
@@ -778,6 +1478,74 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     skriningTbcPositif: skriningTbcPositifK3Set.size,
   };
 
+  // Pengingat Skrining Bersama K2: Ibu Hamil / Ibu Nifas / Ibu Menyusui yang hadir hari ini
+  // dan eligible Form Kesehatan Jiwa namun belum memiliki catatan di tahun berjalan.
+  const todayK2Queues = todayQueues.filter(
+    (q) => q.kategori === kategori_pelayanan_skrining.KLUSTER_2,
+  );
+  const todayK3Queues = todayQueues.filter(
+    (q) => q.kategori === kategori_pelayanan_skrining.KLUSTER_3,
+  );
+
+  const eligibleSharedK2WargaSet = new Set<number>();
+  for (const q of todayK2Queues) {
+    const rp = q.riwayat_pendaftaran;
+    const mw = rp?.master_warga;
+    if (!rp || !mw) continue;
+    const sasaran = rp.sasaran_saat_daftar as SasaranIndividu;
+    const jkLabel = mw.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : "Laki-laki";
+    const derived = hitungDerivedWarga(
+      mw.tanggal_lahir,
+      mw.tanggal_meninggal,
+      mapStatusMedisLabel(mw.status_medis),
+      jkLabel,
+      aturanAktif,
+    );
+    if (isEligibleSharedFormKesehatanJiwa(sasaran, derived.usia, true, aturanAktif)) {
+      eligibleSharedK2WargaSet.add(rp.warga_id);
+    }
+  }
+
+  let sudahSkriningKjTahunIni = 0;
+  if (eligibleSharedK2WargaSet.size > 0) {
+    const year = operationalDate.getUTCFullYear();
+    const startOfYear = new Date(Date.UTC(year, 0, 1));
+    const endOfYear = new Date(Date.UTC(year, 11, 31));
+    const existingKjRows = await prisma.hasil_skrining.findMany({
+      where: {
+        warga_id: { in: Array.from(eligibleSharedK2WargaSet) },
+        kategori_form_skrining: "Form Kesehatan Jiwa",
+        tanggal_kunjungan: {
+          gte: startOfYear,
+          lte: endOfYear,
+        },
+      },
+      select: { warga_id: true },
+    });
+    const completedSet = new Set<number>(existingKjRows.map((r) => r.warga_id));
+    sudahSkriningKjTahunIni = completedSet.size;
+  }
+
+  const totalEligibleHadir = eligibleSharedK2WargaSet.size;
+  const pengingatKesehatanJiwa = {
+    totalEligibleHadir,
+    sudahSkriningTahunIni: sudahSkriningKjTahunIni,
+    belumSkriningTahunIni: Math.max(0, totalEligibleHadir - sudahSkriningKjTahunIni),
+  };
+
+  const kluster2Operational = buildClusterOperationalSummary(
+    "KLUSTER_2",
+    todayQueues,
+    hasilSkriningK2,
+  );
+  const kluster3Operational = buildClusterOperationalSummary(
+    "KLUSTER_3",
+    todayQueues,
+    hasilSkriningK3,
+  );
+  const kluster2Insights = buildKlusterDuaInsights(hasilSkriningK2, pengingatKesehatanJiwa);
+  const kluster3Insights = buildKlusterTigaInsights(todayK3Queues, hasilSkriningK3, aturanAktif);
+
   return {
     ...snapshot,
     latestCall: callSignal,
@@ -786,6 +1554,10 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     trendAntrean,
     kluster2StatCards,
     kluster3StatCards,
+    kluster2Operational,
+    kluster3Operational,
+    kluster2Insights,
+    kluster3Insights,
   };
 }
 

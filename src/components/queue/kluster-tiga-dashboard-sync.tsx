@@ -5,9 +5,13 @@ import { X } from "lucide-react";
 
 import { MenuPage } from "@/components/menu-page";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
-import { CollapsibleStatSection } from "./collapsible-stat-section";
 import { KlusterTigaStatCards } from "./kluster-tiga-stat-cards";
-import { QueueDeskPanel } from "./queue-desk-panel";
+import {
+  KlusterActiveAndStatusCard,
+  KlusterFollowUpCard,
+  KlusterTrendChartCard,
+} from "./kluster-dashboard-cards";
+import { KlusterTigaInsightsCard } from "./kluster-tiga-insights";
 import { useClusterDeskSync } from "./cluster-desk-provider";
 
 function clearNotificationQueryParam() {
@@ -30,7 +34,6 @@ export function KlusterTigaDashboardSync({
 }: Readonly<{
   pesanNotifikasi?: string;
 }> = {}) {
-  const [manualSyncTrigger, setManualSyncTrigger] = useState(0);
   const [activeNotification, setActiveNotification] = useState<string | undefined>(pesanNotifikasi);
 
   useEffect(() => {
@@ -61,11 +64,6 @@ export function KlusterTigaDashboardSync({
     lastSyncTime: undefined,
   };
 
-  const handleManualRefresh = useCallback(() => {
-    refresh();
-    setManualSyncTrigger((prev) => prev + 1);
-  }, [refresh]);
-
   const connectionText = !isOnline
     ? "Terputus — akan menyinkronkan ulang ketika jaringan kembali."
     : isReconnecting
@@ -79,8 +77,10 @@ export function KlusterTigaDashboardSync({
     isOnline,
     isReconnecting,
     lastSyncTime,
-    onRefresh: handleManualRefresh,
+    onRefresh: refresh,
   });
+
+  const isInitialLoading = !data && isLoading;
 
   return (
     <MenuPage title="Dashboard">
@@ -109,13 +109,42 @@ export function KlusterTigaDashboardSync({
           </div>
         ) : null}
 
-        {/* ─── 4 STAT CARD DASHBOARD MEJA KLUSTER 3 (§3) ─── */}
-        <CollapsibleStatSection>
-          <KlusterTigaStatCards statCards={data?.kluster3StatCards} isLoading={!data && isLoading} />
-        </CollapsibleStatSection>
+        {/* ─── BARIS 1: 4 STAT CARD DASHBOARD MEJA KLUSTER 3 ─── */}
+        <KlusterTigaStatCards statCards={data?.kluster3StatCards} isLoading={isInitialLoading} />
 
-        {/* ─── CARD VIEW ANTREAN HARI INI DI BAWAH STAT CARD (§4) ─── */}
-        <QueueDeskPanel category="KLUSTER_3" syncVersion={data?.version} manualSyncTrigger={manualSyncTrigger} />
+        {/* ─── BARIS 2: SESI AKTIF / STATUS ANTREAN & DAFTAR TINDAK LANJUT ─── */}
+        <section
+          aria-label="Status operasional dan tindak lanjut Kluster 3"
+          className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+        >
+          <KlusterActiveAndStatusCard
+            category="KLUSTER_3"
+            operational={data?.kluster3Operational}
+            isLoading={isInitialLoading}
+          />
+          <KlusterFollowUpCard
+            category="KLUSTER_3"
+            operational={data?.kluster3Operational}
+            isLoading={isInitialLoading}
+          />
+        </section>
+
+        {/* ─── BARIS 3: TREN KUNJUNGAN & RINGKASAN KLINIS K3 ─── */}
+        <section
+          aria-label="Tren kunjungan dan ringkasan klinis Kluster 3"
+          className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+        >
+          <KlusterTrendChartCard
+            category="KLUSTER_3"
+            trendData={data?.trendAntrean}
+            sebaranRwHariIni={data?.kluster3Operational?.sebaranRwHariIni}
+            isLoading={isInitialLoading}
+          />
+          <KlusterTigaInsightsCard
+            insights={data?.kluster3Insights}
+            isLoading={isInitialLoading}
+          />
+        </section>
       </div>
     </MenuPage>
   );

@@ -75,7 +75,7 @@ test("Dashboard Sync UI Refactoring Test Suite", async (t) => {
     assert.ok(markupWithSuffix.includes('id="btn-manual-sync-bidan"'), "Tombol sync Bidan memiliki id yang sesuai");
   });
 
-  await t.test("2. MenuPage hides page-title with sr-only, removes space-y-6 ghost gap, and keeps empty:hidden portal", () => {
+  await t.test("2. MenuPage hides page-title with sr-only and removes space-y-6 ghost gap and toggle portal", () => {
     const markup = renderToStaticMarkup(
       React.createElement(
         MenuPage,
@@ -91,8 +91,8 @@ test("Dashboard Sync UI Refactoring Test Suite", async (t) => {
     assert.ok(markup.includes("Dashboard"), "Teks judul Dashboard tetap tersedia untuk screen reader");
     assert.ok(!markup.includes("space-y-6"), "MenuPage tidak boleh memakai space-y-6 yang menghasilkan celah kosong");
     assert.ok(
-      markup.includes('id="dashboard-header-toggle-portal"') && markup.includes("empty:hidden"),
-      "Slot portal toggle dashboard wajib memiliki empty:hidden agar tidak menyisakan baris kosong"
+      !markup.includes("dashboard-header-toggle-portal"),
+      "MenuPage tidak boleh lagi memuat slot portal toggle dashboard"
     );
     assert.ok(!markup.includes("btn-manual-sync"), "Kontrol sinkronisasi tidak boleh lagi dirender di body MenuPage");
   });

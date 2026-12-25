@@ -121,12 +121,148 @@ export interface KlusterTigaStatCards {
   skriningTbcPositif: number;
 }
 
+export interface KlusterQueueStatusDistribution {
+  menunggu: number;
+  dipanggilAtauDiperiksa: number;
+  selesai: number;
+  dilewati: number;
+}
+
+export interface KlusterQueueServiceTimes {
+  rataRataTungguMenit: number | null;
+  jumlahSampelTunggu: number;
+  rataRataDurasiSkriningMenit: number | null;
+  jumlahSampelDurasi: number;
+}
+
+export interface KlusterActiveSessionInfo {
+  queueId: string;
+  nomorAntrean: string;
+  namaWarga: string;
+  sasaranIndividu: string;
+  status: "DIPANGGIL" | "SEDANG_DIPERIKSA";
+  waktuDipanggil: string | null;
+}
+
+export interface KlusterWaitingPreview {
+  queueId: string;
+  nomorAntrean: string;
+  namaWarga: string;
+  sasaranIndividu: string;
+  waktuDaftar: string | null;
+}
+
+export type KlusterFollowUpSource = "MANUAL" | "OTOMATIS" | "KEDUANYA";
+
+export interface KlusterFollowUpItem {
+  wargaId: number;
+  nomorAntrean: string;
+  namaWarga: string;
+  sasaranIndividu: string;
+  rujukManual: boolean;
+  rujukOtomatis: boolean;
+  tbcPositif: boolean;
+  sumberRujukan: KlusterFollowUpSource | null;
+  formTerkait: string[];
+}
+
+export interface KlusterRwSummaryItem {
+  rw: string;
+  total: number;
+}
+
+export interface KlusterOperationalSummary {
+  sesiAktif: KlusterActiveSessionInfo | null;
+  pratinjauMenunggu: KlusterWaitingPreview | null;
+  distribusiStatus: KlusterQueueStatusDistribution;
+  waktuLayanan: KlusterQueueServiceTimes;
+  daftarTindakLanjut: KlusterFollowUpItem[];
+  totalTindakLanjut: number;
+  totalRujukManual: number;
+  totalRujukOtomatis: number;
+  totalTbcPositif: number;
+  sebaranRwHariIni: KlusterRwSummaryItem[];
+}
+
+export interface KlusterDuaInsights {
+  risikoGiziKia: {
+    ibuHamilKek: number;
+    ibuHamilKurvaBbTidakSesuai: number;
+    ibuHamilKurvaTdTidakSesuai: number;
+    balitaBbUsiaBermasalah: number;
+    balitaBbPbTbBermasalah: number;
+    anakRemajaAnemia: number;
+    anakRemajaImtTidakNormal: number;
+  };
+  cakupanLayanan: {
+    bayiBalitaAprasDiperiksa: number;
+    imunisasi: number;
+    vitaminA: number;
+    obatCacing: number;
+    mtPanganLokal: number;
+    asiEksklusif: number;
+    ibuHamilDiperiksa: number;
+    bumilDapatTtd: number;
+    bumilKonsumsiTtdSetiapHari: number;
+    bumilDapatPmt: number;
+    bumilKonsumsiPmtSetiapHari: number;
+    ibuNifasMenyusuiDiperiksa: number;
+    kbPascaPersalinan: number;
+  };
+  pengingatKesehatanJiwa: {
+    totalEligibleHadir: number;
+    sudahSkriningTahunIni: number;
+    belumSkriningTahunIni: number;
+  };
+}
+
+export interface KlusterTigaInsights {
+  cakupanForm: {
+    totalWargaHadir: number;
+    totalDewasaEligibleHadir: number;
+    totalLansiaEligibleHadir: number;
+    dewasaLansiaTerisi: number;
+    kesehatanJiwaTerisi: number;
+    skilasTerisi: number;
+    aksTerisi: number;
+  };
+  faktorRisikoPtm: {
+    tekananDarahTinggi: number;
+    gulaDarahTinggi: number;
+    imtTidakNormal: number;
+    imtObesitas: number;
+    skorPumaLebihDari6: number;
+  };
+  fungsiLansia: {
+    aksTotal: number;
+    aksMandiri: number;
+    aksRingan: number;
+    aksSedang: number;
+    aksBerat: number;
+    aksTotalKetergantungan: number;
+    aksWajibRujuk: number;
+    skilasTotal: number;
+    skilasAdaRisiko: number;
+    skilasLilaKurang21: number;
+    skilasGangguanDengar: number;
+  };
+  kesehatanJiwa: {
+    sudahSkriningHariIni: number;
+    perluTindakLanjut: number;
+    pikiranMengakhiriHidup: number;
+  };
+}
+
 export interface QueueDashboardSynchronizationSnapshot extends QueueSynchronizationSnapshot {
   latestCall: QueueCallSignal | null;
   statCards?: QueueOperationalStatCards;
   trendAntrean?: QueueTrendData;
   kluster2StatCards?: KlusterDuaStatCards;
   kluster3StatCards?: KlusterTigaStatCards;
+  kluster2Operational?: KlusterOperationalSummary;
+  kluster3Operational?: KlusterOperationalSummary;
+  kluster2Insights?: KlusterDuaInsights;
+  kluster3Insights?: KlusterTigaInsights;
 }
 
 export interface PublicDisplayPairing {

@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { SidebarLayout, type SidebarNavigationItem } from "@/components/sidebar-layout";
 import { ClusterDeskProvider, useActiveQueueId } from "@/components/queue/cluster-desk-provider";
 
-import { LayoutDashboard, ClipboardList, FileSearch, Clock3, Archive } from "lucide-react";
+import { LayoutDashboard, ListOrdered, ClipboardList, FileSearch, Clock3, Archive } from "lucide-react";
 
 /**
  * Inner layout yang membaca `activeQueueId` dari ClusterDeskProvider untuk
@@ -20,6 +20,7 @@ function MejaKluster3LayoutInner({ children }: Readonly<{ children: ReactNode }>
 
   const kluster3Navigation: readonly SidebarNavigationItem[] = [
     { href: "/meja-kluster-3/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/meja-kluster-3/antrean", label: "Antrean", icon: ListOrdered },
     {
       href: activeQueueId
         ? `/meja-kluster-3/form-skrining?antrean=${activeQueueId}`
@@ -27,7 +28,7 @@ function MejaKluster3LayoutInner({ children }: Readonly<{ children: ReactNode }>
       label: "Form Skrining",
       icon: ClipboardList,
       disabled: !activeQueueId && !isFormScreeningPage,
-      disabledTooltip: "Panggil warga terlebih dahulu di Dashboard",
+      disabledTooltip: "Panggil warga terlebih dahulu di menu Antrean",
     },
     {
       href: "/meja-kluster-3/riwayat-skrining/riwayat-hari-ini",

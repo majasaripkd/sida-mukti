@@ -5,7 +5,6 @@ import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
 import { useRegisterHeaderSync } from '@/components/header-sync-provider';
-import { CollapsibleStatSection } from '@/components/queue/collapsible-stat-section';
 import { BidanStatCards } from './bidan-stat-cards';
 import { BidanChartsSection } from './bidan-charts-section';
 
@@ -220,9 +219,7 @@ export function BidanDashboardContainer({
     <MenuPage title="Dashboard">
       <div className="space-y-6 pb-8">
         {/* ─── 2. EMPAT STAT CARD UTAMA (§17.2) ─── */}
-        <CollapsibleStatSection>
-          <BidanStatCards statistik={snapshot.statistik} />
-        </CollapsibleStatSection>
+        <BidanStatCards statistik={snapshot.statistik} />
 
         {/* ─── 3. DUA KARTU GRAFIK UTAMA (§17.3) ─── */}
         <BidanChartsSection

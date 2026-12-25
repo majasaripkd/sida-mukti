@@ -34,7 +34,6 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
     href: "/bidan/master-warga/data-warga",
     label: "Master Warga",
     icon: Users,
-    alwaysNavigateToDefault: true,
     children: [
       {
         href: "/bidan/master-warga/data-warga",

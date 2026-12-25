@@ -212,7 +212,10 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
 
     // Master Warga: 4 submenu, default Data Warga
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/data-warga"'));
-    assert.ok(bidanLayout.includes("alwaysNavigateToDefault: true"));
+    assert.ok(
+      !bidanLayout.includes("alwaysNavigateToDefault: true"),
+      "Master Warga tidak boleh lagi memakai alwaysNavigateToDefault: true agar accordion dapat dibuka/tutup normal"
+    );
     assert.ok(
       !bidanLayout.includes('matchPath: "/bidan/master-warga"'),
       "Master Warga tidak boleh memakai matchPath /bidan/master-warga agar tidak ikut aktif di halaman Pelaporan"

@@ -76,8 +76,8 @@ test("K2 Anak/Remaja: Penyelarasan Pilihan Terkunci (Locked Chips) Riwayat Kelua
 
     // Verifikasi pesan tooltip
     assert.ok(
-      formContent.includes("Diisi pada kunjungan pertama. Tidak dapat diubah."),
-      "Pesan tooltip wajib: 'Diisi pada kunjungan pertama. Tidak dapat diubah.'"
+      formContent.includes("Diisi pada kunjungan pertama. Klik Edit Riwayat untuk mengubah."),
+      "Pesan tooltip wajib: 'Diisi pada kunjungan pertama. Klik Edit Riwayat untuk mengubah.'"
     );
 
     // Verifikasi aksesibilitas role='tooltip'
@@ -134,7 +134,12 @@ test("K2 Anak/Remaja: Penyelarasan Pilihan Terkunci (Locked Chips) Riwayat Kelua
       formContent.includes("function togglePerilakuBerisiko(option: PerilakuBerisikoOption) {\n    if (isLocked) return;"),
       "togglePerilakuBerisiko wajib memiliki guard if (isLocked) return;"
     );
-    console.log("✓ Test 4 Passed: Guard if (isLocked) return; terpasang pada kedua handler toggle.");
+    assert.ok(
+      formContent.includes("editLabel=\"Edit Riwayat\"") &&
+      formContent.includes("saveLabel=\"Simpan Riwayat\""),
+      "Form Anak/Remaja wajib memiliki tombol dinamis Edit Riwayat / Simpan Riwayat"
+    );
+    console.log("✓ Test 4 Passed: Guard if (isLocked) return; dan tombol Edit Riwayat terpasang.");
   });
 
   // ─── Test 5: Pengujian Database Laboratorium (Kunjungan 1 & Kunjungan 2 Terkunci) ────

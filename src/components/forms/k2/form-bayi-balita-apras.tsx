@@ -11,6 +11,16 @@ import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { Badge } from "@/components/ui/badge";
 import { ChoiceChip, ChoiceChipGroup } from "@/components/ui/choice-chip";
 import { cn, formatJenisKelamin, getTodayJakartaDateString } from "@/lib/utils";
+import {
+  RiwayatDataAwalControls,
+  saveRiwayatDataAwalClient,
+  type RiwayatDataAwalFeedback,
+} from "@/components/forms/shared/riwayat-data-awal-controls";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
+import type { QueueCategory } from "@/types/queue";
 
 // ─── Data 1x Manual — BB/TB Lahir ────────────────────────────────────────────
 //
@@ -79,13 +89,13 @@ function LockedNumberField({
   label,
   value,
   suffix,
-}: Readonly<{ label: string; value: number; suffix: string }>) {
+}: Readonly<{ label: string; value: number | null; suffix: string }>) {
   return (
     <label className="grid gap-1.5 text-sm font-semibold text-foreground">
       {label}
       <div className="flex items-center gap-2">
         <Input
-          value={String(value)}
+          value={typeof value === "number" ? String(value) : "—"}
           readOnly
           aria-readonly="true"
           className="h-8 text-xs flex-1 bg-muted text-muted-foreground cursor-not-allowed"
@@ -93,7 +103,7 @@ function LockedNumberField({
         <span className="shrink-0 text-xs text-muted-foreground">{suffix}</span>
       </div>
       <p className="text-[10px] text-muted-foreground italic">
-        Diisi pada kunjungan pertama. Tidak dapat diubah.
+        Diisi pada kunjungan pertama. Klik Edit Data Awal untuk mengubah.
       </p>
     </label>
   );
@@ -136,6 +146,8 @@ function AutoFillLockedField({
 }
 
 export interface FormBayiBalitaAprasProps {
+  queueId?: string;
+  category?: QueueCategory;
   /** Nama warga dari master_warga. */
   nama?: string;
   /** Jenis kelamin warga dari master_warga. */
@@ -192,6 +204,9 @@ export interface FormBayiBalitaAprasProps {
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }
 
 /**
@@ -246,6 +261,8 @@ export function hitungKesimpulanBbKbm(
  * - Jika salah satu atau keduanya non-null (kunjungan ke-2+): read-only.
  */
 export function FormBayiBalitaApras({
+  queueId,
+  category,
   nama = "",
   jenisKelamin = "",
   nik = "",
@@ -262,6 +279,9 @@ export function FormBayiBalitaApras({
   statusPenimbanganSebelumnya,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<FormBayiBalitaAprasProps>) {
   void usia;
 
@@ -309,13 +329,126 @@ export function FormBayiBalitaApras({
     }
   }
 
-  // State input untuk kunjungan pertama (hanya aktif jika belum pernah diisi).
-  const [bbLahirInput, setBbLahirInput] = useState<string>(
-    () => (draftAnswers?.berat_badan_lahir != null ? String(draftAnswers.berat_badan_lahir) : "")
+  // State lokal data awal kelahiran agar UI langsung terbarui setelah koreksi disimpan
+  const [savedBbLahir, setSavedBbLahir] = useState<number | null>(bbLahir);
+  const [savedTbLahir, setSavedTbLahir] = useState<number | null>(tbLahir);
+  const [isEditingDataAwal, setIsEditingDataAwal] = useState(false);
+  const [isSavingDataAwal, setIsSavingDataAwal] = useState(false);
+  const [dataAwalFeedback, setDataAwalFeedback] = useState<RiwayatDataAwalFeedback | null>(null);
+
+  useEffect(() => {
+    if (!isEditingDataAwal) {
+      setSavedBbLahir(bbLahir);
+      setSavedTbLahir(tbLahir);
+    }
+  }, [isEditingDataAwal, bbLahir, tbLahir]);
+
+  useEffect(() => {
+    return () => {
+      onEditStateChange?.("K2_BAYI_BALITA_APRAS_DATA_AWAL", false);
+    };
+  }, [onEditStateChange]);
+
+  const isPersistedDataAwal = savedBbLahir !== null || savedTbLahir !== null;
+
+  // State input untuk kunjungan pertama atau mode koreksi data awal.
+  const [bbLahirInput, setBbLahirInput] = useState<string>(() =>
+    isPersistedDataAwal
+      ? (bbLahir !== null ? String(bbLahir) : "")
+      : (draftAnswers?.berat_badan_lahir != null ? String(draftAnswers.berat_badan_lahir) : ""),
   );
-  const [tbLahirInput, setTbLahirInput] = useState<string>(
-    () => (draftAnswers?.tinggi_badan_lahir != null ? String(draftAnswers.tinggi_badan_lahir) : "")
+  const [tbLahirInput, setTbLahirInput] = useState<string>(() =>
+    isPersistedDataAwal
+      ? (tbLahir !== null ? String(tbLahir) : "")
+      : (draftAnswers?.tinggi_badan_lahir != null ? String(draftAnswers.tinggi_badan_lahir) : ""),
   );
+
+  function parseOptionalPositiveNumber(raw: string): number | null {
+    const trimmed = raw.trim().replace(",", ".");
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : NaN;
+  }
+
+  function handleStartEditDataAwal() {
+    setBbLahirInput(savedBbLahir !== null ? String(savedBbLahir) : "");
+    setTbLahirInput(savedTbLahir !== null ? String(savedTbLahir) : "");
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(true);
+    onEditStateChange?.("K2_BAYI_BALITA_APRAS_DATA_AWAL", true);
+  }
+
+  function handleCancelEditDataAwal() {
+    setBbLahirInput(savedBbLahir !== null ? String(savedBbLahir) : "");
+    setTbLahirInput(savedTbLahir !== null ? String(savedTbLahir) : "");
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_BAYI_BALITA_APRAS_DATA_AWAL", false);
+  }
+
+  async function handleSaveDataAwal() {
+    if (!queueId || !category || isSavingDataAwal) return;
+    setDataAwalFeedback(null);
+
+    const parsedBb = parseOptionalPositiveNumber(bbLahirInput);
+    const parsedTb = parseOptionalPositiveNumber(tbLahirInput);
+
+    if (Number.isNaN(parsedBb) || (parsedBb !== null && (parsedBb <= 0 || parsedBb > 30))) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Berat Badan Lahir harus berupa angka lebih dari 0 dan maksimal 30 kg.",
+      });
+      return;
+    }
+    if (Number.isNaN(parsedTb) || (parsedTb !== null && (parsedTb <= 0 || parsedTb > 120))) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Tinggi Badan Lahir harus berupa angka lebih dari 0 dan maksimal 120 cm.",
+      });
+      return;
+    }
+    if (parsedBb === null && parsedTb === null) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Isi minimal salah satu dari Berat Badan Lahir atau Tinggi Badan Lahir.",
+      });
+      return;
+    }
+
+    setIsSavingDataAwal(true);
+    const result = await saveRiwayatDataAwalClient(queueId, {
+      category: "KLUSTER_2",
+      blok: "K2_BAYI_BALITA_APRAS_DATA_AWAL",
+      data: {
+        berat_badan_lahir: parsedBb,
+        tinggi_badan_lahir: parsedTb,
+      },
+    });
+    setIsSavingDataAwal(false);
+
+    if (!result.ok) {
+      if (result.requiresPetugas) {
+        onRequirePetugas?.();
+      }
+      setDataAwalFeedback({ type: "error", message: result.message });
+      return;
+    }
+
+    if (result.payload.blok === "K2_BAYI_BALITA_APRAS_DATA_AWAL") {
+      setSavedBbLahir(result.payload.data.berat_badan_lahir);
+      setSavedTbLahir(result.payload.data.tinggi_badan_lahir);
+      onRiwayatDataAwalSaved?.(result.payload);
+    }
+
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_BAYI_BALITA_APRAS_DATA_AWAL", false);
+    setDataAwalFeedback({
+      type: "success",
+      message: isPersistedDataAwal
+        ? "Koreksi data awal kelahiran berhasil disimpan."
+        : "Data awal kelahiran berhasil disimpan.",
+    });
+  }
 
   // Tanggal hari ini (WIB / Asia/Jakarta)
   const todayIso = getTodayJakartaDateString();
@@ -506,20 +639,18 @@ export function FormBayiBalitaApras({
   }, [isKondisi2, isKondisi3, bbBayiBalita, bbBulanSebelumnya, usiaBulan, kesimpulanBb]);
 
   /**
-   * Data terkunci apabila salah satu atau keduanya sudah tersimpan dari
-   * kunjungan pertama. Berlaku untuk seluruh section ini secara atomik
-   * (tidak boleh diisi sebagian).
+   * Default terkunci pada kunjungan ke-2+; terbuka saat kunjungan ke-1 atau saat mode Edit Data Awal aktif.
    */
-  const isLocked = bbLahir !== null || tbLahir !== null;
+  const isLocked = isPersistedDataAwal && !isEditingDataAwal;
 
   useEffect(() => {
     const bbLahirVal = isLocked
-      ? bbLahir
+      ? savedBbLahir
       : bbLahirInput
         ? parseFloat(bbLahirInput.replace(",", "."))
         : null;
     const tbLahirVal = isLocked
-      ? tbLahir
+      ? savedTbLahir
       : tbLahirInput
         ? parseFloat(tbLahirInput.replace(",", "."))
         : null;
@@ -590,7 +721,7 @@ export function FormBayiBalitaApras({
       errors,
     });
   }, [
-    isLocked, bbLahir, tbLahir, bbLahirInput, tbLahirInput, usiaBulan, isKondisi3,
+    isLocked, savedBbLahir, savedTbLahir, bbLahirInput, tbLahirInput, usiaBulan, isKondisi3,
     namaIbuDraft, namaAyahDraft, noHpDraft, noHpError,
     waktuKePosyandu, checklistPerkembangan,
     bbBayiBalita, kesimpulanBb, kesimpulanBbUsia, pbTb, kesimpulanPbTb, kesimpulanBbPbTb,
@@ -710,44 +841,60 @@ export function FormBayiBalitaApras({
          * (K2_BayiBalitaApras.md §Identitas)
          */}
         <FormField>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {isLocked ? (
-              <>
-                {typeof bbLahir === "number" ? (
+          <div className="grid gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {isLocked ? (
+                <>
                   <LockedNumberField
                     label="Berat Badan Lahir"
-                    value={bbLahir}
+                    value={savedBbLahir}
                     suffix="kg"
                   />
-                ) : null}
-                {typeof tbLahir === "number" ? (
                   <LockedNumberField
                     label="Tinggi Badan Lahir"
-                    value={tbLahir}
+                    value={savedTbLahir}
                     suffix="cm"
                   />
-                ) : null}
-              </>
-            ) : (
-              <>
-                <NumberInputWithSuffix
-                  id="bb-lahir-input"
-                  label="Berat Badan Lahir"
-                  suffix="kg"
-                  value={bbLahirInput}
-                  onChange={setBbLahirInput}
-                  placeholder="Contoh: 3.2"
-                />
-                <NumberInputWithSuffix
-                  id="tb-lahir-input"
-                  label="Tinggi Badan Lahir"
-                  suffix="cm"
-                  value={tbLahirInput}
-                  onChange={setTbLahirInput}
-                  placeholder="Contoh: 50"
-                />
-              </>
-            )}
+                </>
+              ) : (
+                <>
+                  <NumberInputWithSuffix
+                    id="bb-lahir-input"
+                    label="Berat Badan Lahir"
+                    suffix="kg"
+                    value={bbLahirInput}
+                    onChange={setBbLahirInput}
+                    placeholder="Contoh: 3.2"
+                  />
+                  <NumberInputWithSuffix
+                    id="tb-lahir-input"
+                    label="Tinggi Badan Lahir"
+                    suffix="cm"
+                    value={tbLahirInput}
+                    onChange={setTbLahirInput}
+                    placeholder="Contoh: 50"
+                  />
+                </>
+              )}
+            </div>
+
+            {queueId && category ? (
+              <RiwayatDataAwalControls
+                idPrefix="bba-data-awal"
+                isPersisted={isPersistedDataAwal}
+                isEditing={isEditingDataAwal}
+                isSaving={isSavingDataAwal}
+                requireConfirmation
+                editLabel="Edit Data Awal"
+                saveLabel="Simpan Data Awal"
+                confirmTitle="Koreksi Data Awal Kelahiran?"
+                confirmDescription="Perubahan ini akan memperbarui Berat Badan Lahir dan Tinggi Badan Lahir sebagai data acuan kunjungan berikutnya. Arsip hasil kunjungan sebelumnya tidak akan berubah."
+                feedback={dataAwalFeedback}
+                onEdit={handleStartEditDataAwal}
+                onCancel={handleCancelEditDataAwal}
+                onSave={handleSaveDataAwal}
+              />
+            ) : null}
           </div>
         </FormField>
       </FormSection>

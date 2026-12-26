@@ -12,6 +12,16 @@ import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, getTodayJakartaDateString } from "@/lib/utils";
 import {
+  RiwayatDataAwalControls,
+  saveRiwayatDataAwalClient,
+  type RiwayatDataAwalFeedback,
+} from "@/components/forms/shared/riwayat-data-awal-controls";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
+import type { QueueCategory } from "@/types/queue";
+import {
   CARA_PERSALINAN_OPTIONS,
   type CaraPersalinanOption,
   type IdentitasData1xPersalinanInput,
@@ -53,6 +63,8 @@ import {
 //   - no_hp         (editable Textbox jika kosong; regex ^[0-9]+$; maks 15 digit; opsional)
 
 export interface FormIbuNifasMenyusuiProps {
+  queueId?: string;
+  category?: QueueCategory;
   // ── Auto-fill dari master_warga ──────────────────────────────────────────
   nama: string;
   nik: string;
@@ -108,6 +120,9 @@ export interface FormIbuNifasMenyusuiProps {
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }
 
 // ─── Helper: Format tanggal ISO → dd/mm/yyyy ──────────────────────────────────
@@ -220,7 +235,7 @@ function LockedReadOnlyField({
             role="tooltip"
             className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 z-50 mb-1.5 w-max max-w-[calc(100vw-2rem)] sm:max-w-none whitespace-normal sm:whitespace-nowrap rounded-md bg-gray-800 px-2.5 py-1 text-center text-xs font-medium text-white shadow-lg animate-in fade-in zoom-in-95 duration-150"
           >
-            Diisi pada kunjungan pertama. Tidak dapat diubah.
+            Diisi pada kunjungan pertama. Klik Edit Data Awal untuk mengubah.
             <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-800" />
           </div>
         )}
@@ -321,6 +336,8 @@ function NumberInputWithSuffix({
  *    Tanggal Bersalin (Datepicker, format tanggal/bulan/tahun).
  */
 export function FormIbuNifasMenyusui({
+  queueId,
+  category,
   nama,
   nik,
   tanggalLahir,
@@ -332,10 +349,34 @@ export function FormIbuNifasMenyusui({
   statusMedis,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<FormIbuNifasMenyusuiProps>) {
-  // Data 1x Manual terkunci apabila sudah pernah diisi (non-null).
-  // (K2_Ibu_NifasMenyusui.md §Identitas › Aturan Pengisian Data Persalinan)
-  const isData1xLocked = data1xManual !== null;
+  // State lokal data awal persalinan agar UI langsung terbarui setelah koreksi disimpan
+  const [savedData1x, setSavedData1x] = useState<IdentitasData1xPersalinanInput | null>(
+    data1xManual,
+  );
+  const [isEditingDataAwal, setIsEditingDataAwal] = useState(false);
+  const [isSavingDataAwal, setIsSavingDataAwal] = useState(false);
+  const [dataAwalFeedback, setDataAwalFeedback] = useState<RiwayatDataAwalFeedback | null>(null);
+
+  useEffect(() => {
+    if (!isEditingDataAwal) {
+      setSavedData1x(data1xManual);
+    }
+  }, [isEditingDataAwal, data1xManual]);
+
+  useEffect(() => {
+    return () => {
+      onEditStateChange?.("K2_IBU_NIFAS_MENYUSUI_DATA_AWAL", false);
+    };
+  }, [onEditStateChange]);
+
+  const isPersistedData1x = savedData1x !== null;
+
+  // Default terkunci pada kunjungan ke-2+; terbuka saat kunjungan ke-1 atau mode Edit Data Awal aktif.
+  const isData1xLocked = isPersistedData1x && !isEditingDataAwal;
 
   // ─── State: Nama Pasangan ─────────────────────────────────────────────────
   //
@@ -416,12 +457,158 @@ export function FormIbuNifasMenyusui({
     () => (draftAnswers?.tanggal_bersalin as string) ?? "",
   );
 
+  function syncDraftFromSavedData1x(source: IdentitasData1xPersalinanInput | null) {
+    setAnakKeDraft(source?.anak_ke != null ? String(source.anak_ke) : "");
+    setTempatBersalinDraft(source?.tempat_bersalin ?? "");
+    setCaraPersalinanDraft((source?.cara_persalinan ?? "") as CaraPersalinanOption | "");
+    setBbSebelumHamilDraft(
+      source?.bb_sebelum_hamil != null ? String(source.bb_sebelum_hamil) : "",
+    );
+    setTbSebelumHamilDraft(
+      source?.tb_sebelum_hamil != null ? String(source.tb_sebelum_hamil) : "",
+    );
+    setTanggalBersalinDraft(
+      source?.tanggal_bersalin ? dateToInputValue(source.tanggal_bersalin) : "",
+    );
+  }
+
+  function handleStartEditDataAwal() {
+    syncDraftFromSavedData1x(savedData1x);
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(true);
+    onEditStateChange?.("K2_IBU_NIFAS_MENYUSUI_DATA_AWAL", true);
+  }
+
+  function handleCancelEditDataAwal() {
+    syncDraftFromSavedData1x(savedData1x);
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_IBU_NIFAS_MENYUSUI_DATA_AWAL", false);
+  }
+
+  async function handleSaveDataAwal() {
+    if (!queueId || !category || isSavingDataAwal) return;
+    setDataAwalFeedback(null);
+
+    const parsedAnakKe = anakKeDraft.trim() ? Number(anakKeDraft.trim()) : null;
+    const cleanedTempat = tempatBersalinDraft.trim() ? tempatBersalinDraft.trim() : null;
+    const parsedCara: CaraPersalinanOption | null = caraPersalinanDraft
+      ? caraPersalinanDraft
+      : null;
+    const parsedBb = bbSebelumHamilDraft.trim()
+      ? Number(bbSebelumHamilDraft.trim().replace(",", "."))
+      : null;
+    const parsedTb = tbSebelumHamilDraft.trim()
+      ? Number(tbSebelumHamilDraft.trim().replace(",", "."))
+      : null;
+    const parsedTgl = tanggalBersalinDraft.trim() ? tanggalBersalinDraft.trim() : null;
+
+    if (
+      parsedAnakKe !== null &&
+      (!Number.isInteger(parsedAnakKe) || parsedAnakKe < 1 || parsedAnakKe > 30)
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Anak Ke harus berupa bilangan bulat antara 1 sampai 30.",
+      });
+      return;
+    }
+    if (cleanedTempat !== null && cleanedTempat.length > 150) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Tempat Bersalin maksimal 150 karakter.",
+      });
+      return;
+    }
+    if (parsedBb !== null && (!Number.isFinite(parsedBb) || parsedBb <= 0 || parsedBb > 300)) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Berat Badan Sebelum Hamil harus lebih dari 0 dan maksimal 300 kg.",
+      });
+      return;
+    }
+    if (parsedTb !== null && (!Number.isFinite(parsedTb) || parsedTb <= 0 || parsedTb > 250)) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Tinggi Badan Sebelum Hamil harus lebih dari 0 dan maksimal 250 cm.",
+      });
+      return;
+    }
+    if (parsedTgl !== null && parsedTgl > getTodayJakartaDateString()) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Tanggal Bersalin tidak boleh melebihi tanggal hari ini.",
+      });
+      return;
+    }
+    if (
+      parsedAnakKe === null &&
+      cleanedTempat === null &&
+      parsedCara === null &&
+      parsedBb === null &&
+      parsedTb === null &&
+      parsedTgl === null
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Isi minimal satu data awal persalinan sebelum menyimpan.",
+      });
+      return;
+    }
+
+    setIsSavingDataAwal(true);
+    const result = await saveRiwayatDataAwalClient(queueId, {
+      category: "KLUSTER_2",
+      blok: "K2_IBU_NIFAS_MENYUSUI_DATA_AWAL",
+      data: {
+        anak_ke: parsedAnakKe,
+        tempat_bersalin: cleanedTempat,
+        cara_persalinan: parsedCara,
+        bb_sebelum_hamil: parsedBb,
+        tb_sebelum_hamil: parsedTb,
+        tanggal_bersalin: parsedTgl,
+      },
+    });
+    setIsSavingDataAwal(false);
+
+    if (!result.ok) {
+      if (result.requiresPetugas) {
+        onRequirePetugas?.();
+      }
+      setDataAwalFeedback({ type: "error", message: result.message });
+      return;
+    }
+
+    if (result.payload.blok === "K2_IBU_NIFAS_MENYUSUI_DATA_AWAL") {
+      setSavedData1x({
+        anak_ke: result.payload.data.anak_ke,
+        tempat_bersalin: result.payload.data.tempat_bersalin,
+        cara_persalinan: result.payload.data.cara_persalinan,
+        bb_sebelum_hamil: result.payload.data.bb_sebelum_hamil,
+        tb_sebelum_hamil: result.payload.data.tb_sebelum_hamil,
+        tanggal_bersalin: result.payload.data.tanggal_bersalin
+          ? new Date(`${result.payload.data.tanggal_bersalin}T00:00:00.000Z`)
+          : null,
+      });
+      onRiwayatDataAwalSaved?.(result.payload);
+    }
+
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_IBU_NIFAS_MENYUSUI_DATA_AWAL", false);
+    setDataAwalFeedback({
+      type: "success",
+      message: isPersistedData1x
+        ? "Koreksi data awal persalinan berhasil disimpan."
+        : "Data awal persalinan berhasil disimpan.",
+    });
+  }
+
   // ─── Format tanggal lahir untuk display ──────────────────────────────────
   const tanggalLahirDisplay = formatTanggalDisplay(tanggalLahir);
 
   // ─── Format tanggal bersalin tersimpan untuk display (kunjungan ke-2+) ──
-  const tanggalBersalinDisplay = data1xManual?.tanggal_bersalin
-    ? formatTanggalDisplay(dateToInputValue(data1xManual.tanggal_bersalin))
+  const tanggalBersalinDisplay = savedData1x?.tanggal_bersalin
+    ? formatTanggalDisplay(dateToInputValue(savedData1x.tanggal_bersalin))
     : "—";
 
   // ─── State: Section 1 ─────────────────────────────────────────────────────────
@@ -649,12 +836,12 @@ export function FormIbuNifasMenyusui({
       usia,
       nama_pasangan: namaPasanganDraft || null,
       no_hp: noHpDraft || null,
-      anak_ke: isData1xLocked ? data1xManual?.anak_ke : (anakKeDraft ? parseInt(anakKeDraft, 10) : null),
-      tempat_bersalin: isData1xLocked ? data1xManual?.tempat_bersalin : (tempatBersalinDraft || null),
-      cara_persalinan: isData1xLocked ? data1xManual?.cara_persalinan : (caraPersalinanDraft || null),
-      bb_sebelum_hamil: isData1xLocked ? data1xManual?.bb_sebelum_hamil : (bbSebelumHamilDraft ? parseFloat(bbSebelumHamilDraft.replace(",", ".")) : null),
-      tb_sebelum_hamil: isData1xLocked ? data1xManual?.tb_sebelum_hamil : (tbSebelumHamilDraft ? parseFloat(tbSebelumHamilDraft.replace(",", ".")) : null),
-      tanggal_bersalin: isData1xLocked ? (data1xManual?.tanggal_bersalin ? dateToInputValue(data1xManual.tanggal_bersalin) : null) : (tanggalBersalinDraft || null),
+      anak_ke: isData1xLocked ? savedData1x?.anak_ke : (anakKeDraft ? parseInt(anakKeDraft, 10) : null),
+      tempat_bersalin: isData1xLocked ? savedData1x?.tempat_bersalin : (tempatBersalinDraft || null),
+      cara_persalinan: isData1xLocked ? savedData1x?.cara_persalinan : (caraPersalinanDraft || null),
+      bb_sebelum_hamil: isData1xLocked ? savedData1x?.bb_sebelum_hamil : (bbSebelumHamilDraft ? parseFloat(bbSebelumHamilDraft.replace(",", ".")) : null),
+      tb_sebelum_hamil: isData1xLocked ? savedData1x?.tb_sebelum_hamil : (tbSebelumHamilDraft ? parseFloat(tbSebelumHamilDraft.replace(",", ".")) : null),
+      tanggal_bersalin: isData1xLocked ? (savedData1x?.tanggal_bersalin ? dateToInputValue(savedData1x.tanggal_bersalin) : null) : (tanggalBersalinDraft || null),
       waktu_ke_posyandu: waktuKePosyandu,
       berat_badan: beratBadan ? parseFloat(beratBadan.replace(",", ".")) : null,
       sesuai_kurva_bb: sesuaiKurvaBb,
@@ -739,7 +926,7 @@ export function FormIbuNifasMenyusui({
     });
   }, [
     usia, namaPasanganDraft, noHpDraft, noHpError,
-    isData1xLocked, data1xManual, anakKeDraft, tempatBersalinDraft, caraPersalinanDraft,
+    isData1xLocked, savedData1x, anakKeDraft, tempatBersalinDraft, caraPersalinanDraft,
     bbSebelumHamilDraft, tbSebelumHamilDraft, tanggalBersalinDraft,
     waktuKePosyandu, waktuKePosyanduError,
     beratBadan, sesuaiKurvaBb, lila, kekEffective, sistole, diastole, sesuaiKurvaSistoleDiastole,
@@ -851,7 +1038,7 @@ export function FormIbuNifasMenyusui({
               {isData1xLocked ? (
                 <LockedReadOnlyField
                   label="Anak Ke"
-                  value={data1xManual.anak_ke}
+                  value={savedData1x?.anak_ke}
                 />
               ) : (
                 <label
@@ -877,7 +1064,7 @@ export function FormIbuNifasMenyusui({
               {isData1xLocked ? (
                 <LockedReadOnlyField
                   label="Tempat Bersalin"
-                  value={data1xManual.tempat_bersalin}
+                  value={savedData1x?.tempat_bersalin}
                 />
               ) : (
                 <label
@@ -904,7 +1091,7 @@ export function FormIbuNifasMenyusui({
               {isData1xLocked ? (
                 <LockedReadOnlyField
                   label="Cara Persalinan"
-                  value={data1xManual.cara_persalinan}
+                  value={savedData1x?.cara_persalinan}
                 />
               ) : (
                 <label
@@ -939,7 +1126,7 @@ export function FormIbuNifasMenyusui({
               {isData1xLocked ? (
                 <LockedReadOnlyField
                   label="Berat Badan Sebelum Hamil"
-                  value={data1xManual.bb_sebelum_hamil}
+                  value={savedData1x?.bb_sebelum_hamil}
                   suffix="kg"
                 />
               ) : (
@@ -960,7 +1147,7 @@ export function FormIbuNifasMenyusui({
               {isData1xLocked ? (
                 <LockedReadOnlyField
                   label="Tinggi Badan Sebelum Hamil"
-                  value={data1xManual.tb_sebelum_hamil}
+                  value={savedData1x?.tb_sebelum_hamil}
                   suffix="cm"
                 />
               ) : (
@@ -997,6 +1184,24 @@ export function FormIbuNifasMenyusui({
                 </div>
               )}
             </div>
+
+            {queueId && category ? (
+              <RiwayatDataAwalControls
+                idPrefix="nifas-data-awal"
+                isPersisted={isPersistedData1x}
+                isEditing={isEditingDataAwal}
+                isSaving={isSavingDataAwal}
+                requireConfirmation
+                editLabel="Edit Data Awal"
+                saveLabel="Simpan Data Awal"
+                confirmTitle="Koreksi Data Awal Persalinan?"
+                confirmDescription="Perubahan ini akan memperbarui data awal persalinan (anak ke, tempat dan cara persalinan, BB/TB sebelum hamil, serta tanggal bersalin) sebagai acuan kunjungan berikutnya. Arsip hasil kunjungan sebelumnya tidak akan berubah."
+                feedback={dataAwalFeedback}
+                onEdit={handleStartEditDataAwal}
+                onCancel={handleCancelEditDataAwal}
+                onSave={handleSaveDataAwal}
+              />
+            ) : null}
           </div>
         </FormField>
       </FormSection>

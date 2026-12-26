@@ -67,6 +67,7 @@ import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { hitungStatusUsia, hitungDerivedWarga, TIMEZONE_CANONICAL, getCalendarDateInJakarta } from "@/lib/usia";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { sinkronisasiDanSnapshotProfilSkrining } from "@/server/riwayat-data-awal";
 import {
   splitPayloadK2Schema,
   splitPayloadK3Schema,
@@ -775,13 +776,22 @@ export async function simpanHasilSkriningK2(
 
     let baris = 0;
     if (!existingUtama) {
+      const payloadUtamaTersinkron = await sinkronisasiDanSnapshotProfilSkrining(tx, {
+        wargaId: payload_utama.warga_id,
+        kategoriForm: payload_utama.kategori_form_skrining,
+        payloadJawaban: payloadJawabanSnapshotted,
+        pencatatKaderId: options?.pencatatKaderId ?? null,
+        pencatatNamaSnapshot: options?.pencatatNamaSnapshot ?? null,
+        modul: "Meja Kluster 2",
+      });
+
       await tx.hasil_skrining.create({
         data: {
           riwayat_pendaftaran_id: payload_utama.riwayat_pendaftaran_id,
           warga_id: payload_utama.warga_id,
           tanggal_kunjungan: tanggalKunjungan,
           kategori_form_skrining: payload_utama.kategori_form_skrining,
-          payload_jawaban: payloadJawabanSnapshotted as Prisma.InputJsonValue,
+          payload_jawaban: payloadUtamaTersinkron as Prisma.InputJsonValue,
           kesimpulan_rujukan: kesimpulanRujukan,
           indikator_tbc_positif: indikatorTbcPositif,
           sesi_kehamilan_id: sesiKehamilanId,
@@ -1313,6 +1323,14 @@ export async function simpanHasilSkriningK3(
         ...pjDewasa,
         usia: typeof pjDewasa["usia"] === "number" ? pjDewasa["usia"] : usiaServerSide,
       };
+      const payloadJawabanUtamaTersinkron = await sinkronisasiDanSnapshotProfilSkrining(tx, {
+        wargaId: payload_utama.warga_id,
+        kategoriForm: payload_utama.kategori_form_skrining,
+        payloadJawaban: payloadJawabanUtamaSnapshotted,
+        pencatatKaderId: options?.pencatatKaderId ?? null,
+        pencatatNamaSnapshot: options?.pencatatNamaSnapshot ?? null,
+        modul: "Meja Kluster 3",
+      });
 
       await tx.hasil_skrining.create({
         data: {
@@ -1320,7 +1338,7 @@ export async function simpanHasilSkriningK3(
           warga_id: payload_utama.warga_id,
           tanggal_kunjungan: tanggalKunjungan,
           kategori_form_skrining: payload_utama.kategori_form_skrining,
-          payload_jawaban: payloadJawabanUtamaSnapshotted as Prisma.InputJsonValue,
+          payload_jawaban: payloadJawabanUtamaTersinkron as Prisma.InputJsonValue,
           kesimpulan_rujukan: kesimpulanRujukanDewasaLansia,
           indikator_tbc_positif: indikatorTbcPositifDewasaLansia,
           sesi_kehamilan_id: null,
@@ -1550,9 +1568,17 @@ export async function simpanHasilSkriningK3(
           ...pjAks,
           usia: typeof pjAks["usia"] === "number" ? pjAks["usia"] : usiaServerSide,
         };
+        const payloadJawabanAksTersinkron = await sinkronisasiDanSnapshotProfilSkrining(tx, {
+          wargaId: payload_utama.warga_id,
+          kategoriForm: "Form AKS",
+          payloadJawaban: payloadJawabanAksSnapshotted,
+          pencatatKaderId: options?.pencatatKaderId ?? null,
+          pencatatNamaSnapshot: options?.pencatatNamaSnapshot ?? null,
+          modul: "Meja Kluster 3",
+        });
 
         const kesimpulanRujukanAks = evaluasiIndikatorSection2Aks(
-          payloadJawabanAksSnapshotted,
+          payloadJawabanAksTersinkron,
         );
 
         await tx.hasil_skrining.create({
@@ -1561,7 +1587,7 @@ export async function simpanHasilSkriningK3(
             warga_id: payload_utama.warga_id,
             tanggal_kunjungan: tanggalKunjungan,
             kategori_form_skrining: "Form AKS",
-            payload_jawaban: payloadJawabanAksSnapshotted as Prisma.InputJsonValue,
+            payload_jawaban: payloadJawabanAksTersinkron as Prisma.InputJsonValue,
             kesimpulan_rujukan: kesimpulanRujukanAks,
             indikator_tbc_positif: payload_aks.indikator_tbc_positif ?? false,
             sesi_kehamilan_id: null,

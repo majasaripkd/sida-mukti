@@ -228,9 +228,37 @@ model master_warga {
   alokasi_nomor_antrean    alokasi_nomor_antrean[]
   snapshot_sasaran_bulanan snapshot_sasaran_bulanan[]
   riwayat_status_medis     riwayat_status_medis[]
+  profil_riwayat_skrining  profil_riwayat_skrining_warga?
 
   @@index([rt_rw])
   @@map("master_warga")
+}
+
+// ─── profil_riwayat_skrining_warga ───────────────────────────────────────────
+//
+// Tabel aditif non-destruktif untuk menyimpan riwayat, perilaku berisiko, dan
+// data awal (historis) terkini per warga secara terpisah dari arsip snapshot
+// kunjungan di hasil_skrining.
+// Seluruh relasi warga wajib memakai master_warga.id (bukan nik).
+model profil_riwayat_skrining_warga {
+  id                             Int       @id @default(autoincrement())
+  warga_id                       Int       @unique
+  riwayat_perilaku_k3            Json?     @db.JsonB
+  riwayat_perilaku_k2_anak_remaja Json?    @db.JsonB
+  data_awal_bayi_balita_apras    Json?     @db.JsonB
+  data_awal_ibu_hamil            Json?     @db.JsonB
+  data_awal_ibu_nifas_menyusui   Json?     @db.JsonB
+  pengedit_kader_id              Int?
+  pengedit_nama_snapshot         String?   @db.VarChar(100)
+  pengedit_modul                 String?   @db.VarChar(50)
+  created_at                     DateTime  @default(now())
+  updated_at                     DateTime  @updatedAt
+
+  master_warga   master_warga @relation(fields: [warga_id], references: [id], onDelete: Cascade)
+  pengedit_kader kader?       @relation("ProfilRiwayatPengeditKader", fields: [pengedit_kader_id], references: [id], onDelete: SetNull)
+
+  @@index([pengedit_kader_id, updated_at(sort: Desc)])
+  @@map("profil_riwayat_skrining_warga")
 }
 
 // ─── riwayat_status_medis ─────────────────────────────────────────────────────
@@ -651,6 +679,7 @@ model kader {
   pendaftaran_dilayani riwayat_pendaftaran[] @relation("PendaftaranPetugasKader")
   skrining_dicatat     hasil_skrining[]      @relation("SkriningPencatatKader")
   skrining_diedit      hasil_skrining[]      @relation("SkriningPengeditKader")
+  profil_riwayat_diedit profil_riwayat_skrining_warga[] @relation("ProfilRiwayatPengeditKader")
 
   @@map("kader")
 }

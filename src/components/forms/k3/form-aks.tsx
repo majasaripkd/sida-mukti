@@ -13,6 +13,16 @@ import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, formatJenisKelamin, formatStatusPernikahan, getTodayJakartaDateString } from "@/lib/utils";
 import {
+  RiwayatDataAwalControls,
+  saveRiwayatDataAwalClient,
+  type RiwayatDataAwalFeedback,
+} from "@/components/forms/shared/riwayat-data-awal-controls";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
+import type { QueueCategory } from "@/types/queue";
+import {
   RIWAYAT_KELUARGA_PENYAKIT_K3_AKS_OPTIONS,
   type RiwayatKeluargaPenyakitK3AksOption,
   RIWAYAT_DIRI_SENDIRI_K3_AKS_OPTIONS,
@@ -183,7 +193,7 @@ function AutoFillLockedField({
 function LockedChoiceTooltip({
   isLocked,
   children,
-  message = "Diisi pada kunjungan pertama. Tidak dapat diubah.",
+  message = "Diisi pada kunjungan pertama. Klik Edit Riwayat untuk mengubah.",
 }: Readonly<{
   isLocked: boolean;
   children: React.ReactNode;
@@ -228,6 +238,8 @@ function LockedChoiceTooltip({
 }
 
 export interface FormAksProps {
+  queueId?: string;
+  category?: QueueCategory;
   /**
    * Usia saat ini dari master_warga.
    * Nilai usia wajib dikunci (snapshotted) dan disimpan sebagai data statis
@@ -281,6 +293,9 @@ export interface FormAksProps {
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }
 
 /**
@@ -289,6 +304,8 @@ export interface FormAksProps {
  * Scope Fase Ini: FORM SKRINING K3 - AKS › Identitas › Aturan Pengisian Data Riwayat dan Perilaku
  */
 export function FormAks({
+  queueId,
+  category,
   usia,
   nama = "",
   jenisKelamin = "",
@@ -302,6 +319,9 @@ export function FormAks({
   perilakuBerisikoDiriSendiri: initialPerilakuBerisiko = null,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<FormAksProps>) {
   // Field No. HP dapat diedit jika null/kosong di master_warga
   const isNoHpEditable = !initialNoHp;
@@ -323,27 +343,151 @@ export function FormAks({
     }
   }
 
-  // Cek apakah data 1x manual sudah pernah tersimpan (kunjungan ke-2+)
-  const isLocked =
-    initialRiwayatKeluarga !== null ||
-    initialRiwayatDiri !== null ||
-    initialPerilakuBerisiko !== null;
+  // State lokal tersimpan untuk berbagi sumber data K3 terkini dengan Form Dewasa/Lansia
+  const [savedRiwayatKeluarga, setSavedRiwayatKeluarga] = useState<string[] | null>(
+    initialRiwayatKeluarga,
+  );
+  const [savedRiwayatDiri, setSavedRiwayatDiri] = useState<string[] | null>(
+    initialRiwayatDiri,
+  );
+  const [savedPerilakuBerisiko, setSavedPerilakuBerisiko] = useState<string[] | null>(
+    initialPerilakuBerisiko,
+  );
 
-  // State multi-select Choice Chips untuk kunjungan pertama
+  const [isEditingRiwayat, setIsEditingRiwayat] = useState(false);
+  const [isSavingRiwayat, setIsSavingRiwayat] = useState(false);
+  const [riwayatFeedback, setRiwayatFeedback] = useState<RiwayatDataAwalFeedback | null>(null);
+
+  useEffect(() => {
+    if (!isEditingRiwayat) {
+      setSavedRiwayatKeluarga(initialRiwayatKeluarga);
+      setSavedRiwayatDiri(initialRiwayatDiri);
+      setSavedPerilakuBerisiko(initialPerilakuBerisiko);
+    }
+  }, [
+    isEditingRiwayat,
+    initialRiwayatKeluarga,
+    initialRiwayatDiri,
+    initialPerilakuBerisiko,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onEditStateChange?.("K3_RIWAYAT_PERILAKU", false);
+    };
+  }, [onEditStateChange]);
+
+  const isPersistedRiwayat =
+    savedRiwayatKeluarga !== null ||
+    savedRiwayatDiri !== null ||
+    savedPerilakuBerisiko !== null;
+
+  // Terkunci default pada kunjungan ke-2+; terbuka saat kunjungan ke-1 atau mode Edit aktif
+  const isLocked = isPersistedRiwayat && !isEditingRiwayat;
+
+  // State multi-select Choice Chips (kunjungan ke-1 atau saat mode Edit aktif)
   const [riwayatKeluarga, setRiwayatKeluarga] = useState<
     RiwayatKeluargaPenyakitK3AksOption[]
-  >(() => (draftAnswers?.riwayat_keluarga_penyakit as RiwayatKeluargaPenyakitK3AksOption[]) ?? []);
+  >(() =>
+    isPersistedRiwayat
+      ? ((initialRiwayatKeluarga ?? []) as RiwayatKeluargaPenyakitK3AksOption[])
+      : ((draftAnswers?.riwayat_keluarga_penyakit as RiwayatKeluargaPenyakitK3AksOption[]) ?? []),
+  );
   const [riwayatDiri, setRiwayatDiri] = useState<
     RiwayatDiriSendiriK3AksOption[]
-  >(() => (draftAnswers?.riwayat_diri_sendiri as RiwayatDiriSendiriK3AksOption[]) ?? []);
+  >(() =>
+    isPersistedRiwayat
+      ? ((initialRiwayatDiri ?? []) as RiwayatDiriSendiriK3AksOption[])
+      : ((draftAnswers?.riwayat_diri_sendiri as RiwayatDiriSendiriK3AksOption[]) ?? []),
+  );
   const [perilakuBerisikoState, setPerilakuBerisikoState] = useState<
     Record<PerilakuBerisikoKey, YaTidakChoice | null>
   >(() => {
-    if (draftAnswers?.perilaku_berisiko_diri_sendiri && Array.isArray(draftAnswers.perilaku_berisiko_diri_sendiri)) {
+    if (
+      !isPersistedRiwayat &&
+      draftAnswers?.perilaku_berisiko_diri_sendiri &&
+      Array.isArray(draftAnswers.perilaku_berisiko_diri_sendiri)
+    ) {
       return parseInitialPerilakuBerisiko(draftAnswers.perilaku_berisiko_diri_sendiri as string[]);
     }
     return parseInitialPerilakuBerisiko(initialPerilakuBerisiko);
   });
+
+  function handleStartEditRiwayat() {
+    setRiwayatKeluarga(
+      ((savedRiwayatKeluarga ?? []) as RiwayatKeluargaPenyakitK3AksOption[]).slice(),
+    );
+    setRiwayatDiri(
+      ((savedRiwayatDiri ?? []) as RiwayatDiriSendiriK3AksOption[]).slice(),
+    );
+    setPerilakuBerisikoState(parseInitialPerilakuBerisiko(savedPerilakuBerisiko));
+    setRiwayatFeedback(null);
+    setIsEditingRiwayat(true);
+    onEditStateChange?.("K3_RIWAYAT_PERILAKU", true);
+  }
+
+  function handleCancelEditRiwayat() {
+    setRiwayatKeluarga(
+      ((savedRiwayatKeluarga ?? []) as RiwayatKeluargaPenyakitK3AksOption[]).slice(),
+    );
+    setRiwayatDiri(
+      ((savedRiwayatDiri ?? []) as RiwayatDiriSendiriK3AksOption[]).slice(),
+    );
+    setPerilakuBerisikoState(parseInitialPerilakuBerisiko(savedPerilakuBerisiko));
+    setRiwayatFeedback(null);
+    setIsEditingRiwayat(false);
+    onEditStateChange?.("K3_RIWAYAT_PERILAKU", false);
+  }
+
+  async function handleSaveRiwayat() {
+    if (!queueId || !category || isSavingRiwayat) return;
+    setIsSavingRiwayat(true);
+    setRiwayatFeedback(null);
+
+    const payloadPerilaku = serializePerilakuBerisiko(perilakuBerisikoState) as Array<
+      | "Merokok (YA)"
+      | "Merokok (TIDAK)"
+      | "Konsumsi Tinggi Gula (YA)"
+      | "Konsumsi Tinggi Gula (TIDAK)"
+      | "Konsumsi Tinggi Garam (YA)"
+      | "Konsumsi Tinggi Garam (TIDAK)"
+      | "Konsumsi Tinggi Lemak (YA)"
+      | "Konsumsi Tinggi Lemak (TIDAK)"
+    >;
+
+    const result = await saveRiwayatDataAwalClient(queueId, {
+      category: "KLUSTER_3",
+      blok: "K3_RIWAYAT_PERILAKU",
+      data: {
+        riwayat_keluarga_penyakit: riwayatKeluarga,
+        riwayat_diri_sendiri: riwayatDiri,
+        perilaku_berisiko_diri_sendiri: payloadPerilaku,
+      },
+    });
+
+    setIsSavingRiwayat(false);
+    if (!result.ok) {
+      if (result.requiresPetugas) {
+        onRequirePetugas?.();
+      }
+      setRiwayatFeedback({ type: "error", message: result.message });
+      return;
+    }
+
+    if (result.payload.blok === "K3_RIWAYAT_PERILAKU") {
+      setSavedRiwayatKeluarga(result.payload.data.riwayat_keluarga_penyakit);
+      setSavedRiwayatDiri(result.payload.data.riwayat_diri_sendiri);
+      setSavedPerilakuBerisiko(result.payload.data.perilaku_berisiko_diri_sendiri);
+      onRiwayatDataAwalSaved?.(result.payload);
+    }
+
+    setIsEditingRiwayat(false);
+    onEditStateChange?.("K3_RIWAYAT_PERILAKU", false);
+    setRiwayatFeedback({
+      type: "success",
+      message: "Riwayat penyakit dan perilaku berisiko berhasil disimpan.",
+    });
+  }
 
   function toggleRiwayatKeluarga(option: RiwayatKeluargaPenyakitK3AksOption) {
     if (isLocked) return;
@@ -375,24 +519,24 @@ export function FormAks({
   }
 
   const displayedRiwayatKeluarga: string[] = isLocked
-    ? (initialRiwayatKeluarga ?? [])
+    ? (savedRiwayatKeluarga ?? [])
     : riwayatKeluarga;
   const displayedRiwayatDiri: string[] = isLocked
-    ? (initialRiwayatDiri ?? [])
+    ? (savedRiwayatDiri ?? [])
     : riwayatDiri;
   const displayedPerilakuBerisiko: string[] = useMemo(() => {
     if (isLocked) {
-      return initialPerilakuBerisiko ?? [];
+      return savedPerilakuBerisiko ?? [];
     }
     return serializePerilakuBerisiko(perilakuBerisikoState);
-  }, [isLocked, initialPerilakuBerisiko, perilakuBerisikoState]);
+  }, [isLocked, savedPerilakuBerisiko, perilakuBerisikoState]);
 
   const activePerilakuBerisiko = useMemo(() => {
     if (isLocked) {
-      return parseInitialPerilakuBerisiko(initialPerilakuBerisiko);
+      return parseInitialPerilakuBerisiko(savedPerilakuBerisiko);
     }
     return perilakuBerisikoState;
-  }, [isLocked, initialPerilakuBerisiko, perilakuBerisikoState]);
+  }, [isLocked, savedPerilakuBerisiko, perilakuBerisikoState]);
 
   // ─── Section 1: Waktu ke Posyandu ─────────────────────────────────────────
   const todayIso = getTodayJakartaDateString();
@@ -788,6 +932,21 @@ export function FormAks({
                 );
               })}
             </div>
+
+            {queueId && category ? (
+              <RiwayatDataAwalControls
+                idPrefix="aks-riwayat-perilaku"
+                isPersisted={isPersistedRiwayat}
+                isEditing={isEditingRiwayat}
+                isSaving={isSavingRiwayat}
+                editLabel="Edit Riwayat"
+                saveLabel="Simpan Riwayat"
+                feedback={riwayatFeedback}
+                onEdit={handleStartEditRiwayat}
+                onCancel={handleCancelEditRiwayat}
+                onSave={handleSaveRiwayat}
+              />
+            ) : null}
           </div>
         </FormField>
       </FormSection>

@@ -28,6 +28,16 @@ import {
   type KonsumsiOption,
 } from "@/lib/validations/k2-ibu-hamil";
 import { cn, getTodayJakartaDateString } from "@/lib/utils";
+import {
+  RiwayatDataAwalControls,
+  saveRiwayatDataAwalClient,
+  type RiwayatDataAwalFeedback,
+} from "@/components/forms/shared/riwayat-data-awal-controls";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
+import type { QueueCategory } from "@/types/queue";
 
 
 // ─── Data 1x Manual — Aturan Pengisian Data Kehamilan Satu Kali ───────────────
@@ -76,6 +86,8 @@ import { cn, getTodayJakartaDateString } from "@/lib/utils";
 //   - no_hp         (editable Textbox jika kosong; regex ^[0-9]+$; maks 15 digit; opsional)
 
 export interface FormIbuHamilProps {
+  queueId?: string;
+  category?: QueueCategory;
   // ── Auto-fill dari master_warga ──────────────────────────────────────────
   nama: string;
   nik: string;
@@ -161,6 +173,9 @@ export interface FormIbuHamilProps {
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }
 
 /**
@@ -260,7 +275,7 @@ function LockedReadOnlyField({
             role="tooltip"
             className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 z-50 mb-1.5 w-max max-w-[calc(100vw-2rem)] sm:max-w-none whitespace-normal sm:whitespace-nowrap rounded-md bg-gray-800 px-2.5 py-1 text-center text-xs font-medium text-white shadow-lg animate-in fade-in zoom-in-95 duration-150"
           >
-            Diisi pada kunjungan pertama. Tidak dapat diubah.
+            Diisi pada kunjungan pertama. Klik Edit Data Awal untuk mengubah.
             <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-800" />
           </div>
         )}
@@ -287,6 +302,8 @@ function LockedReadOnlyField({
  * 4. Interlock Hamil Anak ke ↔ Jarak Anak Sebelumnya sesuai ketentuan dokumen.
  */
 export function FormIbuHamil({
+  queueId,
+  category,
   nama,
   nik,
   tanggalLahir,
@@ -302,10 +319,34 @@ export function FormIbuHamil({
   isKalkulasiFrozen = false,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<FormIbuHamilProps>) {
-  // Data 1x Manual terkunci apabila sudah pernah diisi (non-null).
-  // (K2_Ibu_Hamil.md §Identitas › Aturan Pengisian Data Kehamilan Satu Kali)
-  const isData1xLocked = data1xManual !== null;
+  // State lokal data awal kehamilan agar UI langsung terbarui setelah koreksi disimpan
+  const [savedData1x, setSavedData1x] = useState<IdentitasData1xManualInput | null>(
+    data1xManual,
+  );
+  const [isEditingDataAwal, setIsEditingDataAwal] = useState(false);
+  const [isSavingDataAwal, setIsSavingDataAwal] = useState(false);
+  const [dataAwalFeedback, setDataAwalFeedback] = useState<RiwayatDataAwalFeedback | null>(null);
+
+  useEffect(() => {
+    if (!isEditingDataAwal) {
+      setSavedData1x(data1xManual);
+    }
+  }, [isEditingDataAwal, data1xManual]);
+
+  useEffect(() => {
+    return () => {
+      onEditStateChange?.("K2_IBU_HAMIL_DATA_AWAL", false);
+    };
+  }, [onEditStateChange]);
+
+  const isPersistedData1x = savedData1x !== null;
+
+  // Default terkunci pada kunjungan ke-2+; terbuka saat kunjungan ke-1 atau mode Edit Data Awal aktif.
+  const isData1xLocked = isPersistedData1x && !isEditingDataAwal;
 
   // ─── State: Nama Pasangan ─────────────────────────────────────────────────
   //
@@ -379,6 +420,157 @@ export function FormIbuHamil({
   const [tbSebelumHamil, setTbSebelumHamil] = useState<string>(
     () => (draftAnswers?.tb_sebelum_hamil != null ? String(draftAnswers.tb_sebelum_hamil) : "")
   );
+
+  function syncDraftFromSavedData1x(source: IdentitasData1xManualInput | null) {
+    const hamilKe = source?.hamil_anak_ke ?? null;
+    setHamilAnakKeDraft(hamilKe !== null ? String(hamilKe) : "");
+    if (hamilKe === 1) {
+      setJarakAnakPilihan("Kehamilan Pertama (Belum ada anak)");
+      setIsJarakAnakLocked(true);
+    } else {
+      setJarakAnakPilihan((source?.jarak_anak_sebelumnya ?? null) as JarakAnakOption | null);
+      setIsJarakAnakLocked(false);
+    }
+    setBbSebelumHamil(
+      source?.bb_sebelum_hamil != null ? String(source.bb_sebelum_hamil) : "",
+    );
+    setTbSebelumHamil(
+      source?.tb_sebelum_hamil != null ? String(source.tb_sebelum_hamil) : "",
+    );
+  }
+
+  function handleStartEditDataAwal() {
+    syncDraftFromSavedData1x(savedData1x);
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(true);
+    onEditStateChange?.("K2_IBU_HAMIL_DATA_AWAL", true);
+  }
+
+  function handleCancelEditDataAwal() {
+    syncDraftFromSavedData1x(savedData1x);
+    setDataAwalFeedback(null);
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_IBU_HAMIL_DATA_AWAL", false);
+  }
+
+  async function handleSaveDataAwal() {
+    if (!queueId || !category || isSavingDataAwal) return;
+    setDataAwalFeedback(null);
+
+    const parsedHamilAnakKe = hamilAnakKeDraft.trim()
+      ? Number(hamilAnakKeDraft.trim())
+      : null;
+    const parsedBb = bbSebelumHamil.trim()
+      ? Number(bbSebelumHamil.trim().replace(",", "."))
+      : null;
+    const parsedTb = tbSebelumHamil.trim()
+      ? Number(tbSebelumHamil.trim().replace(",", "."))
+      : null;
+    const effectiveJarak: JarakAnakOption | null =
+      parsedHamilAnakKe === 1
+        ? "Kehamilan Pertama (Belum ada anak)"
+        : jarakAnakPilihan;
+
+    if (
+      parsedHamilAnakKe !== null &&
+      (!Number.isInteger(parsedHamilAnakKe) || parsedHamilAnakKe < 1 || parsedHamilAnakKe > 30)
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Hamil Anak ke harus berupa bilangan bulat antara 1 sampai 30.",
+      });
+      return;
+    }
+    if (
+      parsedHamilAnakKe === 1 &&
+      effectiveJarak !== "Kehamilan Pertama (Belum ada anak)"
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message:
+          'Untuk Hamil Anak ke = 1, Jarak Anak Sebelumnya wajib "Kehamilan Pertama (Belum ada anak)".',
+      });
+      return;
+    }
+    if (
+      parsedHamilAnakKe !== null &&
+      parsedHamilAnakKe > 1 &&
+      effectiveJarak === "Kehamilan Pertama (Belum ada anak)"
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message:
+          'Untuk Hamil Anak ke lebih dari 1, opsi "Kehamilan Pertama (Belum ada anak)" tidak dapat dipilih.',
+      });
+      return;
+    }
+    if (parsedBb !== null && (!Number.isFinite(parsedBb) || parsedBb <= 0 || parsedBb > 300)) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Berat Badan Sebelum Hamil harus lebih dari 0 dan maksimal 300 kg.",
+      });
+      return;
+    }
+    if (parsedTb !== null && (!Number.isFinite(parsedTb) || parsedTb <= 0 || parsedTb > 250)) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Tinggi Badan Sebelum Hamil harus lebih dari 0 dan maksimal 250 cm.",
+      });
+      return;
+    }
+    if (
+      effectiveJarak === null &&
+      parsedHamilAnakKe === null &&
+      parsedBb === null &&
+      parsedTb === null
+    ) {
+      setDataAwalFeedback({
+        type: "error",
+        message: "Isi minimal satu data awal kehamilan sebelum menyimpan.",
+      });
+      return;
+    }
+
+    setIsSavingDataAwal(true);
+    const result = await saveRiwayatDataAwalClient(queueId, {
+      category: "KLUSTER_2",
+      blok: "K2_IBU_HAMIL_DATA_AWAL",
+      data: {
+        jarak_anak_sebelumnya: effectiveJarak,
+        hamil_anak_ke: parsedHamilAnakKe,
+        bb_sebelum_hamil: parsedBb,
+        tb_sebelum_hamil: parsedTb,
+      },
+    });
+    setIsSavingDataAwal(false);
+
+    if (!result.ok) {
+      if (result.requiresPetugas) {
+        onRequirePetugas?.();
+      }
+      setDataAwalFeedback({ type: "error", message: result.message });
+      return;
+    }
+
+    if (result.payload.blok === "K2_IBU_HAMIL_DATA_AWAL") {
+      setSavedData1x({
+        jarak_anak_sebelumnya: result.payload.data.jarak_anak_sebelumnya ?? undefined,
+        hamil_anak_ke: result.payload.data.hamil_anak_ke ?? undefined,
+        bb_sebelum_hamil: result.payload.data.bb_sebelum_hamil ?? undefined,
+        tb_sebelum_hamil: result.payload.data.tb_sebelum_hamil ?? undefined,
+      });
+      onRiwayatDataAwalSaved?.(result.payload);
+    }
+
+    setIsEditingDataAwal(false);
+    onEditStateChange?.("K2_IBU_HAMIL_DATA_AWAL", false);
+    setDataAwalFeedback({
+      type: "success",
+      message: isPersistedData1x
+        ? "Koreksi data awal kehamilan berhasil disimpan."
+        : "Data awal kehamilan berhasil disimpan.",
+    });
+  }
 
   /**
    * Handler perubahan field Hamil Anak ke.
@@ -733,10 +925,10 @@ export function FormIbuHamil({
       usia,
       nama_pasangan: namaPasanganDraft || null,
       no_hp: noHpDraft || null,
-      jarak_anak_sebelumnya: isData1xLocked ? data1xManual?.jarak_anak_sebelumnya : jarakAnakPilihan,
-      hamil_anak_ke: isData1xLocked ? data1xManual?.hamil_anak_ke : (hamilAnakKeDraft ? parseInt(hamilAnakKeDraft, 10) : null),
-      bb_sebelum_hamil: isData1xLocked ? data1xManual?.bb_sebelum_hamil : (bbSebelumHamil ? parseFloat(bbSebelumHamil.replace(",", ".")) : null),
-      tb_sebelum_hamil: isData1xLocked ? data1xManual?.tb_sebelum_hamil : (tbSebelumHamil ? parseFloat(tbSebelumHamil.replace(",", ".")) : null),
+      jarak_anak_sebelumnya: isData1xLocked ? savedData1x?.jarak_anak_sebelumnya : jarakAnakPilihan,
+      hamil_anak_ke: isData1xLocked ? savedData1x?.hamil_anak_ke : (hamilAnakKeDraft ? parseInt(hamilAnakKeDraft, 10) : null),
+      bb_sebelum_hamil: isData1xLocked ? savedData1x?.bb_sebelum_hamil : (bbSebelumHamil ? parseFloat(bbSebelumHamil.replace(",", ".")) : null),
+      tb_sebelum_hamil: isData1xLocked ? savedData1x?.tb_sebelum_hamil : (tbSebelumHamil ? parseFloat(tbSebelumHamil.replace(",", ".")) : null),
       waktu_ke_posyandu: waktuKePosyandu,
       usia_kehamilan: usiaKehamilanEffective,
       berat_badan: beratBadan ? parseFloat(beratBadan.replace(",", ".")) : null,
@@ -827,7 +1019,7 @@ export function FormIbuHamil({
     });
   }, [
     usia, namaPasanganDraft, noHpDraft, noHpError,
-    isData1xLocked, data1xManual, jarakAnakPilihan, hamilAnakKeDraft, bbSebelumHamil, tbSebelumHamil,
+    isData1xLocked, savedData1x, jarakAnakPilihan, hamilAnakKeDraft, bbSebelumHamil, tbSebelumHamil,
     waktuKePosyandu, waktuKePosyanduError, isKunjunganPertama, usiaKehamilanManual, usiaKehamilanEffective,
     beratBadan, sesuaiKurvaBb, lila, kekEffective, sistole, diastole, sesuaiKurvaSistoleDiastole,
     batukTerusMenerus, demamLebih2Minggu, bbTidakNaikTurun2Bulan, kontakEratTbc,
@@ -1019,31 +1211,50 @@ export function FormIbuHamil({
             <FormField>
               <LockedReadOnlyField
                 label="Jarak Anak Sebelumnya dengan Kehamilan Saat Ini"
-                value={data1xManual.jarak_anak_sebelumnya}
+                value={savedData1x?.jarak_anak_sebelumnya}
               />
             </FormField>
 
             <FormField>
               <LockedReadOnlyField
                 label="Hamil Anak ke"
-                value={data1xManual.hamil_anak_ke}
+                value={savedData1x?.hamil_anak_ke}
               />
             </FormField>
 
             <FormField>
               <LockedReadOnlyField
                 label="Berat Badan Sebelum Hamil"
-                value={data1xManual.bb_sebelum_hamil}
+                value={savedData1x?.bb_sebelum_hamil}
                 suffix="kg"
               />
             </FormField>
 
             <FormField>
-              <LockedReadOnlyField
-                label="Tinggi Badan Sebelum Hamil"
-                value={data1xManual.tb_sebelum_hamil}
-                suffix="cm"
-              />
+              <div className="grid gap-2.5">
+                <LockedReadOnlyField
+                  label="Tinggi Badan Sebelum Hamil"
+                  value={savedData1x?.tb_sebelum_hamil}
+                  suffix="cm"
+                />
+                {queueId && category ? (
+                  <RiwayatDataAwalControls
+                    idPrefix="ibu-hamil-data-awal"
+                    isPersisted={isPersistedData1x}
+                    isEditing={isEditingDataAwal}
+                    isSaving={isSavingDataAwal}
+                    requireConfirmation
+                    editLabel="Edit Data Awal"
+                    saveLabel="Simpan Data Awal"
+                    confirmTitle="Koreksi Data Awal Kehamilan?"
+                    confirmDescription="Perubahan ini akan memperbarui data awal kehamilan (jarak anak sebelumnya, hamil anak ke, BB dan TB sebelum hamil) sebagai acuan kunjungan berikutnya. Data usia kehamilan awal dan arsip kunjungan sebelumnya tidak akan berubah."
+                    feedback={dataAwalFeedback}
+                    onEdit={handleStartEditDataAwal}
+                    onCancel={handleCancelEditDataAwal}
+                    onSave={handleSaveDataAwal}
+                  />
+                ) : null}
+              </div>
             </FormField>
           </>
         ) : (
@@ -1162,24 +1373,44 @@ export function FormIbuHamil({
              * (K2_Ibu_Hamil.md §Identitas › Field dan Tipe Input)
              */}
             <FormField>
-              <label className="grid gap-1.5 text-sm font-medium text-foreground">
-                Tinggi Badan Sebelum Hamil
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="tb-sebelum-hamil"
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={tbSebelumHamil}
-                    onChange={(e) => setTbSebelumHamil(e.target.value)}
-                    className="flex-1"
-                    placeholder="Contoh: 165"
+              <div className="grid gap-2.5">
+                <label className="grid gap-1.5 text-sm font-medium text-foreground">
+                  Tinggi Badan Sebelum Hamil
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="tb-sebelum-hamil"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={tbSebelumHamil}
+                      onChange={(e) => setTbSebelumHamil(e.target.value)}
+                      className="flex-1"
+                      placeholder="Contoh: 165"
+                    />
+                    <span className="shrink-0 text-sm text-muted-foreground">
+                      cm
+                    </span>
+                  </div>
+                </label>
+
+                {queueId && category ? (
+                  <RiwayatDataAwalControls
+                    idPrefix="ibu-hamil-data-awal"
+                    isPersisted={isPersistedData1x}
+                    isEditing={isEditingDataAwal}
+                    isSaving={isSavingDataAwal}
+                    requireConfirmation
+                    editLabel="Edit Data Awal"
+                    saveLabel="Simpan Data Awal"
+                    confirmTitle="Koreksi Data Awal Kehamilan?"
+                    confirmDescription="Perubahan ini akan memperbarui data awal kehamilan (jarak anak sebelumnya, hamil anak ke, BB dan TB sebelum hamil) sebagai acuan kunjungan berikutnya. Data usia kehamilan awal dan arsip kunjungan sebelumnya tidak akan berubah."
+                    feedback={dataAwalFeedback}
+                    onEdit={handleStartEditDataAwal}
+                    onCancel={handleCancelEditDataAwal}
+                    onSave={handleSaveDataAwal}
                   />
-                  <span className="shrink-0 text-sm text-muted-foreground">
-                    cm
-                  </span>
-                </div>
-              </label>
+                ) : null}
+              </div>
             </FormField>
           </>
         )}

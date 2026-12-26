@@ -13,6 +13,7 @@ import prisma from "@/lib/prisma";
 import { hitungDerivedWarga, hitungStatusUsia } from "@/lib/usia";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { resolveRiwayatDanDataAwalForWarga } from "@/server/riwayat-data-awal";
 import { buildExactRtRwFieldFilter } from "@/server/wilayah";
 import {
   normalizeRtFilterValue,
@@ -30,11 +31,7 @@ import {
 } from "@/lib/skrining";
 import { hitungUsiaKehamilanSaatIni } from "@/lib/kehamilan";
 import type { JarakAnakOption } from "@/lib/validations/k2-ibu-hamil";
-import {
-  CARA_PERSALINAN_OPTIONS,
-  type CaraPersalinanOption,
-  type IdentitasData1xPersalinanInput,
-} from "@/lib/validations/k2-ibu-nifas-menyusui";
+import { type IdentitasData1xPersalinanInput } from "@/lib/validations/k2-ibu-nifas-menyusui";
 import {
   evaluasiIndikatorSection2Aks,
   hitungTingkatKetergantunganAks,
@@ -2903,14 +2900,10 @@ export async function getQueueScreeningContext(
   const [
     bidan,
     penugasanAktif,
-    riwayatData1x,
+    riwayatDataAwal,
     riwayatBbBulanSebelumnya,
-    riwayatData1xAnakRemaja,
     riwayatEvaluasiAnemiaAnakRemaja,
     siklusKehamilan,
-    riwayatData1xIbuHamil,
-    riwayatData1xNifasMenyusui,
-    riwayatData1xDewasaLansia,
     riwayatKjTahunIni,
     riwayatSkilasTahunIni,
     riwayatAksTahunIni,
@@ -2922,18 +2915,16 @@ export async function getQueueScreeningContext(
       orderBy: { created_at: "desc" },
       include: { kader: { select: { jabatan: true, nama_kader: true } } },
     }),
-    // Query riwayat data 1x manual hanya untuk sasaran Bayi/Balita/Apras.
-    // Ambil hasil_skrining terdahulu paling terbaru yang menyimpan data ini.
-    isBayiBalitaApras
-      ? prisma.hasil_skrining.findFirst({
-        where: {
-          warga_id: warga.id,
-          kategori_form_skrining: "Form Bayi/Balita/Apras",
-        },
-        orderBy: { tanggal_kunjungan: "asc" },
-        select: { payload_jawaban: true },
-      })
-      : Promise.resolve(null),
+    // Prioritaskan profil_riwayat_skrining_warga, lalu fallback ke hasil_skrining TERBARU (DESC).
+    // Membedakan tegas belum pernah diisi (null) vs sudah diisi tapi kosong ([]).
+    resolveRiwayatDanDataAwalForWarga({
+      wargaId: warga.id,
+      isBayiBalitaApras,
+      isAnakRemaja,
+      isIbuHamil,
+      isIbuNifasMenyusui,
+      isDewasaLansia,
+    }),
     // Query BB bulan sebelumnya: ambil hasil_skrining terbaru sebelum tanggal operasional antrean saat ini
     // untuk mendapatkan tanggal_kunjungan dan berat_badan dari payload_jawaban.
     // Digunakan hanya untuk sasaran Bayi/Balita/Apras; null untuk sasaran lain.
@@ -2947,21 +2938,6 @@ export async function getQueueScreeningContext(
         },
         orderBy: { tanggal_kunjungan: "desc" },
         select: { tanggal_kunjungan: true, payload_jawaban: true },
-      })
-      : Promise.resolve(null),
-    // Query riwayat data 1x manual hanya untuk sasaran Anak/Remaja.
-    // Ambil hasil_skrining pertama (kunjungan pertama) yang menyimpan data ini.
-    // Digunakan untuk menentukan apakah Riwayat Keluarga (Penyakit) dan
-    // Perilaku Berisiko Diri Sendiri sudah pernah diisi (terkunci pada kunjungan ke-2+).
-    // Ref: K2_AnakRemaja.md §Identitas › Aturan Pengisian Data Satu Kali.
-    isAnakRemaja
-      ? prisma.hasil_skrining.findFirst({
-        where: {
-          warga_id: warga.id,
-          kategori_form_skrining: "Form Anak/Remaja",
-        },
-        orderBy: { tanggal_kunjungan: "asc" },
-        select: { payload_jawaban: true },
       })
       : Promise.resolve(null),
     // Query riwayat evaluasi Section 4 (Kadar Hb & Anemia) untuk seluruh Anak/Remaja (referensi historis).
@@ -2987,47 +2963,6 @@ export async function getQueueScreeningContext(
           tanggal_kunjungan_pertama: true,
           usia_kehamilan_awal: true,
         },
-      })
-      : Promise.resolve(null),
-    // Query riwayat data 1x manual dari kunjungan pertama Form Ibu Hamil.
-    isIbuHamil
-      ? prisma.hasil_skrining.findFirst({
-        where: {
-          warga_id: warga.id,
-          kategori_form_skrining: "Form Ibu Hamil",
-        },
-        orderBy: { tanggal_kunjungan: "asc" },
-        select: { payload_jawaban: true },
-      })
-      : Promise.resolve(null),
-    // Query riwayat data 1x manual dari kunjungan pertama Form Ibu Nifas/Menyusui.
-    // Diambil dari hasil_skrining pertama (kunjungan pertama) untuk mendapatkan
-    // data persalinan yang diisi 1x secara manual.
-    // Digunakan untuk menampilkan data tersebut sebagai read-only pada kunjungan ke-2+.
-    // Ref: K2_Ibu_NifasMenyusui.md §Identitas › Aturan Pengisian Data Persalinan.
-    isIbuNifasMenyusui
-      ? prisma.hasil_skrining.findFirst({
-        where: {
-          warga_id: warga.id,
-          kategori_form_skrining: "Form Ibu Nifas/Menyusui",
-        },
-        orderBy: { tanggal_kunjungan: "asc" },
-        select: { payload_jawaban: true },
-      })
-      : Promise.resolve(null),
-    // Query riwayat data 1x manual untuk sasaran Dewasa/Lansia (Form Dewasa/Lansia & Form AKS).
-    // Ambil hasil_skrining pertama (kunjungan pertama) yang menyimpan data ini.
-    // Digunakan untuk menentukan apakah Riwayat Keluarga (Penyakit), Riwayat Diri Sendiri,
-    // dan Perilaku Berisiko Diri Sendiri sudah pernah diisi (terkunci pada kunjungan ke-2+).
-    // Ref: K3_DewasaLansia.md & K3_Aks.md §Identitas › Aturan Pengisian Data Riwayat dan Perilaku.
-    isDewasaLansia
-      ? prisma.hasil_skrining.findFirst({
-        where: {
-          warga_id: warga.id,
-          kategori_form_skrining: { in: ["Form Dewasa/Lansia", "Form AKS"] },
-        },
-        orderBy: { tanggal_kunjungan: "asc" },
-        select: { payload_jawaban: true },
       })
       : Promise.resolve(null),
     // Query riwayat Form Kesehatan Jiwa tahun berjalan (§14.2, §14.3, §14.4)
@@ -3079,19 +3014,15 @@ export async function getQueueScreeningContext(
     }),
   ]);
 
-  // Ekstrak berat_badan_lahir & tinggi_badan_lahir dari payload_jawaban JSONB.
-  // Nilai null apabila sasaran bukan Bayi/Balita/Apras atau belum pernah diisi.
-  let bbLahir: number | null = null;
-  let tbLahir: number | null = null;
-  if (riwayatData1x?.payload_jawaban) {
-    const payload = riwayatData1x.payload_jawaban as Record<string, unknown>;
-    if (typeof payload["berat_badan_lahir"] === "number") {
-      bbLahir = payload["berat_badan_lahir"];
-    }
-    if (typeof payload["tinggi_badan_lahir"] === "number") {
-      tbLahir = payload["tinggi_badan_lahir"];
-    }
-  }
+  const {
+    bbLahir,
+    tbLahir,
+    riwayatKeluargaPenyakit,
+    riwayatDiriSendiri,
+    perilakuBerisikoDiriSendiri,
+    data1xIbuHamil,
+    data1xNifasMenyusui,
+  } = riwayatDataAwal;
 
   // Evaluasi riwayat penimbangan bulan sebelumnya untuk Bayi/Balita/Apras:
   // - HADIR_RUTIN: Kunjungan terakhir tepat pada bulan kalender sebelumnya (diff = 1 bulan) -> bbBulanSebelumnya diisi
@@ -3129,46 +3060,6 @@ export async function getQueueScreeningContext(
     }
   }
 
-  // Ekstrak riwayat_keluarga_penyakit & perilaku_berisiko_diri_sendiri dari
-  // hasil_skrining kunjungan pertama Form Anak/Remaja.
-  // null apabila sasaran bukan Anak/Remaja atau belum pernah diisi.
-  // Ref: K2_AnakRemaja.md §Identitas › Aturan Pengisian Data Satu Kali.
-  let riwayatKeluargaPenyakit: string[] | null = null;
-  let perilakuBerisikoDiriSendiri: string[] | null = null;
-  if (riwayatData1xAnakRemaja?.payload_jawaban) {
-    const payload = riwayatData1xAnakRemaja.payload_jawaban as Record<string, unknown>;
-    const rkp = payload["riwayat_keluarga_penyakit"];
-    if (Array.isArray(rkp) && rkp.every((v) => typeof v === "string")) {
-      riwayatKeluargaPenyakit = rkp as string[];
-    }
-    const pbd = payload["perilaku_berisiko_diri_sendiri"];
-    if (Array.isArray(pbd) && pbd.every((v) => typeof v === "string")) {
-      perilakuBerisikoDiriSendiri = pbd as string[];
-    }
-  }
-
-  // Ekstrak data 1x manual Dewasa/Lansia: riwayat_keluarga_penyakit,
-  // riwayat_diri_sendiri, dan perilaku_berisiko_diri_sendiri dari hasil_skrining
-  // kunjungan pertama Form Dewasa/Lansia.
-  // null apabila sasaran bukan Dewasa/Lansia atau belum pernah diisi.
-  // Ref: K3_DewasaLansia.md §Identitas › Aturan Pengisian Data Riwayat dan Perilaku.
-  let riwayatDiriSendiri: string[] | null = null;
-  if (riwayatData1xDewasaLansia?.payload_jawaban) {
-    const payload = riwayatData1xDewasaLansia.payload_jawaban as Record<string, unknown>;
-    const rkp = payload["riwayat_keluarga_penyakit"];
-    if (Array.isArray(rkp) && rkp.every((v) => typeof v === "string")) {
-      riwayatKeluargaPenyakit = rkp as string[];
-    }
-    const rds = payload["riwayat_diri_sendiri"];
-    if (Array.isArray(rds) && rds.every((v) => typeof v === "string")) {
-      riwayatDiriSendiri = rds as string[];
-    }
-    const pbd = payload["perilaku_berisiko_diri_sendiri"];
-    if (Array.isArray(pbd) && pbd.every((v) => typeof v === "string")) {
-      perilakuBerisikoDiriSendiri = pbd as string[];
-    }
-  }
-
   // Evaluasi Section 4 (Kadar Hb & Anemia) untuk seluruh Anak/Remaja (6-17 tahun, semua jenis kelamin).
   // Data evaluasi Hb sebelumnya murni sebagai informasi referensi historis tanpa memblokir pengisian baru.
   const riwayatEvaluasiTahunan = false;
@@ -3196,56 +3087,6 @@ export async function getQueueScreeningContext(
 
       catatanEvaluasiSebelumnya = `Catatan Evaluasi Sebelumnya (${tanggalFormat}): Kadar Hb ${hb} g/dL (${anemia} - Anemia).`;
     }
-  }
-
-  // ── Data 1x Manual Ibu Hamil ─────────────────────────────────────────────────
-  // Ekstrak data identitas kehamilan 1x dari hasil_skrining kunjungan pertama.
-  // null apabila sasaran bukan Ibu Hamil atau belum pernah diisi (kunjungan pertama).
-  // Ref: K2_Ibu_Hamil.md §Identitas › Aturan Pengisian Data Kehamilan Satu Kali.
-  let data1xIbuHamil: QueueScreeningContext["data1xIbuHamil"] = null;
-  if (isIbuHamil && riwayatData1xIbuHamil?.payload_jawaban) {
-    const p = riwayatData1xIbuHamil.payload_jawaban as Record<string, unknown>;
-    const jarakAnak = p["jarak_anak_sebelumnya"];
-    const hamilAnakKe = p["hamil_anak_ke"];
-    const bbSebelumHamil = p["bb_sebelum_hamil"];
-    const tbSebelumHamil = p["tb_sebelum_hamil"];
-    data1xIbuHamil = {
-      jarak_anak_sebelumnya: (typeof jarakAnak === "string" ? jarakAnak : null) as JarakAnakOption | null,
-      hamil_anak_ke: typeof hamilAnakKe === "number" ? hamilAnakKe : null,
-      bb_sebelum_hamil: typeof bbSebelumHamil === "number" ? bbSebelumHamil : null,
-      tb_sebelum_hamil: typeof tbSebelumHamil === "number" ? tbSebelumHamil : null,
-    };
-  }
-
-  // ── Data 1x Manual Ibu Nifas/Menyusui ─────────────────────────────────────────
-  // Ekstrak data persalinan 1x dari hasil_skrining kunjungan pertama Form Ibu Nifas/Menyusui.
-  // null apabila sasaran bukan Ibu Nifas/Menyusui atau belum pernah diisi (kunjungan pertama).
-  // Ref: K2_Ibu_NifasMenyusui.md §Identitas › Aturan Pengisian Data Persalinan.
-  let data1xNifasMenyusui: QueueScreeningContext["data1xNifasMenyusui"] = null;
-  if (isIbuNifasMenyusui && riwayatData1xNifasMenyusui?.payload_jawaban) {
-    const p = riwayatData1xNifasMenyusui.payload_jawaban as Record<string, unknown>;
-    const anakKe = p["anak_ke"];
-    const tempatBersalin = p["tempat_bersalin"];
-    const caraPersalinan = p["cara_persalinan"];
-    const bbSebelumHamil = p["bb_sebelum_hamil"];
-    const tbSebelumHamil = p["tb_sebelum_hamil"];
-    const tanggalBersalin = p["tanggal_bersalin"];
-    data1xNifasMenyusui = {
-      anak_ke: typeof anakKe === "number" ? anakKe : null,
-      tempat_bersalin: typeof tempatBersalin === "string" ? tempatBersalin : null,
-      cara_persalinan:
-        typeof caraPersalinan === "string" &&
-          (CARA_PERSALINAN_OPTIONS as readonly string[]).includes(caraPersalinan)
-          ? (caraPersalinan as CaraPersalinanOption)
-          : null,
-      bb_sebelum_hamil: typeof bbSebelumHamil === "number" ? bbSebelumHamil : null,
-      tb_sebelum_hamil: typeof tbSebelumHamil === "number" ? tbSebelumHamil : null,
-      // Tanggal bersalin disimpan sebagai ISO string; konversi ke Date untuk IdentitasData1xPersalinanInput.
-      tanggal_bersalin:
-        typeof tanggalBersalin === "string" || tanggalBersalin instanceof Date
-          ? new Date(tanggalBersalin as string)
-          : null,
-    };
   }
 
   // ── Konteks siklus kehamilan aktif ───────────────────────────────────────────

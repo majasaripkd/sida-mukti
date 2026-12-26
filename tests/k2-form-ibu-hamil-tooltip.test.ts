@@ -53,8 +53,14 @@ test("Form Ibu Hamil: Verifikasi Tooltip Interaktif pada Kolom Input (Bukan pada
       "Wajib memiliki elemen tooltip dengan atribut role='tooltip'"
     );
     assert.ok(
-      fileContent.includes("Diisi pada kunjungan pertama. Tidak dapat diubah."),
-      "Teks tooltip sesuai spesifikasi: Diisi pada kunjungan pertama. Tidak dapat diubah."
+      fileContent.includes("Diisi pada kunjungan pertama. Klik Edit Data Awal untuk mengubah."),
+      "Teks tooltip sesuai spesifikasi: Diisi pada kunjungan pertama. Klik Edit Data Awal untuk mengubah."
+    );
+    assert.ok(
+      fileContent.includes('editLabel="Edit Data Awal"') &&
+      fileContent.includes('saveLabel="Simpan Data Awal"') &&
+      fileContent.includes("requireConfirmation"),
+      "Form Ibu Hamil wajib mendukung mode koreksi data awal dengan konfirmasi"
     );
   });
 

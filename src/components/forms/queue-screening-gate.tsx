@@ -36,6 +36,10 @@ import {
   type UnansweredSectionGroup,
 } from "@/lib/screening-validation-focus";
 import type { QueueCategory, QueueStatus } from "@/types/queue";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
 import {
   loadScreeningDraft,
   saveScreeningFormDraft,
@@ -151,6 +155,8 @@ function RelevantDerivedField({
 
 function ScreeningFormCard({
   form,
+  queueId,
+  category,
   identity,
   sasaranIndividu,
   usia,
@@ -169,8 +175,13 @@ function ScreeningFormCard({
   data1xNifasMenyusui,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<{
   form: { jenisForm: string; ownerCategory: "K2" | "K3" };
+  queueId: string;
+  category: QueueCategory;
   identity: ScreeningIdentity;
   sasaranIndividu: string;
   usia: number;
@@ -203,6 +214,9 @@ function ScreeningFormCard({
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }>) {
   return (
     <article className="screening-form-scope space-y-3 rounded-lg border bg-card p-5 shadow-sm">
@@ -220,6 +234,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form Bayi/Balita/Apras" ? (
         <FormBayiBalitaApras
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           jenisKelamin={identity.jenisKelamin}
           nik={identity.nik}
@@ -236,6 +252,9 @@ function ScreeningFormCard({
           statusPenimbanganSebelumnya={statusPenimbanganSebelumnya}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -250,6 +269,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form Anak/Remaja" ? (
         <FormAnakRemaja
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           nik={identity.nik}
           tanggalLahir={identity.tanggalLahir}
@@ -265,6 +286,9 @@ function ScreeningFormCard({
           catatanEvaluasiSebelumnya={catatanEvaluasiSebelumnya}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -283,6 +307,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form Ibu Hamil" ? (
         <FormIbuHamil
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           nik={identity.nik}
           tanggalLahir={identity.tanggalLahir}
@@ -307,6 +333,9 @@ function ScreeningFormCard({
           isKalkulasiFrozen={kehamilanSiklus?.isKalkulasiFrozen ?? false}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -316,6 +345,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form Ibu Nifas/Menyusui" ? (
         <FormIbuNifasMenyusui
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           nik={identity.nik}
           tanggalLahir={identity.tanggalLahir}
@@ -327,6 +358,9 @@ function ScreeningFormCard({
           statusMedis={sasaranIndividu}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -336,6 +370,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form Dewasa/Lansia" ? (
         <FormDewasaLansia
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           nik={identity.nik}
           tanggalLahir={identity.tanggalLahir}
@@ -349,6 +385,9 @@ function ScreeningFormCard({
           perilakuBerisikoDiriSendiri={perilakuBerisikoDiriSendiri}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -377,6 +416,8 @@ function ScreeningFormCard({
        */}
       {form.jenisForm === "Form AKS" ? (
         <FormAks
+          queueId={queueId}
+          category={category}
           nama={identity.nama}
           jenisKelamin={identity.jenisKelamin}
           nik={identity.nik}
@@ -390,6 +431,9 @@ function ScreeningFormCard({
           perilakuBerisikoDiriSendiri={perilakuBerisikoDiriSendiri}
           draftAnswers={draftAnswers}
           onPayloadChange={onPayloadChange}
+          onEditStateChange={onEditStateChange}
+          onRiwayatDataAwalSaved={onRiwayatDataAwalSaved}
+          onRequirePetugas={onRequirePetugas}
         />
       ) : null}
 
@@ -452,7 +496,87 @@ export function QueueScreeningGate({
   const [isSaving, setIsSaving] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [screeningDraft, setScreeningDraft] = useState<ScreeningDraft | null>(null);
+  const [editingBlocks, setEditingBlocks] = useState<Record<string, boolean>>({});
+  const editingBlocksRef = useRef<Record<string, boolean>>({});
   const petugasCtx = usePetugasAktifOptional();
+
+  const handleEditStateChange = useCallback(
+    (blok: RiwayatDataAwalBlok, isEditing: boolean) => {
+      editingBlocksRef.current = {
+        ...editingBlocksRef.current,
+        [blok]: isEditing,
+      };
+      setEditingBlocks((prev) => {
+        if (prev[blok] === isEditing) return prev;
+        return { ...prev, [blok]: isEditing };
+      });
+    },
+    [],
+  );
+
+  const handleRiwayatDataAwalSaved = useCallback(
+    (saved: RiwayatDataAwalSavedPayload) => {
+      setContext((current) => {
+        if (saved.blok === "K3_RIWAYAT_PERILAKU") {
+          return {
+            ...current,
+            riwayatKeluargaPenyakit: saved.data.riwayat_keluarga_penyakit,
+            riwayatDiriSendiri: saved.data.riwayat_diri_sendiri,
+            perilakuBerisikoDiriSendiri: saved.data.perilaku_berisiko_diri_sendiri,
+          };
+        }
+        if (saved.blok === "K2_ANAK_REMAJA_RIWAYAT_PERILAKU") {
+          return {
+            ...current,
+            riwayatKeluargaPenyakit: saved.data.riwayat_keluarga_penyakit,
+            perilakuBerisikoDiriSendiri: saved.data.perilaku_berisiko_diri_sendiri,
+          };
+        }
+        if (saved.blok === "K2_BAYI_BALITA_APRAS_DATA_AWAL") {
+          return {
+            ...current,
+            bbLahir: saved.data.berat_badan_lahir,
+            tbLahir: saved.data.tinggi_badan_lahir,
+          };
+        }
+        if (saved.blok === "K2_IBU_HAMIL_DATA_AWAL") {
+          return {
+            ...current,
+            data1xIbuHamil: {
+              jarak_anak_sebelumnya: saved.data.jarak_anak_sebelumnya,
+              hamil_anak_ke: saved.data.hamil_anak_ke,
+              bb_sebelum_hamil: saved.data.bb_sebelum_hamil,
+              tb_sebelum_hamil: saved.data.tb_sebelum_hamil,
+            },
+          };
+        }
+        if (saved.blok === "K2_IBU_NIFAS_MENYUSUI_DATA_AWAL") {
+          return {
+            ...current,
+            data1xNifasMenyusui: {
+              anak_ke: saved.data.anak_ke,
+              tempat_bersalin: saved.data.tempat_bersalin,
+              cara_persalinan: saved.data.cara_persalinan,
+              bb_sebelum_hamil: saved.data.bb_sebelum_hamil,
+              tb_sebelum_hamil: saved.data.tb_sebelum_hamil,
+              tanggal_bersalin: saved.data.tanggal_bersalin
+                ? new Date(`${saved.data.tanggal_bersalin}T00:00:00.000Z`)
+                : null,
+            },
+          };
+        }
+        return current;
+      });
+      setMessage((prev) =>
+        prev && prev.includes("belum disimpan atau dibatalkan") ? null : prev,
+      );
+    },
+    [],
+  );
+
+  const handleRequirePetugas = useCallback(() => {
+    petugasCtx?.openModal();
+  }, [petugasCtx]);
 
   useEffect(() => {
     cleanOldScreeningDrafts();
@@ -754,6 +878,11 @@ export function QueueScreeningGate({
       return;
     }
 
+    // Abaikan klik pada kontrol khusus Edit/Batal/Simpan blok Riwayat/Data Awal
+    if (target.closest("[data-riwayat-controls]")) {
+      return;
+    }
+
     // Abaikan tombol aksi di luar form (Simpan, Lewati, Panggil Warga, dsb.)
     const actionBtn = target.closest('button');
     if (
@@ -800,6 +929,23 @@ export function QueueScreeningGate({
   async function handleSave(skipAnnualFollowUp = false, forceSave = false, overrideSkipped?: string[]) {
     if (isMutating || isSaving) return;
     const effectiveSkipped = overrideSkipped ?? skippedAnnualForms;
+
+    // Perlindungan agar perubahan blok Riwayat/Data Awal yang masih dalam mode Edit tidak hilang diam-diam
+    const hasUnsavedEditBlock =
+      Object.values(editingBlocksRef.current).some(Boolean) ||
+      Object.values(editingBlocks).some(Boolean);
+    if (!skipAnnualFollowUp && hasUnsavedEditBlock) {
+      setMessage(
+        "Masih ada blok Riwayat/Data Awal yang sedang diedit dan belum disimpan atau dibatalkan. Silakan tekan tombol Simpan atau Batal pada blok tersebut terlebih dahulu.",
+      );
+      setTimeout(() => {
+        const editingEl = formContainerRef.current?.querySelector<HTMLElement>(
+          '[data-riwayat-block-editing="true"]',
+        );
+        editingEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 80);
+      return;
+    }
 
     // Logika bertahap: Validasi pertanyaan belum terisi dan konfirmasi penyimpanan draf
     if (!skipAnnualFollowUp && !forceSave) {
@@ -1403,6 +1549,8 @@ export function QueueScreeningGate({
           <ScreeningFormCard
             key={`${form.jenisForm}_${context.queueId}_${mounted ? "ready" : "init"}`}
             form={form}
+            queueId={context.queueId}
+            category={category}
             identity={context.identity}
             sasaranIndividu={context.sasaranIndividu}
             usia={context.usia}
@@ -1421,6 +1569,9 @@ export function QueueScreeningGate({
             data1xNifasMenyusui={context.data1xNifasMenyusui}
             draftAnswers={screeningDraft?.forms?.[form.jenisForm] ?? null}
             onPayloadChange={(payload) => handlePayloadChange(form.jenisForm, payload)}
+            onEditStateChange={handleEditStateChange}
+            onRiwayatDataAwalSaved={handleRiwayatDataAwalSaved}
+            onRequirePetugas={handleRequirePetugas}
           />
         ))}
       </div>

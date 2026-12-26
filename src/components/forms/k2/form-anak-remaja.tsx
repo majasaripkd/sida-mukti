@@ -18,6 +18,16 @@ import {
   TEKANAN_DARAH_OPTIONS,
 } from "@/lib/validations/k2-anak-remaja";
 import { cn, formatJenisKelamin, getTodayJakartaDateString } from "@/lib/utils";
+import {
+  RiwayatDataAwalControls,
+  saveRiwayatDataAwalClient,
+  type RiwayatDataAwalFeedback,
+} from "@/components/forms/shared/riwayat-data-awal-controls";
+import type {
+  RiwayatDataAwalBlok,
+  RiwayatDataAwalSavedPayload,
+} from "@/lib/validations/riwayat-data-awal";
+import type { QueueCategory } from "@/types/queue";
 
 // ─── Data 1x Manual — Riwayat Keluarga (Penyakit) & Perilaku Berisiko ────────
 //
@@ -139,7 +149,7 @@ function LockIcon() {
 function LockedChoiceTooltip({
   isLocked,
   children,
-  message = "Diisi pada kunjungan pertama. Tidak dapat diubah.",
+  message = "Diisi pada kunjungan pertama. Klik Edit Riwayat untuk mengubah.",
 }: Readonly<{
   isLocked: boolean;
   children: React.ReactNode;
@@ -231,6 +241,8 @@ function AutoFillLockedField({
  * - Jika salah satu atau keduanya non-null (kunjungan ke-2+): read-only (terkunci).
  */
 export function FormAnakRemaja({
+  queueId,
+  category,
   nama = "",
   nik = "",
   tanggalLahir = "",
@@ -246,7 +258,12 @@ export function FormAnakRemaja({
   catatanEvaluasiSebelumnya,
   draftAnswers,
   onPayloadChange,
+  onEditStateChange,
+  onRiwayatDataAwalSaved,
+  onRequirePetugas,
 }: Readonly<{
+  queueId?: string;
+  category?: QueueCategory;
   nama?: string;
   nik?: string;
   tanggalLahir?: string;
@@ -290,6 +307,9 @@ export function FormAnakRemaja({
     isValid: boolean;
     errors?: string[];
   }) => void;
+  onEditStateChange?: (blok: RiwayatDataAwalBlok, isEditing: boolean) => void;
+  onRiwayatDataAwalSaved?: (saved: RiwayatDataAwalSavedPayload) => void;
+  onRequirePetugas?: () => void;
 }>) {
   // Field data pelengkap yang dapat diisi jika belum ada di master_warga
   const isNamaIbuEditable = !initialNamaIbu;
@@ -322,22 +342,118 @@ export function FormAnakRemaja({
     }
   }
 
-  /**
-   * Data terkunci apabila salah satu atau keduanya sudah tersimpan dari
-   * kunjungan pertama. Berlaku untuk seluruh section Identitas ini secara atomik
-   * (tidak boleh diisi sebagian).
-   */
-  const isLocked =
-    initialRiwayatKeluargaPenyakit !== null ||
-    initialPerilakuBerisikoDiriSendiri !== null;
+  const [savedRiwayatKeluarga, setSavedRiwayatKeluarga] = useState<string[] | null>(
+    initialRiwayatKeluargaPenyakit,
+  );
+  const [savedPerilakuBerisiko, setSavedPerilakuBerisiko] = useState<string[] | null>(
+    initialPerilakuBerisikoDiriSendiri,
+  );
+  const [isEditingRiwayat, setIsEditingRiwayat] = useState(false);
+  const [isSavingRiwayat, setIsSavingRiwayat] = useState(false);
+  const [riwayatFeedback, setRiwayatFeedback] = useState<RiwayatDataAwalFeedback | null>(null);
 
-  // State input untuk kunjungan pertama (hanya aktif jika belum pernah diisi).
+  useEffect(() => {
+    if (!isEditingRiwayat) {
+      setSavedRiwayatKeluarga(initialRiwayatKeluargaPenyakit);
+      setSavedPerilakuBerisiko(initialPerilakuBerisikoDiriSendiri);
+    }
+  }, [
+    isEditingRiwayat,
+    initialRiwayatKeluargaPenyakit,
+    initialPerilakuBerisikoDiriSendiri,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onEditStateChange?.("K2_ANAK_REMAJA_RIWAYAT_PERILAKU", false);
+    };
+  }, [onEditStateChange]);
+
+  const isPersistedRiwayat =
+    savedRiwayatKeluarga !== null ||
+    savedPerilakuBerisiko !== null;
+
+  /**
+   * Default terkunci pada kunjungan ke-2+; terbuka pada kunjungan ke-1 atau saat mode Edit aktif.
+   */
+  const isLocked = isPersistedRiwayat && !isEditingRiwayat;
+
+  // State input untuk kunjungan pertama atau saat mode Edit aktif.
   const [riwayatKeluarga, setRiwayatKeluarga] = useState<
     RiwayatKeluargaPenyakitOption[]
-  >(() => (draftAnswers?.riwayat_keluarga_penyakit as RiwayatKeluargaPenyakitOption[]) ?? []);
+  >(() =>
+    isPersistedRiwayat
+      ? ((initialRiwayatKeluargaPenyakit ?? []) as RiwayatKeluargaPenyakitOption[])
+      : ((draftAnswers?.riwayat_keluarga_penyakit as RiwayatKeluargaPenyakitOption[]) ?? []),
+  );
   const [perilakuBerisiko, setPerilakuBerisiko] = useState<
     PerilakuBerisikoOption[]
-  >(() => (draftAnswers?.perilaku_berisiko_diri_sendiri as PerilakuBerisikoOption[]) ?? []);
+  >(() =>
+    isPersistedRiwayat
+      ? ((initialPerilakuBerisikoDiriSendiri ?? []) as PerilakuBerisikoOption[])
+      : ((draftAnswers?.perilaku_berisiko_diri_sendiri as PerilakuBerisikoOption[]) ?? []),
+  );
+
+  function handleStartEditRiwayat() {
+    setRiwayatKeluarga(
+      ((savedRiwayatKeluarga ?? []) as RiwayatKeluargaPenyakitOption[]).slice(),
+    );
+    setPerilakuBerisiko(
+      ((savedPerilakuBerisiko ?? []) as PerilakuBerisikoOption[]).slice(),
+    );
+    setRiwayatFeedback(null);
+    setIsEditingRiwayat(true);
+    onEditStateChange?.("K2_ANAK_REMAJA_RIWAYAT_PERILAKU", true);
+  }
+
+  function handleCancelEditRiwayat() {
+    setRiwayatKeluarga(
+      ((savedRiwayatKeluarga ?? []) as RiwayatKeluargaPenyakitOption[]).slice(),
+    );
+    setPerilakuBerisiko(
+      ((savedPerilakuBerisiko ?? []) as PerilakuBerisikoOption[]).slice(),
+    );
+    setRiwayatFeedback(null);
+    setIsEditingRiwayat(false);
+    onEditStateChange?.("K2_ANAK_REMAJA_RIWAYAT_PERILAKU", false);
+  }
+
+  async function handleSaveRiwayat() {
+    if (!queueId || !category || isSavingRiwayat) return;
+    setIsSavingRiwayat(true);
+    setRiwayatFeedback(null);
+
+    const result = await saveRiwayatDataAwalClient(queueId, {
+      category: "KLUSTER_2",
+      blok: "K2_ANAK_REMAJA_RIWAYAT_PERILAKU",
+      data: {
+        riwayat_keluarga_penyakit: riwayatKeluarga,
+        perilaku_berisiko_diri_sendiri: perilakuBerisiko,
+      },
+    });
+
+    setIsSavingRiwayat(false);
+    if (!result.ok) {
+      if (result.requiresPetugas) {
+        onRequirePetugas?.();
+      }
+      setRiwayatFeedback({ type: "error", message: result.message });
+      return;
+    }
+
+    if (result.payload.blok === "K2_ANAK_REMAJA_RIWAYAT_PERILAKU") {
+      setSavedRiwayatKeluarga(result.payload.data.riwayat_keluarga_penyakit);
+      setSavedPerilakuBerisiko(result.payload.data.perilaku_berisiko_diri_sendiri);
+      onRiwayatDataAwalSaved?.(result.payload);
+    }
+
+    setIsEditingRiwayat(false);
+    onEditStateChange?.("K2_ANAK_REMAJA_RIWAYAT_PERILAKU", false);
+    setRiwayatFeedback({
+      type: "success",
+      message: "Riwayat penyakit dan perilaku berisiko berhasil disimpan.",
+    });
+  }
 
   // ─── State Section 1 ───────────────────────────────────────────────────────
   // Waktu ke Posyandu: representasi UI dari riwayat_pendaftaran.waktu_daftar.
@@ -604,14 +720,14 @@ export function FormAnakRemaja({
     );
   }
 
-  // Nilai yang ditampilkan dalam mode locked berasal dari riwayat kunjungan pertama.
+  // Nilai yang ditampilkan dalam mode locked berasal dari data tersimpan terkini.
   const displayedRiwayatKeluarga: string[] = useMemo(
-    () => (isLocked ? (initialRiwayatKeluargaPenyakit ?? []) : riwayatKeluarga),
-    [isLocked, initialRiwayatKeluargaPenyakit, riwayatKeluarga],
+    () => (isLocked ? (savedRiwayatKeluarga ?? []) : riwayatKeluarga),
+    [isLocked, savedRiwayatKeluarga, riwayatKeluarga],
   );
   const displayedPerilakuBerisiko: string[] = useMemo(
-    () => (isLocked ? (initialPerilakuBerisikoDiriSendiri ?? []) : perilakuBerisiko),
-    [isLocked, initialPerilakuBerisikoDiriSendiri, perilakuBerisiko],
+    () => (isLocked ? (savedPerilakuBerisiko ?? []) : perilakuBerisiko),
+    [isLocked, savedPerilakuBerisiko, perilakuBerisiko],
   );
 
   useEffect(() => {
@@ -877,6 +993,21 @@ export function FormAnakRemaja({
                 </LockedChoiceTooltip>
               ))}
             </ChoiceChipGroup>
+
+            {queueId && category ? (
+              <RiwayatDataAwalControls
+                idPrefix="ar-riwayat-perilaku"
+                isPersisted={isPersistedRiwayat}
+                isEditing={isEditingRiwayat}
+                isSaving={isSavingRiwayat}
+                editLabel="Edit Riwayat"
+                saveLabel="Simpan Riwayat"
+                feedback={riwayatFeedback}
+                onEdit={handleStartEditRiwayat}
+                onCancel={handleCancelEditRiwayat}
+                onSave={handleSaveRiwayat}
+              />
+            ) : null}
           </div>
         </FormField>
       </FormSection>

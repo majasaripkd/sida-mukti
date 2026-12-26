@@ -3,6 +3,7 @@ import { updateHasilSkriningK2, updateHasilSkriningK3 } from "@/server/skrining"
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import { resolveNamaBidanAktif } from "@/server/petugas-aktif";
 
 /**
  * Route Handler PATCH /api/bidan/master-warga/skrining
@@ -34,7 +35,7 @@ export async function PATCH(request: Request) {
     }
 
     const session = await auth();
-    const namaAktor = session?.user?.name || "Bidan Desa";
+    const namaAktor = await resolveNamaBidanAktif(session?.user?.name);
 
     // Cek kategori form skrining untuk menentukan handler Kluster 2 atau Kluster 3
     const existing = await prisma.hasil_skrining.findUnique({
@@ -62,14 +63,16 @@ export async function PATCH(request: Request) {
         hasilSkriningId,
         updatedFields ?? {},
         namaAktor,
-        "Bidan"
+        "Bidan",
+        { pengeditKaderId: null },
       );
     } else {
       result = await updateHasilSkriningK3(
         hasilSkriningId,
         updatedFields ?? {},
         namaAktor,
-        "Bidan"
+        "Bidan",
+        { pengeditKaderId: null },
       );
     }
 

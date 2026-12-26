@@ -3,6 +3,10 @@ import { ZodError } from "zod";
 
 import { simpanHasilSkriningK2, simpanHasilSkriningK3 } from "@/server/skrining";
 import { SplitPayloadK2Input, SplitPayloadK3Input } from "@/lib/validations/skrining";
+import {
+  PetugasAktifRequiredError,
+  requirePetugasAktifForWrite,
+} from "@/server/petugas-aktif";
 
 import { requireClusterDesk } from "../../../_authorization";
 
@@ -26,6 +30,8 @@ export async function POST(
 
   try {
     const { queueId } = await context.params;
+    const deskModule = category === "KLUSTER_2" ? "Meja Kluster 2" : "Meja Kluster 3";
+    const petugas = await requirePetugasAktifForWrite(deskModule);
 
     if (category === "KLUSTER_2") {
       const payload = data.payload as SplitPayloadK2Input;
@@ -40,6 +46,8 @@ export async function POST(
         skipAnnualFollowUp,
         isLastAnnualForm,
         skippedAnnualForms,
+        pencatatKaderId: petugas.kaderId,
+        pencatatNamaSnapshot: petugas.namaSnapshot,
       });
 
       return NextResponse.json({
@@ -61,6 +69,8 @@ export async function POST(
         skipAnnualFollowUp,
         isLastAnnualForm,
         skippedAnnualForms,
+        pencatatKaderId: petugas.kaderId,
+        pencatatNamaSnapshot: petugas.namaSnapshot,
       });
 
       return NextResponse.json({
@@ -71,6 +81,12 @@ export async function POST(
 
     return NextResponse.json({ message: "Kategori belum diimplementasikan." }, { status: 501 });
   } catch (error) {
+    if (error instanceof PetugasAktifRequiredError) {
+      return NextResponse.json(
+        { code: error.code, message: error.message },
+        { status: 409 },
+      );
+    }
     if (error instanceof ZodError) {
       return NextResponse.json(
         {

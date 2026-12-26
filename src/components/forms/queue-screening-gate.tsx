@@ -22,9 +22,11 @@ import { FormKesehatanJiwa } from "@/components/forms/shared/form-kesehatan-jiwa
 import { Button } from "@/components/ui/button";
 import { FormField, FormSection } from "@/components/ui/form-section";
 import { Input } from "@/components/ui/input";
-import { PhoneCall, ArrowUp, CheckCircle2 } from "lucide-react";
+import { PhoneCall, ArrowUp, CheckCircle2, UserCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
+import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
+import { PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
 import {
   findScreeningErrorTarget,
   highlightScreeningError,
@@ -450,6 +452,7 @@ export function QueueScreeningGate({
   const [isSaving, setIsSaving] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [screeningDraft, setScreeningDraft] = useState<ScreeningDraft | null>(null);
+  const petugasCtx = usePetugasAktifOptional();
 
   useEffect(() => {
     cleanOldScreeningDrafts();
@@ -983,12 +986,16 @@ export function QueueScreeningGate({
         });
 
         const k3Result = await readJsonSafely<{
+          code?: string;
           message?: string;
           error?: string;
           requiresAnnualFollowUp?: boolean;
           pendingAnnualForms?: string[];
         }>(k3Response);
         if (!k3Response.ok || !k3Result) {
+          if (k3Result?.code === PETUGAS_REQUIRED_CODE) {
+            petugasCtx?.openModal();
+          }
           throw new Error(
             extractResponseErrorMessage(k3Result, "Gagal menyimpan hasil skrining."),
           );
@@ -1126,12 +1133,16 @@ export function QueueScreeningGate({
       });
 
       const result = await readJsonSafely<{
+        code?: string;
         message?: string;
         error?: string;
         requiresAnnualFollowUp?: boolean;
         pendingAnnualForms?: string[];
       }>(response);
       if (!response.ok || !result) {
+        if (result?.code === PETUGAS_REQUIRED_CODE) {
+          petugasCtx?.openModal();
+        }
         throw new Error(
           extractResponseErrorMessage(result, "Gagal menyimpan hasil skrining."),
         );
@@ -1308,6 +1319,25 @@ export function QueueScreeningGate({
               {typeof context.usiaBulan === "number" ? `${context.usiaBulan} bulan` : "-"}
             </span>
           </p>
+          {petugasCtx && (
+            <p className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground">
+              <UserCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>
+                Dicatat oleh:{" "}
+                <span className="font-semibold text-foreground">
+                  {petugasCtx.petugasAktif?.namaSnapshot || "Belum dipilih"}
+                </span>
+              </span>
+              <button
+                type="button"
+                id="btn-ganti-petugas-form-skrining"
+                onClick={petugasCtx.openModal}
+                className="font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+              >
+                [Ganti]
+              </button>
+            </p>
+          )}
         </div>
 
         {/*

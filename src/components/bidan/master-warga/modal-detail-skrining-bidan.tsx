@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { formatJenisKelamin } from "@/lib/utils";
+import { formatTerakhirDiubah } from "@/lib/petugas-format";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { KunjunganFormItem } from "@/server/skrining";
 import type { WargaWithDerived } from "@/server/data";
@@ -222,6 +223,13 @@ export function ModalDetailSkriningBidan({
   const activeTanggal = currentRecord?.tanggalKunjungan ?? null;
   const activeSelesai = currentRecord?.waktuSelesai ?? null;
   const activeSasaran = currentRecord?.sasaranSaatDaftar || warga.sasaran_individu;
+  const activePetugasDaftar = currentRecord?.petugasPendaftaranNama ?? null;
+  const activePencatat = currentRecord?.pencatatNamaSnapshot ?? null;
+  const activeTerakhirDiubah = formatTerakhirDiubah(
+    currentRecord?.pengeditNamaSnapshot,
+    currentRecord?.pengeditModul,
+    currentRecord?.diperbaruiPada,
+  );
 
   const isRujuk = activePayload?.rujuk === "Ya";
   const teksRujukan = (
@@ -435,6 +443,20 @@ export function ModalDetailSkriningBidan({
                         : "-"}
                     </p>
                   </div>
+                  <div>
+                    <span className="text-gray-500">Didaftarkan oleh:</span>
+                    <p className="font-medium text-gray-900">{activePetugasDaftar || "-"}</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Dicatat oleh:</span>
+                    <p className="font-medium text-gray-900">{activePencatat || "-"}</p>
+                  </div>
+                  {activeTerakhirDiubah && (
+                    <div className="col-span-2 sm:col-span-3">
+                      <span className="text-gray-500">Terakhir diubah oleh:</span>
+                      <p className="font-medium text-gray-900">{activeTerakhirDiubah}</p>
+                    </div>
+                  )}
                 </div>
               </div>
 

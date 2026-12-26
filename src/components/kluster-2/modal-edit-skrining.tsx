@@ -20,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { formatJenisKelamin } from "@/lib/utils";
+import { formatTerakhirDiubah, PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
+import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK2Item, KunjunganFormItem } from "@/server/skrining";
 import {
@@ -161,6 +163,7 @@ export function ModalEditSkrining({
 
   // Pop-up State 3: Konfirmasi Keberhasilan
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
+  const petugasCtx = usePetugasAktifOptional();
 
   const currentVisit = historyList[currentIndex];
   const hasData = historyList.length > 0 && Boolean(currentVisit);
@@ -469,8 +472,11 @@ export function ModalEditSkrining({
       });
 
       // 2. & 3. Backend melakukan validasi dan memproses perubahan (§5.4)
-      const data = await readJsonSafely<{ success?: boolean; message?: string; error?: string }>(res);
+      const data = await readJsonSafely<{ code?: string; success?: boolean; message?: string; error?: string }>(res);
       if (!res.ok) {
+        if (data?.code === PETUGAS_REQUIRED_CODE) {
+          petugasCtx?.openModal();
+        }
         throw new Error(
           extractResponseErrorMessage(data, "Gagal menyimpan perubahan hasil skrining."),
         );
@@ -531,6 +537,13 @@ export function ModalEditSkrining({
 
   const activeSelesai = currentVisit ? currentVisit.waktuSelesai : null;
   const activeSasaran = currentVisit?.sasaranSaatDaftar || initialItem.sasaran_saat_daftar;
+  const activePetugasDaftar = currentVisit?.petugasPendaftaranNama ?? null;
+  const activePencatat = currentVisit?.pencatatNamaSnapshot ?? null;
+  const activeTerakhirDiubah = formatTerakhirDiubah(
+    currentVisit?.pengeditNamaSnapshot,
+    currentVisit?.pengeditModul,
+    currentVisit?.diperbaruiPada,
+  );
 
   const totalVisits = historyList.length;
   const displayVisitNumber = totalVisits - currentIndex;
@@ -737,7 +750,30 @@ export function ModalEditSkrining({
                           : "-"}
                       </p>
                     </div>
+                    <div>
+                      <span className="text-gray-500">Didaftarkan oleh:</span>
+                      <p className="font-medium text-gray-900">{activePetugasDaftar || "-"}</p>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Dicatat oleh:</span>
+                      <p className="font-medium text-gray-900">{activePencatat || "-"}</p>
+                    </div>
+                    {activeTerakhirDiubah && (
+                      <div className="col-span-2 sm:col-span-3">
+                        <span className="text-gray-500">Terakhir diubah oleh:</span>
+                        <p className="font-medium text-gray-900">{activeTerakhirDiubah}</p>
+                      </div>
+                    )}
                   </div>
+                  {!isLockedPastPeriod && (
+                    <p className="border-t border-gray-200/80 pt-2 text-[11px] text-gray-500">
+                      Perubahan akan tercatat atas nama:{" "}
+                      <strong className="text-gray-800">
+                        {petugasCtx?.petugasAktif?.namaSnapshot || "Pilih petugas aktif terlebih dahulu"}
+                      </strong>
+                      {petugasCtx?.petugasAktif ? ` (${petugasCtx.module})` : ""}
+                    </p>
+                  )}
                 </div>
 
                 {/* Field Form Jawaban Berdasarkan Urutan Section Formulir Asli */}

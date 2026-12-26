@@ -39,6 +39,7 @@ import {
   type KategoriPelayananSkrining,
 } from "@/lib/skrining";
 import { IDENTITAS_DOKUMEN, STYLES, cariDanBacaLogo } from "./excel";
+import { formatTerakhirDiubah } from "@/lib/petugas-format";
 import {
   extractRwCode,
   matchesRtFilter,
@@ -139,6 +140,13 @@ export interface HasilSkriningRowItem {
   payloadJawaban: Record<string, unknown>;
   kesimpulanRujukan: boolean;
   indikatorTbcPositif: boolean;
+  petugasPendaftaranNama: string | null;
+  pencatatKaderId: number | null;
+  pencatatNamaSnapshot: string | null;
+  pengeditKaderId: number | null;
+  pengeditNamaSnapshot: string | null;
+  pengeditModul: string | null;
+  diperbaruiPada: string | null;
   warga: HasilSkriningWargaInfo;
 }
 
@@ -417,6 +425,7 @@ type RawHasilSkriningRecord = Prisma.hasil_skriningGetPayload<{
         waktu_daftar: true;
         sasaran_saat_daftar: true;
         rt_rw_saat_daftar: true;
+        petugas_nama_snapshot: true;
       };
     };
   };
@@ -451,6 +460,13 @@ function mapRecordToRowItem(r: RawHasilSkriningRecord): HasilSkriningRowItem {
     payloadJawaban: (r.payload_jawaban ?? {}) as Record<string, unknown>,
     kesimpulanRujukan: r.kesimpulan_rujukan,
     indikatorTbcPositif: r.indikator_tbc_positif,
+    petugasPendaftaranNama: r.riwayat_pendaftaran?.petugas_nama_snapshot ?? null,
+    pencatatKaderId: r.pencatat_kader_id ?? null,
+    pencatatNamaSnapshot: r.pencatat_nama_snapshot ?? null,
+    pengeditKaderId: r.pengedit_kader_id ?? null,
+    pengeditNamaSnapshot: r.pengedit_nama_snapshot ?? null,
+    pengeditModul: r.pengedit_modul ?? null,
+    diperbaruiPada: r.diperbarui_pada ? r.diperbarui_pada.toISOString() : null,
     warga: {
       id: w.id,
       nik: w.nik,
@@ -647,6 +663,7 @@ export async function listHasilSkrining(
                 waktu_daftar: true,
                 sasaran_saat_daftar: true,
                 rt_rw_saat_daftar: true,
+                petugas_nama_snapshot: true,
               },
             },
           },
@@ -669,6 +686,7 @@ export async function listHasilSkrining(
               waktu_daftar: true,
               sasaran_saat_daftar: true,
               rt_rw_saat_daftar: true,
+              petugas_nama_snapshot: true,
             },
           },
         },
@@ -720,6 +738,7 @@ export async function listAllHasilSkriningForExport(
           waktu_daftar: true,
           sasaran_saat_daftar: true,
           rt_rw_saat_daftar: true,
+          petugas_nama_snapshot: true,
         },
       },
     },
@@ -1095,6 +1114,24 @@ function populateSheetForHasilSkrining(options: {
     });
   }
 
+  identityCols.push(
+    {
+      header: "Petugas Pendaftaran",
+      width: 22,
+      groupTitle: "Identitas Warga & Kunjungan",
+    },
+    {
+      header: "Kader Pencatat",
+      width: 22,
+      groupTitle: "Identitas Warga & Kunjungan",
+    },
+    {
+      header: "Terakhir Diubah Oleh",
+      width: 30,
+      groupTitle: "Identitas Warga & Kunjungan",
+    },
+  );
+
   const totalCols = identityCols.length + paramColumns.length;
   const columnWidths: number[] = [];
 
@@ -1184,6 +1221,15 @@ function populateSheetForHasilSkrining(options: {
     if (hasTbcIndicator) {
       idValues.push(item.indikatorTbcPositif ? "Positif (≥ 2)" : "Negatif");
     }
+    idValues.push(
+      item.petugasPendaftaranNama || "-",
+      item.pencatatNamaSnapshot || "-",
+      formatTerakhirDiubah(
+        item.pengeditNamaSnapshot,
+        item.pengeditModul,
+        item.diperbaruiPada,
+      ) || "-",
+    );
 
     idValues.forEach((val, idx) => {
       const col = identityCols[idx]!;
@@ -1777,6 +1823,11 @@ function populateIndividualSheet(options: {
   if (hasTbcIndicator) {
     fixedCols.push({ header: "Indikator TBC (≥ 2 Gejala)", width: 18 });
   }
+  fixedCols.push(
+    { header: "Petugas Pendaftaran", width: 22 },
+    { header: "Kader Pencatat", width: 22 },
+    { header: "Terakhir Diubah Oleh", width: 30 },
+  );
 
   const totalCols = fixedCols.length + paramColumns.length;
   const columnWidths: number[] = [];
@@ -1856,6 +1907,17 @@ function populateIndividualSheet(options: {
     if (hasTbcIndicator) {
       fixedValues.push(item ? (item.indikatorTbcPositif ? "Positif (≥ 2)" : "Negatif") : "-");
     }
+    fixedValues.push(
+      item ? item.petugasPendaftaranNama || "-" : "-",
+      item ? item.pencatatNamaSnapshot || "-" : "-",
+      item
+        ? formatTerakhirDiubah(
+            item.pengeditNamaSnapshot,
+            item.pengeditModul,
+            item.diperbaruiPada,
+          ) || "-"
+        : "-",
+    );
 
     fixedValues.forEach((val, idx) => {
       const col = fixedCols[idx]!;
@@ -1986,6 +2048,7 @@ export async function buildIndividualHasilSkriningExcelWorkbook(params: {
           waktu_daftar: true,
           sasaran_saat_daftar: true,
           rt_rw_saat_daftar: true,
+          petugas_nama_snapshot: true,
         },
       },
     },

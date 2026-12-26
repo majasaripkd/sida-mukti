@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { SidebarLayout, type SidebarNavigationItem } from "@/components/sidebar-layout";
 import { ClusterDeskProvider, useActiveQueueId } from "@/components/queue/cluster-desk-provider";
+import { PetugasAktifProvider } from "@/components/petugas-aktif-provider";
 
 import { LayoutDashboard, ListOrdered, ClipboardList, FileSearch, Clock3, Archive } from "lucide-react";
 
@@ -67,8 +68,10 @@ function MejaKluster3LayoutInner({ children }: Readonly<{ children: ReactNode }>
 
 export default function MejaKluster3Layout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <ClusterDeskProvider cacheKey="queue:dashboard-snapshot:k3">
-      <MejaKluster3LayoutInner>{children}</MejaKluster3LayoutInner>
-    </ClusterDeskProvider>
+    <PetugasAktifProvider module="Meja Kluster 3">
+      <ClusterDeskProvider cacheKey="queue:dashboard-snapshot:k3">
+        <MejaKluster3LayoutInner>{children}</MejaKluster3LayoutInner>
+      </ClusterDeskProvider>
+    </PetugasAktifProvider>
   );
 }

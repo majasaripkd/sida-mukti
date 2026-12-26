@@ -509,25 +509,30 @@ model public_display {
 
 // ─── riwayat_pendaftaran ───────────────────────────────────────
 model riwayat_pendaftaran {
-  id                  Int            @id @default(autoincrement())
-  warga_id            Int
-  rt_rw_saat_daftar   String         @db.VarChar(10)
-  nomor_antrean       String         @db.VarChar(10)
-  sasaran_saat_daftar String         @db.VarChar(20)
-  status_antrean      status_antrean @default(MENUNGGU)
-  tanggal_pendaftaran DateTime       @db.Date
-  waktu_daftar        DateTime       @default(now())
-  waktu_dilewati      DateTime?
-  waktu_selesai       DateTime?
-  waktu_panggil_ulang DateTime?
-  waktu_dipanggil     DateTime?
-  waktu_diperiksa     DateTime?
+  id                    Int            @id @default(autoincrement())
+  warga_id              Int
+  rt_rw_saat_daftar     String         @db.VarChar(10)
+  nomor_antrean         String         @db.VarChar(10)
+  sasaran_saat_daftar   String         @db.VarChar(20)
+  status_antrean        status_antrean @default(MENUNGGU)
+  tanggal_pendaftaran   DateTime       @db.Date
+  waktu_daftar          DateTime       @default(now())
+  waktu_dilewati        DateTime?
+  waktu_selesai         DateTime?
+  waktu_panggil_ulang   DateTime?
+  waktu_dipanggil       DateTime?
+  waktu_diperiksa       DateTime?
+  petugas_kader_id      Int?
+  petugas_nama_snapshot String?        @db.VarChar(100)
 
-  master_warga   master_warga     @relation(fields: [warga_id], references: [id])
-  hasil_skrining hasil_skrining[]
-  antrean        antrean?
+  master_warga          master_warga           @relation(fields: [warga_id], references: [id])
+  petugas_kader         kader?                 @relation("PendaftaranPetugasKader", fields: [petugas_kader_id], references: [id], onDelete: SetNull)
+  hasil_skrining        hasil_skrining[]
+  antrean               antrean?
   alokasi_nomor_antrean alokasi_nomor_antrean?
 
+  @@index([petugas_kader_id, tanggal_pendaftaran(sort: Desc)])
+  @@index([tanggal_pendaftaran(sort: Desc)])
   @@map("riwayat_pendaftaran")
 }
 
@@ -548,23 +553,34 @@ model siklus_reproduksi {
 
 // ─── hasil_skrining ───────────────────────────────────────────────────────────
 model hasil_skrining {
-  id                     Int      @id @default(autoincrement())
+  id                     Int       @id @default(autoincrement())
   riwayat_pendaftaran_id Int
   warga_id               Int
-  tanggal_kunjungan      DateTime @db.Date
-  sesi_kehamilan_id      String?  @db.Uuid
-  kategori_form_skrining String   @db.VarChar(50)
-  payload_jawaban        Json     @db.JsonB
+  tanggal_kunjungan      DateTime  @db.Date
+  sesi_kehamilan_id      String?   @db.Uuid
+  kategori_form_skrining String    @db.VarChar(50)
+  payload_jawaban        Json      @db.JsonB
   kesimpulan_rujukan     Boolean
-  indikator_tbc_positif  Boolean  @default(false)
-  created_at             DateTime @default(now())
+  indikator_tbc_positif  Boolean   @default(false)
+  created_at             DateTime  @default(now())
+  pencatat_kader_id      Int?
+  pencatat_nama_snapshot String?   @db.VarChar(100)
+  pengedit_kader_id      Int?
+  pengedit_nama_snapshot String?   @db.VarChar(100)
+  pengedit_modul         String?   @db.VarChar(50)
+  diperbarui_pada        DateTime?
 
   riwayat_pendaftaran riwayat_pendaftaran @relation(fields: [riwayat_pendaftaran_id], references: [id])
   master_warga        master_warga        @relation(fields: [warga_id], references: [id])
   siklus_reproduksi   siklus_reproduksi?  @relation(fields: [sesi_kehamilan_id], references: [id_sesi_kehamilan])
+  pencatat_kader      kader?              @relation("SkriningPencatatKader", fields: [pencatat_kader_id], references: [id], onDelete: SetNull)
+  pengedit_kader      kader?              @relation("SkriningPengeditKader", fields: [pengedit_kader_id], references: [id], onDelete: SetNull)
 
   // Compound Unique Constraint untuk mencegah duplikasi form yang sama pada tanggal yang sama.
   @@unique([warga_id, tanggal_kunjungan, kategori_form_skrining])
+  @@index([pencatat_kader_id, tanggal_kunjungan(sort: Desc)])
+  @@index([pengedit_kader_id, diperbarui_pada(sort: Desc)])
+  @@index([diperbarui_pada(sort: Desc)])
   @@map("hasil_skrining")
 }
 
@@ -631,7 +647,10 @@ model kader {
   created_at             DateTime               @default(now())
   updated_at             DateTime?              @updatedAt
 
-  riwayat_penugasan riwayat_penugasan[]
+  riwayat_penugasan    riwayat_penugasan[]
+  pendaftaran_dilayani riwayat_pendaftaran[] @relation("PendaftaranPetugasKader")
+  skrining_dicatat     hasil_skrining[]      @relation("SkriningPencatatKader")
+  skrining_diedit      hasil_skrining[]      @relation("SkriningPengeditKader")
 
   @@map("kader")
 }

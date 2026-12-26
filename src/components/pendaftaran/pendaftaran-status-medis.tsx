@@ -11,6 +11,8 @@ import {
   readJsonSafely,
 } from "@/lib/fetch-client";
 import { canUseStatusMedis, type FormEligible } from "@/lib/skrining";
+import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
+import { PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
 
 interface EligibilityState {
   forms: FormEligible[];
@@ -72,6 +74,7 @@ export function PendaftaranStatusMedis({ warga: initialWarga }: Readonly<Pendaft
   const [isConfirming, setIsConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<QueueReceiptAllocation | null>(null);
+  const petugasCtx = usePetugasAktifOptional();
 
   const selectedWarga = useMemo(() => warga.find((item) => item.id === selectedId) ?? null, [selectedId, warga]);
   const statusMedisEnabled = selectedWarga ? canUseStatusMedis(selectedWarga.jenis_kelamin, selectedWarga.usia) : false;
@@ -153,8 +156,11 @@ export function PendaftaranStatusMedis({ warga: initialWarga }: Readonly<Pendaft
         method: "POST",
         errorContext: "PendaftaranStatusMedis.confirmReceipt",
       });
-      const payload = await readJsonSafely<{ message?: string; error?: string; receiptNumber?: string }>(response);
+      const payload = await readJsonSafely<{ code?: string; message?: string; error?: string; receiptNumber?: string }>(response);
       if (!response.ok) {
+        if (payload?.code === PETUGAS_REQUIRED_CODE) {
+          petugasCtx?.openModal();
+        }
         throw new Error(
           extractResponseErrorMessage(payload, "Antrean tidak dapat dikonfirmasi."),
         );

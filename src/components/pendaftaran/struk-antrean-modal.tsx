@@ -16,6 +16,8 @@ import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { confirmQueueReceiptAction } from "@/server/actions";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
+import { PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
 
 export interface StrukAntreanData {
   nama: string;
@@ -81,6 +83,7 @@ export function StrukAntreanModal({
   const [activeAction, setActiveAction] = useState<"cetak" | "tanpa_cetak" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmedReceiptNumber, setConfirmedReceiptNumber] = useState<string | null>(null);
+  const petugasCtx = usePetugasAktifOptional();
 
   React.useEffect(() => {
     if (!isOpen) {
@@ -134,6 +137,9 @@ export function StrukAntreanModal({
         });
 
         if (!result.success || !result.data) {
+          if (result.code === PETUGAS_REQUIRED_CODE) {
+            petugasCtx?.openModal();
+          }
           throw new Error(result.error ?? "Gagal menyimpan pendaftaran antrean.");
         }
 
@@ -198,6 +204,9 @@ export function StrukAntreanModal({
       });
 
       if (!result.success || !result.data) {
+        if (result.code === PETUGAS_REQUIRED_CODE) {
+          petugasCtx?.openModal();
+        }
         throw new Error(result.error ?? "Gagal menyimpan pendaftaran antrean.");
       }
 

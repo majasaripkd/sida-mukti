@@ -12,6 +12,7 @@ import {
   useBluetoothPrinter,
   usePublicDisplayCount,
 } from "@/components/pendaftaran/pendaftaran-sync-provider";
+import { PetugasAktifProvider } from "@/components/petugas-aktif-provider";
 import { useAudioEnabled } from "@/hooks/use-audio-enabled";
 
 import {
@@ -199,9 +200,11 @@ export default function MejaPendaftaranLayout({
   children
 }: Readonly<{ children: ReactNode }>) {
   return (
-    <PendaftaranSyncProvider>
-      <MejaPendaftaranLayoutInner>{children}</MejaPendaftaranLayoutInner>
-    </PendaftaranSyncProvider>
+    <PetugasAktifProvider module="Meja Pendaftaran">
+      <PendaftaranSyncProvider>
+        <MejaPendaftaranLayoutInner>{children}</MejaPendaftaranLayoutInner>
+      </PendaftaranSyncProvider>
+    </PetugasAktifProvider>
   );
 }
 

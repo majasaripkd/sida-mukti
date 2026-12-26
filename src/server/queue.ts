@@ -125,6 +125,13 @@ export interface QueueDeskEntry {
   waktuSelesai?: string | null;
   waktuDipanggil?: string | null;
   waktuDiperiksa?: string | null;
+  petugasKaderId?: number | null;
+  petugasNamaSnapshot?: string | null;
+}
+
+export interface PetugasPendaftaranRef {
+  kaderId: number;
+  namaSnapshot: string;
 }
 
 /**
@@ -1989,7 +1996,10 @@ export async function allocateQueueReceipt(input: {
 }
 
 /** Confirms a receipt via either Print or Continue Without Printing. */
-export async function confirmQueueReceipt(allocationId: string): Promise<ConfirmedQueueRegistration> {
+export async function confirmQueueReceipt(
+  allocationId: string,
+  petugas?: PetugasPendaftaranRef,
+): Promise<ConfirmedQueueRegistration> {
   return runSerializable(async (tx) => {
     const allocation = await tx.alokasi_nomor_antrean.findUnique({
       where: { id: allocationId },
@@ -2045,6 +2055,8 @@ export async function confirmQueueReceipt(allocationId: string): Promise<Confirm
         sasaran_saat_daftar: warga.sasaranIndividu,
         status_antrean: status_antrean.MENUNGGU,
         tanggal_pendaftaran: operationalDate,
+        petugas_kader_id: petugas?.kaderId ?? null,
+        petugas_nama_snapshot: petugas?.namaSnapshot?.trim().slice(0, 100) || null,
       },
       select: { id: true },
     });
@@ -2093,6 +2105,7 @@ export async function confirmQueueReceipt(allocationId: string): Promise<Confirm
 export async function registerAndConfirmQueueReceipt(input: {
   wargaId: number;
   idempotencyKey?: string;
+  petugas?: PetugasPendaftaranRef;
 }): Promise<ConfirmedQueueRegistration> {
   return runSerializable(async (tx) => {
     const operationalDate = getOperationalDate();
@@ -2190,6 +2203,8 @@ export async function registerAndConfirmQueueReceipt(input: {
         sasaran_saat_daftar: warga.sasaranIndividu,
         status_antrean: status_antrean.MENUNGGU,
         tanggal_pendaftaran: operationalDate,
+        petugas_kader_id: input.petugas?.kaderId ?? null,
+        petugas_nama_snapshot: input.petugas?.namaSnapshot?.trim().slice(0, 100) || null,
       },
       select: { id: true },
     });
@@ -3407,6 +3422,8 @@ export async function getDeskQueues(category: DeskCategory): Promise<QueueDeskEn
       waktuDaftar: queue.riwayat_pendaftaran?.waktu_daftar
         ? queue.riwayat_pendaftaran.waktu_daftar.toISOString()
         : null,
+      petugasKaderId: queue.riwayat_pendaftaran?.petugas_kader_id ?? null,
+      petugasNamaSnapshot: queue.riwayat_pendaftaran?.petugas_nama_snapshot ?? null,
     }))
     .sort((left, right) => {
       // Prioritas Pengurutan Berdasarkan Status Operasional:
@@ -3538,6 +3555,8 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
         waktuSelesai: rp?.waktu_selesai ? rp.waktu_selesai.toISOString() : null,
         waktuDipanggil: rp?.waktu_dipanggil ? rp.waktu_dipanggil.toISOString() : null,
         waktuDiperiksa: rp?.waktu_diperiksa ? rp.waktu_diperiksa.toISOString() : null,
+        petugasKaderId: rp?.petugas_kader_id ?? null,
+        petugasNamaSnapshot: rp?.petugas_nama_snapshot ?? null,
       };
     })
     .sort((left, right) => {
@@ -3800,6 +3819,8 @@ export async function getRegistrationArchiveQueues(options?: {
       waktuSelesai: rp.waktu_selesai ? rp.waktu_selesai.toISOString() : null,
       waktuDipanggil: rp.waktu_dipanggil ? rp.waktu_dipanggil.toISOString() : null,
       waktuDiperiksa: rp.waktu_diperiksa ? rp.waktu_diperiksa.toISOString() : null,
+      petugasKaderId: rp.petugas_kader_id ?? null,
+      petugasNamaSnapshot: rp.petugas_nama_snapshot ?? null,
     };
   });
 

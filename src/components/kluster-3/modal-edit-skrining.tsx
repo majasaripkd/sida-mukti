@@ -20,6 +20,8 @@ import { Input } from "@/components/ui/input";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { formatJenisKelamin } from "@/lib/utils";
+import { formatTerakhirDiubah, PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
+import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK3Item, KunjunganFormItem } from "@/server/skrining";
 import {
@@ -121,6 +123,7 @@ export function ModalEditSkrining({
   const [confirmNavOpen, setConfirmNavOpen] = useState<boolean>(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
+  const petugasCtx = usePetugasAktifOptional();
 
   const isDirty = useMemo(() => {
     const keys = Array.from(new Set([...Object.keys(originalFields), ...Object.keys(formFields)]));
@@ -288,6 +291,13 @@ export function ModalEditSkrining({
   const activeTanggal = currentRecord ? currentRecord.tanggalKunjungan : (initialItem ? initialItem.tanggal_kunjungan : null);
   const activeSelesai = currentRecord ? currentRecord.waktuSelesai : null;
   const activeSasaran = currentRecord?.sasaranSaatDaftar || initialItem?.sasaran_saat_daftar;
+  const activePetugasDaftar = currentRecord?.petugasPendaftaranNama ?? null;
+  const activePencatat = currentRecord?.pencatatNamaSnapshot ?? null;
+  const activeTerakhirDiubah = formatTerakhirDiubah(
+    currentRecord?.pengeditNamaSnapshot,
+    currentRecord?.pengeditModul,
+    currentRecord?.diperbaruiPada,
+  );
   const isLockedPastPeriod = isPastPeriodVisit(activeTanggal);
 
   const handleFieldChange = (
@@ -325,7 +335,10 @@ export function ModalEditSkrining({
       });
 
       if (!res.ok) {
-        const errorData = await readJsonSafely<{ message?: string; error?: string }>(res);
+        const errorData = await readJsonSafely<{ code?: string; message?: string; error?: string }>(res);
+        if (errorData?.code === PETUGAS_REQUIRED_CODE) {
+          petugasCtx?.openModal();
+        }
         throw new Error(
           extractResponseErrorMessage(errorData, "Gagal memperbarui riwayat hasil skrining."),
         );
@@ -525,7 +538,30 @@ export function ModalEditSkrining({
                           : "-"}
                       </p>
                     </div>
+                    <div>
+                      <span className="text-gray-500">Didaftarkan oleh:</span>
+                      <p className="font-medium text-gray-900">{activePetugasDaftar || "-"}</p>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Dicatat oleh:</span>
+                      <p className="font-medium text-gray-900">{activePencatat || "-"}</p>
+                    </div>
+                    {activeTerakhirDiubah && (
+                      <div className="col-span-2 sm:col-span-3">
+                        <span className="text-gray-500">Terakhir diubah oleh:</span>
+                        <p className="font-medium text-gray-900">{activeTerakhirDiubah}</p>
+                      </div>
+                    )}
                   </div>
+                  {!isLockedPastPeriod && (
+                    <p className="border-t border-gray-200/80 pt-2 text-[11px] text-gray-500">
+                      Perubahan akan tercatat atas nama:{" "}
+                      <strong className="text-gray-800">
+                        {petugasCtx?.petugasAktif?.namaSnapshot || "Pilih petugas aktif terlebih dahulu"}
+                      </strong>
+                      {petugasCtx?.petugasAktif ? ` (${petugasCtx.module})` : ""}
+                    </p>
+                  )}
                 </div>
 
                 {/* Form Input Editable Hasil Skrining dengan Format Section & Pertanyaan Lengkap */}

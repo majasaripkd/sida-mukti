@@ -23,6 +23,7 @@ import {
   type ScreeningTableColumnDef,
 } from "@/lib/screening-form-definitions";
 import type { HasilSkriningRowItem } from "@/server/hasil-skrining";
+import { formatTerakhirDiubah } from "@/lib/petugas-format";
 
 export type HasilSkriningColumnMode = "compact" | "full";
 
@@ -254,7 +255,7 @@ export function HasilSkriningTable({
     return () => observer.disconnect();
   }, [hasMore, isLoading, isLoadingMore, onLoadMore]);
 
-  const contextColSpan = hasTbcIndicator ? 5 : 4;
+  const contextColSpan = hasTbcIndicator ? 8 : 7;
 
   return (
     <div
@@ -411,6 +412,15 @@ export function HasilSkriningTable({
                     TBC
                   </th>
                 )}
+                <th className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2 whitespace-nowrap text-center">
+                  Petugas Pendaftaran
+                </th>
+                <th className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2 whitespace-nowrap text-center">
+                  Kader Pencatat
+                </th>
+                <th className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2 whitespace-nowrap text-center min-w-[180px]">
+                  Terakhir Diubah Oleh
+                </th>
                 {visibleColumns.map((col) => (
                   <th
                     key={col.key}
@@ -523,6 +533,25 @@ export function HasilSkriningTable({
                         )}
                       </td>
                     )}
+
+                    {/* Petugas Pendaftaran */}
+                    <td className="border-r border-gray-200 px-3 py-2.5 text-center whitespace-nowrap text-gray-700">
+                      {row.petugasPendaftaranNama || "-"}
+                    </td>
+
+                    {/* Kader Pencatat */}
+                    <td className="border-r border-gray-200 px-3 py-2.5 text-center whitespace-nowrap text-gray-700">
+                      {row.pencatatNamaSnapshot || "-"}
+                    </td>
+
+                    {/* Terakhir Diubah Oleh */}
+                    <td className="border-r border-gray-200 px-3 py-2.5 text-center whitespace-nowrap text-[11px] text-gray-700">
+                      {formatTerakhirDiubah(
+                        row.pengeditNamaSnapshot,
+                        row.pengeditModul,
+                        row.diperbaruiPada,
+                      ) || "-"}
+                    </td>
 
                     {/* Sel Parameter Jawaban Skrining */}
                     {visibleColumns.map((col) => {

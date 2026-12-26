@@ -26,6 +26,7 @@ import {
   UsersRound,
   Network,
   RefreshCw,
+  ClipboardCheck,
 } from "lucide-react";
 
 const bidanNavigation: readonly SidebarNavigationItem[] = [
@@ -137,6 +138,12 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Rolling Tugas",
         description: "Atur pembagian tugas meja pelayanan kader",
         icon: RefreshCw,
+      },
+      {
+        href: "/bidan/user/riwayat-petugas",
+        label: "Riwayat Petugas",
+        description: "Rekap kader bertugas pendaftaran, pencatatan, dan koreksi skrining",
+        icon: ClipboardCheck,
       },
     ],
   },

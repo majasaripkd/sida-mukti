@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
 import { formatJenisKelamin } from "@/lib/utils";
+import { formatTerakhirDiubah } from "@/lib/petugas-format";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
 import type { RiwayatSkriningK2Item, KunjunganFormItem } from "@/server/skrining";
 import {
@@ -250,6 +251,13 @@ function getInitialFormForKluster2(
   const activeRujukan = currentVisit ? currentVisit.kesimpulanRujukan : false;
   const activeTbc = currentVisit ? currentVisit.indikatorTbcPositif : false;
   const activeSasaran = currentVisit?.sasaranSaatDaftar || initialItem.sasaran_saat_daftar;
+  const activePetugasDaftar = currentVisit?.petugasPendaftaranNama ?? null;
+  const activePencatat = currentVisit?.pencatatNamaSnapshot ?? null;
+  const activeTerakhirDiubah = formatTerakhirDiubah(
+    currentVisit?.pengeditNamaSnapshot,
+    currentVisit?.pengeditModul,
+    currentVisit?.diperbaruiPada,
+  );
 
   const isRujuk = activePayload?.rujuk === "Ya";
   const teksRujukan = (
@@ -450,6 +458,20 @@ function getInitialFormForKluster2(
                         : "-"}
                     </p>
                   </div>
+                  <div>
+                    <span className="text-gray-500">Didaftarkan oleh:</span>
+                    <p className="font-medium text-gray-900">{activePetugasDaftar || "-"}</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Dicatat oleh:</span>
+                    <p className="font-medium text-gray-900">{activePencatat || "-"}</p>
+                  </div>
+                  {activeTerakhirDiubah && (
+                    <div className="col-span-2 sm:col-span-3">
+                      <span className="text-gray-500">Terakhir diubah oleh:</span>
+                      <p className="font-medium text-gray-900">{activeTerakhirDiubah}</p>
+                    </div>
+                  )}
                 </div>
               </div>
 

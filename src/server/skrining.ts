@@ -478,6 +478,8 @@ export interface SimpanHasilSkriningK2Options {
   skipAnnualFollowUp?: boolean;
   skippedAnnualForms?: string[];
   isLastAnnualForm?: boolean;
+  pencatatKaderId?: number | null;
+  pencatatNamaSnapshot?: string | null;
 }
 
 export interface SimpanHasilSkriningK2Result {
@@ -783,6 +785,8 @@ export async function simpanHasilSkriningK2(
           kesimpulan_rujukan: kesimpulanRujukan,
           indikator_tbc_positif: indikatorTbcPositif,
           sesi_kehamilan_id: sesiKehamilanId,
+          pencatat_kader_id: options?.pencatatKaderId ?? null,
+          pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
         },
       });
       baris++;
@@ -865,6 +869,8 @@ export async function simpanHasilSkriningK2(
           kesimpulan_rujukan: evalKj.kesimpulanRujukan,
           indikator_tbc_positif: false,
           sesi_kehamilan_id: sesiKjId,
+          pencatat_kader_id: options?.pencatatKaderId ?? null,
+          pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
         },
       });
 
@@ -1022,6 +1028,8 @@ export interface SimpanHasilSkriningK3Options {
   skipAnnualFollowUp?: boolean;
   skippedAnnualForms?: string[];
   isLastAnnualForm?: boolean;
+  pencatatKaderId?: number | null;
+  pencatatNamaSnapshot?: string | null;
 }
 
 export interface SimpanHasilSkriningK3Result {
@@ -1316,6 +1324,8 @@ export async function simpanHasilSkriningK3(
           kesimpulan_rujukan: kesimpulanRujukanDewasaLansia,
           indikator_tbc_positif: indikatorTbcPositifDewasaLansia,
           sesi_kehamilan_id: null,
+          pencatat_kader_id: options?.pencatatKaderId ?? null,
+          pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
         },
       });
       baris++;
@@ -1375,6 +1385,8 @@ export async function simpanHasilSkriningK3(
             indikator_tbc_positif:
               payload_kesehatan_jiwa.indikator_tbc_positif ?? false,
             sesi_kehamilan_id: null,
+            pencatat_kader_id: options?.pencatatKaderId ?? null,
+            pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
           },
         });
 
@@ -1463,6 +1475,8 @@ export async function simpanHasilSkriningK3(
             kesimpulan_rujukan: kesimpulanRujukanSkilas,
             indikator_tbc_positif: false,
             sesi_kehamilan_id: null,
+            pencatat_kader_id: options?.pencatatKaderId ?? null,
+            pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
           },
         });
 
@@ -1551,6 +1565,8 @@ export async function simpanHasilSkriningK3(
             kesimpulan_rujukan: kesimpulanRujukanAks,
             indikator_tbc_positif: payload_aks.indikator_tbc_positif ?? false,
             sesi_kehamilan_id: null,
+            pencatat_kader_id: options?.pencatatKaderId ?? null,
+            pencatat_nama_snapshot: options?.pencatatNamaSnapshot?.trim().slice(0, 100) || null,
           },
         });
 
@@ -1924,6 +1940,11 @@ export interface RiwayatSkriningK2Item {
     status: string;
   } | null;
   isBulanLalu?: boolean;
+  petugasPendaftaranNama?: string | null;
+  pencatatNamaSnapshot?: string | null;
+  pengeditNamaSnapshot?: string | null;
+  pengeditModul?: string | null;
+  diperbaruiPada?: string | null;
 }
 
 export interface RiwayatSkriningK2Filter {
@@ -2175,6 +2196,7 @@ export async function getRiwayatSkriningK2(
             sasaran_saat_daftar: true,
             waktu_selesai: true,
             status_antrean: true,
+            petugas_nama_snapshot: true,
           },
         },
       },
@@ -2331,6 +2353,11 @@ export async function getRiwayatSkriningK2(
       pendingForm: hasPendingAnnualScreening ? "Form Kesehatan Jiwa" : null,
       activeQueue: activeQueueInfo,
       isBulanLalu,
+      petugasPendaftaranNama: r.riwayat_pendaftaran.petugas_nama_snapshot ?? null,
+      pencatatNamaSnapshot: r.pencatat_nama_snapshot ?? null,
+      pengeditNamaSnapshot: r.pengedit_nama_snapshot ?? null,
+      pengeditModul: r.pengedit_modul ?? null,
+      diperbaruiPada: r.diperbarui_pada ? r.diperbarui_pada.toISOString() : null,
     };
   });
 
@@ -2351,6 +2378,13 @@ export interface KunjunganFormItem {
   payloadJawaban: Record<string, unknown>;
   kesimpulanRujukan: boolean;
   indikatorTbcPositif: boolean;
+  petugasPendaftaranNama: string | null;
+  pencatatKaderId: number | null;
+  pencatatNamaSnapshot: string | null;
+  pengeditKaderId: number | null;
+  pengeditNamaSnapshot: string | null;
+  pengeditModul: string | null;
+  diperbaruiPada: string | null;
 }
 
 /**
@@ -2372,6 +2406,7 @@ export async function getRiwayatKunjunganPerForm(
           waktu_selesai: true,
           waktu_daftar: true,
           sasaran_saat_daftar: true,
+          petugas_nama_snapshot: true,
         },
       },
     },
@@ -2388,6 +2423,13 @@ export async function getRiwayatKunjunganPerForm(
     payloadJawaban: (r.payload_jawaban ?? {}) as Record<string, unknown>,
     kesimpulanRujukan: r.kesimpulan_rujukan,
     indikatorTbcPositif: r.indikator_tbc_positif,
+    petugasPendaftaranNama: r.riwayat_pendaftaran?.petugas_nama_snapshot ?? null,
+    pencatatKaderId: r.pencatat_kader_id ?? null,
+    pencatatNamaSnapshot: r.pencatat_nama_snapshot ?? null,
+    pengeditKaderId: r.pengedit_kader_id ?? null,
+    pengeditNamaSnapshot: r.pengedit_nama_snapshot ?? null,
+    pengeditModul: r.pengedit_modul ?? null,
+    diperbaruiPada: r.diperbarui_pada ? r.diperbarui_pada.toISOString() : null,
   }));
 }
 
@@ -2404,7 +2446,8 @@ export async function updateHasilSkriningK2(
   hasilSkriningId: number,
   updatedFields: Record<string, unknown>,
   namaAktor: string,
-  jabatanAktor: string = "Meja Kluster 2"
+  jabatanAktor: string = "Meja Kluster 2",
+  options?: { pengeditKaderId?: number | null },
 ): Promise<{ success: boolean; kesimpulanRujukan: boolean; indikatorTbcPositif: boolean }> {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.hasil_skrining.findUniqueOrThrow({
@@ -2505,6 +2548,11 @@ export async function updateHasilSkriningK2(
         payload_jawaban: mergedPayload as Prisma.InputJsonValue,
         kesimpulan_rujukan: kesimpulanRujukan,
         indikator_tbc_positif: indikatorTbcPositif,
+        pengedit_kader_id:
+          jabatanAktor === "Bidan" ? null : (options?.pengeditKaderId ?? null),
+        pengedit_nama_snapshot: namaAktor.trim().slice(0, 100),
+        pengedit_modul: jabatanAktor.trim().slice(0, 50),
+        diperbarui_pada: new Date(),
       },
     });
 
@@ -2686,6 +2734,11 @@ export interface RiwayatSkriningK3Item {
     status: string;
   } | null;
   isBulanLalu?: boolean;
+  petugasPendaftaranNama?: string | null;
+  pencatatNamaSnapshot?: string | null;
+  pengeditNamaSnapshot?: string | null;
+  pengeditModul?: string | null;
+  diperbaruiPada?: string | null;
 }
 
 export interface RiwayatSkriningK3Filter {
@@ -2958,6 +3011,7 @@ export async function getRiwayatSkriningK3(
             sasaran_saat_daftar: true,
             waktu_selesai: true,
             status_antrean: true,
+            petugas_nama_snapshot: true,
           },
         },
       },
@@ -3104,6 +3158,11 @@ export async function getRiwayatSkriningK3(
       pendingForm: pendingForms[0] ?? null,
       activeQueue: activeQueueInfo,
       isBulanLalu,
+      petugasPendaftaranNama: r.riwayat_pendaftaran.petugas_nama_snapshot ?? null,
+      pencatatNamaSnapshot: r.pencatat_nama_snapshot ?? null,
+      pengeditNamaSnapshot: r.pengedit_nama_snapshot ?? null,
+      pengeditModul: r.pengedit_modul ?? null,
+      diperbaruiPada: r.diperbarui_pada ? r.diperbarui_pada.toISOString() : null,
     };
   });
 
@@ -3250,7 +3309,8 @@ export async function updateHasilSkriningK3(
   hasilSkriningId: number,
   updatedFields: Record<string, unknown>,
   namaAktor: string,
-  jabatanAktor: string = "Meja Kluster 3"
+  jabatanAktor: string = "Meja Kluster 3",
+  options?: { pengeditKaderId?: number | null },
 ): Promise<{ success: boolean; kesimpulanRujukan: boolean; indikatorTbcPositif: boolean }> {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.hasil_skrining.findUniqueOrThrow({
@@ -3359,6 +3419,11 @@ export async function updateHasilSkriningK3(
         payload_jawaban: mergedPayload as Prisma.InputJsonValue,
         kesimpulan_rujukan: kesimpulanRujukan,
         indikator_tbc_positif: indikatorTbcPositif,
+        pengedit_kader_id:
+          jabatanAktor === "Bidan" ? null : (options?.pengeditKaderId ?? null),
+        pengedit_nama_snapshot: namaAktor.trim().slice(0, 100),
+        pengedit_modul: jabatanAktor.trim().slice(0, 50),
+        diperbarui_pada: new Date(),
       },
     });
 

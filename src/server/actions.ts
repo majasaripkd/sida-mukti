@@ -43,6 +43,11 @@ import {
   hydrateAturanFromInput,
   updateStatusUsiaSchema,
 } from "@/lib/validations/status-usia";
+import {
+  clearPetugasAktifCookie,
+  PetugasAktifRequiredError,
+  requirePetugasAktifForWrite,
+} from "@/server/petugas-aktif";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
 
 type MejaKluster = "KLUSTER_2" | "KLUSTER_3";
@@ -297,6 +302,7 @@ export async function loginAction(
  * Dipanggil dari Top Header pada seluruh modul operasional.
  */
 export async function logoutAction(): Promise<void> {
+  await clearPetugasAktifCookie();
   await signOut({ redirectTo: "/" });
 }
 
@@ -749,7 +755,12 @@ export async function allocateQueueReceiptAction(
  */
 export async function confirmQueueReceiptAction(
   rawInput: unknown,
-): Promise<{ success: boolean; data?: ConfirmedQueueRegistration; error?: string }> {
+): Promise<{
+  success: boolean;
+  data?: ConfirmedQueueRegistration;
+  error?: string;
+  code?: string;
+}> {
   const session = await auth();
   if (!session?.user) {
     return {
@@ -773,8 +784,14 @@ export async function confirmQueueReceiptAction(
   }
 
   try {
+    const petugas = await requirePetugasAktifForWrite("Meja Pendaftaran");
+    const petugasRef = {
+      kaderId: petugas.kaderId,
+      namaSnapshot: petugas.namaSnapshot,
+    };
+
     if (parsed.data.allocationId && parsed.data.allocationId.trim() !== "") {
-      const confirmed = await confirmQueueReceipt(parsed.data.allocationId);
+      const confirmed = await confirmQueueReceipt(parsed.data.allocationId, petugasRef);
       return { success: true, data: confirmed };
     }
 
@@ -782,6 +799,7 @@ export async function confirmQueueReceiptAction(
       const confirmed = await registerAndConfirmQueueReceipt({
         wargaId: parsed.data.wargaId,
         idempotencyKey: parsed.data.idempotencyKey,
+        petugas: petugasRef,
       });
       return { success: true, data: confirmed };
     }
@@ -791,6 +809,13 @@ export async function confirmQueueReceiptAction(
       error: "Allocation ID atau Warga ID wajib diisi.",
     };
   } catch (error) {
+    if (error instanceof PetugasAktifRequiredError) {
+      return {
+        success: false,
+        code: error.code,
+        error: error.message,
+      };
+    }
     return {
       success: false,
       error: error instanceof Error ? error.message : "Antrean tidak dapat dikonfirmasi.",

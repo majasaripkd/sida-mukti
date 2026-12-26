@@ -3,10 +3,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
-import { LogOut, Clock } from 'lucide-react';
+import { LogOut, Clock, UserCheck } from 'lucide-react';
 import { logoutAction } from '@/server/actions';
 import { DashboardSyncControl } from './queue/dashboard-sync-control';
 import { useHeaderSync } from './header-sync-provider';
+import { usePetugasAktifOptional } from './petugas-aktif-provider';
 import type { NotificationItem } from './bidan/bidan-notifications-provider';
 
 export type { NotificationItem };
@@ -204,6 +205,7 @@ interface TopHeaderProps {
 export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeaderProps> = {}) {
   const pathname = usePathname();
   const headerSync = useHeaderSync();
+  const petugasCtx = usePetugasAktifOptional();
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
 
   // Penentuan konteks modul
@@ -256,17 +258,37 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
 
       {/* Area Kanan Top Header (§2.4) — Row 1 di mobile, Row 1-2 di tablet/desktop */}
       <div
-        className={`col-start-2 row-start-1 md:col-start-3 md:row-span-2 flex items-center gap-1 sm:gap-2 md:gap-3 justify-end shrink-0 ${
+        className={`col-start-2 row-start-1 md:col-start-3 md:row-span-2 flex items-center gap-1 sm:gap-2 md:gap-2.5 justify-end shrink-0 ${
           isBidan ? 'lg:hidden' : ''
         }`}
       >
         {isBidan ? (
           accountSlot
         ) : (
-          /* Ikon 2.4.1: Logout Sesi Pengguna (non-Bidan tetap di TopHeader) */
-          <form action={logoutAction}>
-            <LogoutButton activeTooltip={activeTooltip} setActiveTooltip={setActiveTooltip} />
-          </form>
+          <>
+            {petugasCtx && (
+              <button
+                type="button"
+                id="header-ganti-petugas-btn"
+                onClick={petugasCtx.openModal}
+                className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100/90 transition-colors max-w-[210px] lg:max-w-[280px] shrink-0"
+              >
+                <UserCheck size={13} className="text-emerald-600 shrink-0" />
+                <span className="truncate">
+                  {petugasCtx.petugasAktif
+                    ? `Petugas: ${petugasCtx.petugasAktif.namaSnapshot}`
+                    : 'Pilih Petugas'}
+                </span>
+                <span className="text-emerald-700 font-semibold shrink-0">
+                  • Ganti
+                </span>
+              </button>
+            )}
+            {/* Ikon 2.4.1: Logout Sesi Pengguna (non-Bidan tetap di TopHeader) */}
+            <form action={logoutAction}>
+              <LogoutButton activeTooltip={activeTooltip} setActiveTooltip={setActiveTooltip} />
+            </form>
+          </>
         )}
       </div>
 
@@ -306,6 +328,26 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
           </div>
         )}
       </div>
+
+      {/* Mobile Petugas Pill (khusus meja pelayanan non-Bidan, rapi tanpa menabrak jam/sync/logout) */}
+      {!isBidan && petugasCtx && (
+        <div className="col-span-2 row-start-3 mt-1 flex items-center md:hidden min-w-0">
+          <button
+            type="button"
+            id="header-ganti-petugas-btn-mobile"
+            onClick={petugasCtx.openModal}
+            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/85 px-2.5 py-0.5 text-[10px] font-medium text-emerald-900 hover:bg-emerald-100 transition-colors max-w-full"
+          >
+            <UserCheck size={11} className="text-emerald-600 shrink-0" />
+            <span className="truncate">
+              {petugasCtx.petugasAktif
+                ? `Petugas: ${petugasCtx.petugasAktif.namaSnapshot}`
+                : 'Pilih Petugas'}
+            </span>
+            <span className="text-emerald-700 font-semibold shrink-0">• Ganti</span>
+          </button>
+        </div>
+      )}
     </header>
   );
 }

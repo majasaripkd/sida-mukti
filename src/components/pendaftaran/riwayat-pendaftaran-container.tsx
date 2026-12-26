@@ -3213,6 +3213,12 @@ export function RiwayatPendaftaranContainer({
                       : selectedQueueDetail.waktu ?? "-"}
                   </dd>
                 </div>
+                <div className="col-span-2 space-y-0.5">
+                  <dt className="text-muted-foreground">Petugas Pendaftaran</dt>
+                  <dd className="font-semibold text-foreground">
+                    {selectedQueueDetail.petugasNamaSnapshot || "-"}
+                  </dd>
+                </div>
                 <div className="col-span-2 space-y-0.5 border-t border-border/50 pt-2">
                   <dt className="text-muted-foreground">Nama Warga</dt>
                   <dd className="font-semibold text-foreground text-sm">

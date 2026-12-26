@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { getRiwayatSkriningK3, updateHasilSkriningK3, type RiwayatSkriningK3Filter } from "@/server/skrining";
 import { requireClusterDesk } from "@/app/api/_authorization";
-import { auth } from "@/lib/auth";
+import {
+  PetugasAktifRequiredError,
+  requirePetugasAktifForWrite,
+} from "@/server/petugas-aktif";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -67,18 +70,24 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const session = await auth();
-    const namaAktor = session?.user?.name || "Kader Kluster 3";
+    const petugas = await requirePetugasAktifForWrite("Meja Kluster 3");
 
     const result = await updateHasilSkriningK3(
       hasilSkriningId,
       updatedFields ?? {},
-      namaAktor,
-      "Meja Kluster 3"
+      petugas.namaSnapshot,
+      "Meja Kluster 3",
+      { pengeditKaderId: petugas.kaderId },
     );
 
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof PetugasAktifRequiredError) {
+      return NextResponse.json(
+        { code: error.code, message: error.message },
+        { status: 409 },
+      );
+    }
     console.error("Error updating Kluster 3 screening result:", error);
     return NextResponse.json(
       { message: error instanceof Error ? error.message : "Gagal memperbarui hasil skrining." },

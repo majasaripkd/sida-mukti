@@ -15,6 +15,15 @@ export async function GET(request: Request) {
   const endDate = searchParams.get("endDate") ?? undefined;
   const peran = searchParams.get("peran") ?? undefined;
   const q = searchParams.get("q") ?? undefined;
+  const jenisAksi = searchParams.get("jenisAksi") ?? undefined;
+  const kategori = searchParams.get("kategori") ?? undefined;
+  const rw = searchParams.get("rw") ?? undefined;
+  const form = searchParams.get("form") ?? undefined;
+  const statusKader = searchParams.get("statusKader") ?? undefined;
+  const includeBidan = searchParams.get("includeBidan") ?? undefined;
+  const petugasKey = searchParams.get("petugas") ?? undefined;
+  const sort = searchParams.get("sort") ?? undefined;
+  const dir = searchParams.get("dir") ?? undefined;
   const limitParam = searchParams.get("limit");
   const offsetParam = searchParams.get("offset");
 
@@ -27,6 +36,15 @@ export async function GET(request: Request) {
       endDate,
       peran,
       q,
+      jenisAksi,
+      kategori,
+      rw,
+      form,
+      statusKader,
+      includeBidan,
+      petugasKey,
+      sort,
+      dir,
       limit: Number.isFinite(limit) ? limit : 20,
       offset: Number.isFinite(offset) ? offset : 0,
     });

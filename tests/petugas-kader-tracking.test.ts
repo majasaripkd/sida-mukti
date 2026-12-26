@@ -13,12 +13,21 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { verifyDatabaseSafety } from "./safety-sensor";
 import {
+  compareRekapPetugas,
+  compareRwLabels,
+  compareTimestampSafe,
   formatKategoriKaderBadge,
   formatRwBadgeLabel,
   formatTerakhirDiubah,
+  formatWaktuWibLengkap,
   formatWaktuWibRingkas,
+  getPreviousMonthRangeWib,
   getTodayWibDateString,
+  normalizeNumericRwLabel,
+  parseTimeOrZero,
+  shiftDateYmd,
 } from "../src/lib/petugas-format";
+import { JENIS_FORM_SKRINING_VALUES } from "../src/lib/skrining";
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), "utf-8");
@@ -769,6 +778,728 @@ test("Petugas Kader per Shift — Keamanan Cookie, DB, Excel, & Riwayat Petugas"
         where: { deskripsi_aktivitas: { contains: marker } },
       });
       assert.equal(remaining, 0, "Data pengujian log Autentikasi di sida_mukti_test wajib bersih");
+    }
+  });
+
+  await t.test("6. Helper murni waktu lengkap, timestamp aman, shortcut periode, RW, sorting tie-breaker & guard struktur", () => {
+    // 6.1 formatWaktuWibLengkap (termasuk tengah malam hourCycle h23)
+    assert.equal(
+      formatWaktuWibLengkap("2026-12-26T03:15:42.000Z"),
+      "26/12/2026 10:15:42 WIB",
+    );
+    assert.equal(
+      formatWaktuWibLengkap("2026-12-25T17:00:05.000Z"),
+      "26/12/2026 00:00:05 WIB",
+    );
+    assert.equal(formatWaktuWibLengkap("bukan-tanggal"), null);
+    assert.equal(formatWaktuWibLengkap(null), null);
+
+    // 6.2 parseTimeOrZero & compareTimestampSafe (invalid selalu paling bawah)
+    assert.equal(parseTimeOrZero("invalid"), 0);
+    assert.equal(parseTimeOrZero(null), 0);
+    assert.equal(parseTimeOrZero("2026-12-26T03:00:00.000Z"), Date.parse("2026-12-26T03:00:00.000Z"));
+    assert.equal(compareTimestampSafe("invalid", "2026-12-26T03:00:00.000Z", "desc"), 1);
+    assert.equal(compareTimestampSafe("invalid", "2026-12-26T03:00:00.000Z", "asc"), 1);
+    assert.equal(compareTimestampSafe("2026-12-26T03:00:00.000Z", "invalid", "asc"), -1);
+    assert.equal(compareTimestampSafe("invalid-a", "invalid-b", "desc"), 0);
+
+    // 6.3 shiftDateYmd & getPreviousMonthRangeWib (lintas tahun & tahun kabisat)
+    assert.equal(shiftDateYmd("2026-12-27", -6), "2026-12-21");
+    assert.equal(shiftDateYmd("2026-12-27", -29), "2026-11-28");
+    assert.equal(shiftDateYmd("2026-01-03", -5), "2025-12-29");
+    assert.deepEqual(getPreviousMonthRangeWib("2026-12-27"), {
+      startDate: "2026-11-01",
+      endDate: "2026-11-30",
+    });
+    assert.deepEqual(getPreviousMonthRangeWib("2026-01-15"), {
+      startDate: "2025-12-01",
+      endDate: "2025-12-31",
+    });
+    assert.deepEqual(getPreviousMonthRangeWib("2024-03-10"), {
+      startDate: "2024-02-01",
+      endDate: "2024-02-29",
+    });
+
+    // 6.4 Normalisasi & pengurutan RW numerik
+    assert.equal(normalizeNumericRwLabel("3"), "RW 03");
+    assert.equal(normalizeNumericRwLabel("rw 2"), "RW 02");
+    assert.equal(normalizeNumericRwLabel("RW 12"), "RW 12");
+    assert.equal(normalizeNumericRwLabel("<script>"), null);
+    assert.deepEqual(
+      ["RW 10", "RW 02", "RW 1", "RW 03"].sort(compareRwLabels),
+      ["RW 1", "RW 02", "RW 03", "RW 10"],
+    );
+
+    // 6.5 Tie-breaker deterministik compareRekapPetugas & invalid timestamp selalu bawah
+    const sample = [
+      {
+        nama: "Budi",
+        jumlahPendaftaran: 2,
+        jumlahSkriningDicatat: 1,
+        jumlahEdit: 0,
+        totalAksi: 3,
+        terakhirBertugas: "2026-12-26T10:00:00.000Z",
+      },
+      {
+        nama: "Ani",
+        jumlahPendaftaran: 2,
+        jumlahSkriningDicatat: 1,
+        jumlahEdit: 0,
+        totalAksi: 3,
+        terakhirBertugas: "2026-12-26T10:00:00.000Z",
+      },
+      {
+        nama: "Citra",
+        jumlahPendaftaran: 0,
+        jumlahSkriningDicatat: 1,
+        jumlahEdit: 0,
+        totalAksi: 1,
+        terakhirBertugas: "2026-12-26T12:00:00.000Z",
+      },
+      {
+        nama: "Dedi",
+        jumlahPendaftaran: 5,
+        jumlahSkriningDicatat: 0,
+        jumlahEdit: 0,
+        totalAksi: 5,
+        terakhirBertugas: "invalid-date",
+      },
+    ];
+
+    const byTerakhirDesc = [...sample].sort((a, b) =>
+      compareRekapPetugas(a, b, "terakhirBertugas", "desc"),
+    );
+    assert.deepEqual(
+      byTerakhirDesc.map((r) => r.nama),
+      ["Citra", "Ani", "Budi", "Dedi"],
+    );
+
+    const byTerakhirAsc = [...sample].sort((a, b) =>
+      compareRekapPetugas(a, b, "terakhirBertugas", "asc"),
+    );
+    assert.deepEqual(
+      byTerakhirAsc.map((r) => r.nama),
+      ["Ani", "Budi", "Citra", "Dedi"],
+    );
+
+    const byTotalDesc = [...sample].sort((a, b) =>
+      compareRekapPetugas(a, b, "totalAksi", "desc"),
+    );
+    assert.deepEqual(
+      byTotalDesc.map((r) => r.nama),
+      ["Dedi", "Ani", "Budi", "Citra"],
+    );
+
+    const byNamaAsc = [...sample].sort((a, b) =>
+      compareRekapPetugas(a, b, "nama", "asc"),
+    );
+    assert.deepEqual(
+      byNamaAsc.map((r) => r.nama),
+      ["Ani", "Budi", "Citra", "Dedi"],
+    );
+
+    // 6.6 Guard struktur API, SSR page, dan UI Riwayat Petugas
+    const apiSource = readRepoFile("src/app/api/bidan/user/riwayat-petugas/route.ts");
+    assert.ok(apiSource.includes("requireBidanModule()"));
+    assert.ok(apiSource.includes("Cache-Control"));
+    assert.ok(apiSource.includes("no-store, max-age=0"));
+    for (const qKey of ["jenisAksi", "kategori", "rw", "form", "statusKader", "includeBidan", "petugas", "sort", "dir"]) {
+      assert.ok(apiSource.includes(`searchParams.get("${qKey}")`), `API harus meneruskan param '${qKey}'`);
+    }
+
+    const pageSource = readRepoFile("src/app/bidan/user/riwayat-petugas/page.tsx");
+    assert.ok(pageSource.includes("await searchParams"));
+    assert.ok(pageSource.includes("Array.isArray"));
+
+    const tabSource = readRepoFile("src/components/bidan/user/riwayat-petugas-tab.tsx");
+    assert.ok(tabSource.includes("JENIS_FORM_SKRINING_VALUES"));
+    assert.ok(tabSource.includes("formatWaktuWibLengkap"));
+    assert.ok(tabSource.includes("window.history.replaceState"));
+    assert.ok(tabSource.includes("max={todayWib}"));
+    assert.ok(tabSource.includes("aria-sort="));
+    assert.ok(tabSource.includes('id="riwayat-petugas-sort"'));
+    assert.ok(tabSource.includes('id="btn-toggle-filter-lanjutan"'));
+    assert.ok(tabSource.includes('id="btn-riwayat-petugas-reset-filter"'));
+    assert.ok(tabSource.includes('id="chip-filter-petugas-aktif"'));
+    assert.ok(tabSource.includes("new Map<string, RiwayatPetugasAktivitasItem>()"));
+    assert.ok(tabSource.includes("totalBidanAktif"));
+    assert.ok(tabSource.includes("Terhapus"));
+    assert.ok(tabSource.includes("Nonaktif"));
+    assert.ok(tabSource.includes("pengedit terakhir"));
+  });
+
+  await t.test("7. Pengurutan default, filter lanjutan, petugasKey, rename/hapus kader, includeBidan, & edge case di sida_mukti_test", async () => {
+    const suffix = `E${String(Date.now()).slice(-6)}`;
+    const todayWib = getTodayWibDateString();
+    const todayDateUtc = new Date(`${todayWib}T00:00:00.000Z`);
+    const createdKaderIds: number[] = [];
+    const createdWargaIds: number[] = [];
+    const createdRegIds: number[] = [];
+    const createdSkriningIds: number[] = [];
+
+    const marker = `ZZ_EDGE_${suffix}`;
+    const namaKaderA = `ZZ_K_ALPHA_${suffix}`;
+    const namaKaderBRenameOld = `ZZ_K_BETA_LAMA_${suffix}`;
+    const namaKaderBRenameNew = `ZZ_K_BETA_BARU_${suffix}`;
+    const namaKaderCNonaktif = `ZZ_K_GAMMA_NONAKTIF_${suffix}`;
+    const namaKaderDDeleted = `ZZ_K_DELTA_HAPUS_${suffix}`;
+    const namaKaderEMirip = `ZZ_K_ALPHA_${suffix}_DUA`;
+    const namaBidan = `ZZ_BIDAN_EDGE_${suffix}`;
+    const namaWarga1 = `ZZ_WARGA_E1_${suffix}`;
+    const namaWarga2 = `ZZ_WARGA_E2_${suffix}`;
+    const namaWargaMirip = `${namaKaderA} WARGA`;
+
+    // Timestamp eksplisit dalam rentang todayWib (WIB = UTC+7)
+    const t0900 = new Date(`${todayWib}T09:00:10+07:00`);
+    const t0930 = new Date(`${todayWib}T09:30:20+07:00`);
+    const t1000 = new Date(`${todayWib}T10:00:30+07:00`);
+    const t1000Tie = new Date(`${todayWib}T10:00:30+07:00`);
+    const t1100 = new Date(`${todayWib}T11:00:40+07:00`);
+    const t1200 = new Date(`${todayWib}T12:00:50+07:00`);
+    const t1300 = new Date(`${todayWib}T13:00:55+07:00`);
+
+    try {
+      const kaderA = await prisma.kader.create({
+        data: {
+          nama_kader: namaKaderA,
+          rt_rw: "01/02",
+          jabatan: "Anggota",
+          kategori_kader: "Kader K2",
+          urutan_tampil: 980,
+          status_keaktifan_kader: "AKTIF",
+        },
+      });
+      createdKaderIds.push(kaderA.id);
+
+      const kaderB = await prisma.kader.create({
+        data: {
+          nama_kader: namaKaderBRenameOld,
+          rt_rw: "02/10",
+          jabatan: "Anggota",
+          kategori_kader: "Kader K3",
+          urutan_tampil: 981,
+          status_keaktifan_kader: "AKTIF",
+        },
+      });
+      createdKaderIds.push(kaderB.id);
+
+      const kaderC = await prisma.kader.create({
+        data: {
+          nama_kader: namaKaderCNonaktif,
+          rt_rw: "03/02",
+          jabatan: "Anggota",
+          kategori_kader: "Kader K2",
+          urutan_tampil: 982,
+          status_keaktifan_kader: "NONAKTIF",
+        },
+      });
+      createdKaderIds.push(kaderC.id);
+
+      const kaderD = await prisma.kader.create({
+        data: {
+          nama_kader: namaKaderDDeleted,
+          rt_rw: "04/05",
+          jabatan: "Anggota",
+          kategori_kader: "Kader K2",
+          urutan_tampil: 983,
+          status_keaktifan_kader: "AKTIF",
+        },
+      });
+      createdKaderIds.push(kaderD.id);
+
+      const kaderE = await prisma.kader.create({
+        data: {
+          nama_kader: namaKaderEMirip,
+          rt_rw: "01/02",
+          jabatan: "Anggota",
+          kategori_kader: "Kader K3",
+          urutan_tampil: 984,
+          status_keaktifan_kader: "AKTIF",
+        },
+      });
+      createdKaderIds.push(kaderE.id);
+
+      const warga1 = await prisma.master_warga.create({
+        data: {
+          nik: `3303998801${suffix.slice(-6)}`,
+          nama: namaWarga1,
+          jenis_kelamin: "LAKI_LAKI",
+          tanggal_lahir: new Date(Date.UTC(2024, 2, 1)),
+          no_kk: `3303888801${suffix.slice(-6)}`,
+          status_keluarga: "ANAK",
+          status_pernikahan: "BELUM_KAWIN",
+          rt_rw: "01/02",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(warga1.id);
+
+      const warga2 = await prisma.master_warga.create({
+        data: {
+          nik: `3303998802${suffix.slice(-6)}`,
+          nama: namaWarga2,
+          jenis_kelamin: "PEREMPUAN",
+          tanggal_lahir: new Date(Date.UTC(1990, 4, 15)),
+          no_kk: `3303888802${suffix.slice(-6)}`,
+          status_keluarga: "ISTRI",
+          status_pernikahan: "KAWIN",
+          rt_rw: "02/10",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(warga2.id);
+
+      const wargaMirip = await prisma.master_warga.create({
+        data: {
+          nik: `3303998803${suffix.slice(-6)}`,
+          nama: namaWargaMirip,
+          jenis_kelamin: "LAKI_LAKI",
+          tanggal_lahir: new Date(Date.UTC(1985, 1, 1)),
+          no_kk: `3303888803${suffix.slice(-6)}`,
+          status_keluarga: "KEPALA_KELUARGA",
+          status_pernikahan: "KAWIN",
+          rt_rw: "01/02",
+          domisili: "WARGA_ASLI",
+          status_keaktifan_warga: "AKTIF",
+        },
+      });
+      createdWargaIds.push(wargaMirip.id);
+
+      // Pendaftaran 1: Kader A (total 2 aksi lebih awal: 09:00 & 09:30)
+      const reg1 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: warga1.id,
+          rt_rw_saat_daftar: "01/02",
+          nomor_antrean: `A-8${suffix.slice(-2)}`,
+          sasaran_saat_daftar: "Balita",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: todayDateUtc,
+          waktu_daftar: t0900,
+          petugas_kader_id: kaderA.id,
+          petugas_nama_snapshot: namaKaderA,
+        },
+      });
+      createdRegIds.push(reg1.id);
+
+      // Pendaftaran 2: Kader A lagi pada 09:30 (wargaMirip)
+      const reg2 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: wargaMirip.id,
+          rt_rw_saat_daftar: "01/02",
+          nomor_antrean: `B-8${suffix.slice(-2)}`,
+          sasaran_saat_daftar: "Dewasa",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: todayDateUtc,
+          waktu_daftar: t0930,
+          petugas_kader_id: kaderA.id,
+          petugas_nama_snapshot: namaKaderA,
+        },
+      });
+      createdRegIds.push(reg2.id);
+
+      // Pendaftaran 3: Kader E mirip nama Kader A pada 10:00 (tie-breaker dgn skrining kader D)
+      const reg3 = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: warga2.id,
+          rt_rw_saat_daftar: "02/10",
+          nomor_antrean: `B-7${suffix.slice(-2)}`,
+          sasaran_saat_daftar: "Dewasa",
+          status_antrean: "SELESAI",
+          tanggal_pendaftaran: todayDateUtc,
+          waktu_daftar: t1000,
+          petugas_kader_id: kaderE.id,
+          petugas_nama_snapshot: namaKaderEMirip,
+        },
+      });
+      createdRegIds.push(reg3.id);
+
+      // Skrining 1: Pencatatan oleh Kader D (nanti dihapus) di Form Bayi/Balita/Apras pada 10:00:30
+      // + Koreksi oleh Bidan pada 13:00:55
+      const skr1 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: reg1.id,
+          warga_id: warga1.id,
+          tanggal_kunjungan: todayDateUtc,
+          kategori_form_skrining: "Form Bayi/Balita/Apras",
+          payload_jawaban: { berat_badan: 11 },
+          kesimpulan_rujukan: false,
+          created_at: t1000Tie,
+          pencatat_kader_id: kaderD.id,
+          pencatat_nama_snapshot: namaKaderDDeleted,
+          pengedit_kader_id: null,
+          pengedit_nama_snapshot: namaBidan,
+          pengedit_modul: "Bidan",
+          diperbarui_pada: t1300,
+        },
+      });
+      createdSkriningIds.push(skr1.id);
+
+      // Skrining 2: Pencatatan oleh Kader B (nanti diubah namanya) di Form Dewasa/Lansia pada 11:00
+      // + Koreksi oleh Kader C (Nonaktif) dengan pengedit_modul KOSONG/NULL pada 12:00
+      const skr2 = await prisma.hasil_skrining.create({
+        data: {
+          riwayat_pendaftaran_id: reg3.id,
+          warga_id: warga2.id,
+          tanggal_kunjungan: todayDateUtc,
+          kategori_form_skrining: "Form Dewasa/Lansia",
+          payload_jawaban: { berat_badan: 60 },
+          kesimpulan_rujukan: false,
+          created_at: t1100,
+          pencatat_kader_id: kaderB.id,
+          pencatat_nama_snapshot: namaKaderBRenameOld,
+          pengedit_kader_id: kaderC.id,
+          pengedit_nama_snapshot: namaKaderCNonaktif,
+          pengedit_modul: null,
+          diperbarui_pada: t1200,
+        },
+      });
+      createdSkriningIds.push(skr2.id);
+
+      // Rename kader B setelah transaksi tercatat (snapshot lama tetap namaKaderBRenameOld)
+      await prisma.kader.update({
+        where: { id: kaderB.id },
+        data: { nama_kader: namaKaderBRenameNew },
+      });
+
+      // Hapus kader D agar FK menjadi NULL (onDelete: SetNull)
+      await prisma.kader.delete({ where: { id: kaderD.id } });
+      const delIdx = createdKaderIds.indexOf(kaderD.id);
+      if (delIdx >= 0) createdKaderIds.splice(delIdx, 1);
+
+      // Query semua data uji dengan q = suffix (unik di seluruh nama petugas uji)
+      const baseAll = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+      });
+
+      // 7.1 Default sort = terakhirBertugas terbaru -> terlama (bukan totalAksi!)
+      // Bidan (13:00) -> Kader C Nonaktif (12:00) -> Kader B Baru (11:00) -> Kader D Terhapus & Kader E (10:00) -> Kader A (09:30, total 2!)
+      assert.equal(baseAll.filters.sort, "terakhirBertugas");
+      assert.equal(baseAll.filters.dir, "desc");
+      assert.equal(baseAll.summary.totalKaderAktif, 5); // A, B, C, D(snap), E
+      assert.equal(baseAll.summary.totalBidanAktif, 1);
+      assert.equal(baseAll.summary.totalPendaftaran, 3);
+      assert.equal(baseAll.summary.totalPencatatan, 2);
+      assert.equal(baseAll.summary.totalKoreksi, 2);
+
+      const defaultOrderNames = baseAll.rekapPerKader.map((r) => r.nama);
+      assert.equal(defaultOrderNames[0], namaBidan);
+      assert.equal(defaultOrderNames[1], namaKaderCNonaktif);
+      assert.equal(defaultOrderNames[2], namaKaderBRenameNew);
+      // Pada 10:00:30 keduanya totalAksi=1, tie-breaker nama asc -> ALPHA_..._DUA < DELTA_HAPUS
+      assert.equal(defaultOrderNames[3], namaKaderEMirip);
+      assert.equal(defaultOrderNames[4], namaKaderDDeleted);
+      // Kader A memiliki totalAksi=2 (terbanyak) namun terakhirBertugas 09:30 -> wajib paling bawah!
+      assert.equal(defaultOrderNames[5], namaKaderA);
+
+      // 7.2 Status keaktifan & kategori netral untuk kader terhapus
+      const rekapD = baseAll.rekapPerKader.find((r) => r.nama === namaKaderDDeleted);
+      assert.ok(rekapD);
+      assert.equal(rekapD.statusKeaktifan, "TERHAPUS");
+      assert.equal(rekapD.kategoriKader, null);
+      assert.equal(rekapD.kaderId, null);
+
+      const rekapC = baseAll.rekapPerKader.find((r) => r.nama === namaKaderCNonaktif);
+      assert.ok(rekapC);
+      assert.equal(rekapC.statusKeaktifan, "NONAKTIF");
+
+      const rekapBidan = baseAll.rekapPerKader.find((r) => r.nama === namaBidan);
+      assert.ok(rekapBidan);
+      assert.equal(rekapBidan.statusKeaktifan, "BIDAN");
+
+      // 7.3 Fallback pengedit_modul kosong -> "Tidak Diketahui" (BUKAN Meja Kluster 2)
+      const editNullModul = baseAll.aktivitas.items.find((i) => i.id === `edt-${skr2.id}`);
+      assert.ok(editNullModul);
+      assert.equal(editNullModul.meja, "Tidak Diketahui");
+
+      // 7.4 Pengurutan server opsional: totalAksi desc, nama asc, jumlahPendaftaran desc, jumlahEdit desc
+      const byTotal = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        sort: "totalAksi",
+        dir: "desc",
+      });
+      assert.equal(byTotal.rekapPerKader[0]!.nama, namaKaderA);
+
+      const byDaftar = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        sort: "jumlahPendaftaran",
+        dir: "desc",
+      });
+      assert.equal(byDaftar.rekapPerKader[0]!.nama, namaKaderA);
+
+      const byNama = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        sort: "nama",
+        dir: "asc",
+      });
+      assert.equal(byNama.rekapPerKader[0]!.nama, namaBidan);
+
+      // 7.5 Filter jenisAksi
+      const onlyPendaftaran = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        jenisAksi: "PENDAFTARAN",
+      });
+      assert.equal(onlyPendaftaran.aktivitas.total, 3);
+      assert.ok(onlyPendaftaran.aktivitas.items.every((i) => i.aksi === "Pendaftaran"));
+
+      const onlyKoreksi = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        jenisAksi: "KOREKSI",
+      });
+      assert.equal(onlyKoreksi.aktivitas.total, 2);
+      assert.ok(onlyKoreksi.aktivitas.items.every((i) => i.aksi === "Koreksi Skrining"));
+
+      // 7.6 Filter kategori: kader terhapus (kategoriKader === null) TIDAK BOLEH masuk K2!
+      const onlyK2 = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        kategori: "K2",
+      });
+      assert.ok(onlyK2.rekapPerKader.some((r) => r.nama === namaKaderA));
+      assert.ok(onlyK2.rekapPerKader.some((r) => r.nama === namaKaderCNonaktif));
+      assert.ok(!onlyK2.rekapPerKader.some((r) => r.nama === namaKaderDDeleted), "Kader terhapus tanpa kategori tidak boleh dianggap K2");
+      assert.ok(!onlyK2.rekapPerKader.some((r) => r.nama === namaKaderBRenameNew));
+      assert.ok(!onlyK2.rekapPerKader.some((r) => r.isBidan));
+
+      const onlyK3 = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        kategori: "K3",
+      });
+      assert.equal(onlyK3.rekapPerKader.length, 2);
+      assert.ok(onlyK3.rekapPerKader.every((r) => r.nama === namaKaderBRenameNew || r.nama === namaKaderEMirip));
+
+      const onlyBidanKat = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        kategori: "BIDAN",
+      });
+      assert.equal(onlyBidanKat.rekapPerKader.length, 1);
+      assert.equal(onlyBidanKat.rekapPerKader[0]!.isBidan, true);
+
+      // 7.7 Filter RW & urutan numerik availableRw
+      assert.ok(baseAll.availableRw.includes("RW 02"));
+      assert.ok(baseAll.availableRw.includes("RW 10"));
+      assert.ok(
+        baseAll.availableRw.indexOf("RW 02") < baseAll.availableRw.indexOf("RW 10"),
+        "availableRw wajib terurut secara numerik",
+      );
+
+      const onlyRw10 = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        rw: "10", // normalisasi ke "RW 10"
+      });
+      assert.equal(onlyRw10.filters.rw, "RW 10");
+      assert.equal(onlyRw10.rekapPerKader.length, 1);
+      assert.equal(onlyRw10.rekapPerKader[0]!.nama, namaKaderBRenameNew);
+
+      // 7.8 Filter form skrining: Pendaftaran tidak ikut!
+      assert.ok(JENIS_FORM_SKRINING_VALUES.includes("Form Bayi/Balita/Apras"));
+      const onlyBayiForm = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        form: "Form Bayi/Balita/Apras",
+      });
+      assert.equal(onlyBayiForm.summary.totalPendaftaran, 0);
+      assert.equal(onlyBayiForm.summary.totalPencatatan, 1);
+      assert.equal(onlyBayiForm.summary.totalKoreksi, 1);
+      assert.ok(onlyBayiForm.aktivitas.items.every((i) => i.kategoriForm === "Form Bayi/Balita/Apras"));
+
+      // 7.9 Filter statusKader
+      const onlyAktif = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        statusKader: "AKTIF",
+      });
+      assert.ok(onlyAktif.rekapPerKader.every((r) => r.statusKeaktifan === "AKTIF"));
+      assert.equal(onlyAktif.rekapPerKader.length, 3); // A, B, E
+
+      const onlyNonaktif = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        statusKader: "NONAKTIF",
+      });
+      assert.equal(onlyNonaktif.rekapPerKader.length, 1);
+      assert.equal(onlyNonaktif.rekapPerKader[0]!.nama, namaKaderCNonaktif);
+
+      const onlyTerhapus = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        statusKader: "TERHAPUS",
+      });
+      assert.equal(onlyTerhapus.rekapPerKader.length, 1);
+      assert.equal(onlyTerhapus.rekapPerKader[0]!.nama, namaKaderDDeleted);
+
+      // 7.10 Filter includeBidan = false
+      const noBidan = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        includeBidan: false,
+      });
+      assert.equal(noBidan.summary.totalBidanAktif, 0);
+      assert.equal(noBidan.summary.totalKoreksi, 1);
+      assert.ok(!noBidan.rekapPerKader.some((r) => r.isBidan));
+      assert.ok(!noBidan.aktivitas.items.some((i) => i.isBidan));
+
+      // 7.11 Pemisahan petugasKey: hanya menyaring aktivitas, aman utk kader rename & nama mirip!
+      const filterByRenamedB = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        petugasKey: `kader:${kaderB.id}`,
+      });
+      // summary & rekapPerKader wajib TETAP utuh
+      assert.equal(filterByRenamedB.rekapPerKader.length, baseAll.rekapPerKader.length);
+      assert.equal(filterByRenamedB.summary.totalPendaftaran, baseAll.summary.totalPendaftaran);
+      // aktivitas hanya memuat baris milik kaderB meski snapshot lama berbeda nama!
+      assert.equal(filterByRenamedB.aktivitas.total, 1);
+      assert.equal(filterByRenamedB.aktivitas.items[0]!.namaPetugas, namaKaderBRenameOld);
+
+      // Tidak bentrok antara kaderA, kaderE (nama mirip), dan wargaMirip!
+      const filterByA = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        petugasKey: `kader:${kaderA.id}`,
+      });
+      assert.equal(filterByA.aktivitas.total, 2);
+      assert.ok(filterByA.aktivitas.items.every((i) => i.kaderId === kaderA.id));
+
+      // kader-snap untuk kader terhapus
+      const filterByDeletedSnap = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        petugasKey: `kader-snap:${namaKaderDDeleted.toLowerCase()}`,
+      });
+      assert.equal(filterByDeletedSnap.aktivitas.total, 1);
+      assert.equal(filterByDeletedSnap.aktivitas.items[0]!.namaPetugas, namaKaderDDeleted);
+
+      // 7.12 Tie-breaker aktivitas pada timestamp sama (t1000 === t1000Tie) & swap tanggal terbalik & allowlist fallback
+      const invalidParams = await getRiwayatPetugas({
+        startDate: "2026-12-27",
+        endDate: "2026-12-01", // sengaja dibalik -> harus di-swap
+        peran: "HACKED",
+        jenisAksi: "INVALID",
+        kategori: "INVALID",
+        rw: "<script>alert(1)</script>",
+        form: "Form Palsu",
+        statusKader: "INVALID",
+        petugasKey: "kader:-99",
+        sort: "drop table",
+        dir: "sideways",
+        q: marker,
+      });
+      assert.equal(invalidParams.filters.startDate, "2026-12-01");
+      assert.equal(invalidParams.filters.endDate, "2026-12-27");
+      assert.equal(invalidParams.filters.peran, "SEMUA");
+      assert.equal(invalidParams.filters.jenisAksi, "SEMUA");
+      assert.equal(invalidParams.filters.kategori, "SEMUA");
+      assert.equal(invalidParams.filters.rw, "SEMUA");
+      assert.equal(invalidParams.filters.form, "SEMUA");
+      assert.equal(invalidParams.filters.statusKader, "SEMUA");
+      assert.equal(invalidParams.filters.petugasKey, "");
+      assert.equal(invalidParams.filters.sort, "terakhirBertugas");
+      assert.equal(invalidParams.filters.dir, "desc");
+
+      // Cek tie-breaker ID pada event 10:00:30: scr-* > reg-* secara leksikografis
+      const tiedEvents = baseAll.aktivitas.items.filter(
+        (i) => i.waktu === t1000.toISOString(),
+      );
+      assert.equal(tiedEvents.length, 2);
+      assert.ok(tiedEvents[0]!.id.localeCompare(tiedEvents[1]!.id) > 0);
+
+      // Cek paginasi deterministik
+      const page1 = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        limit: 3,
+        offset: 0,
+      });
+      const page2 = await getRiwayatPetugas({
+        startDate: todayWib,
+        endDate: todayWib,
+        q: suffix,
+        limit: 3,
+        offset: 3,
+      });
+      assert.equal(page1.aktivitas.items.length, 3);
+      assert.equal(page1.aktivitas.hasMore, true);
+      assert.equal(page2.aktivitas.items.length, 3);
+      assert.equal(page2.aktivitas.hasMore, true);
+      const overlap = page1.aktivitas.items.filter((i1) =>
+        page2.aktivitas.items.some((i2) => i2.id === i1.id),
+      );
+      assert.equal(overlap.length, 0);
+    } finally {
+      if (createdSkriningIds.length > 0) {
+        await prisma.hasil_skrining.deleteMany({
+          where: { id: { in: createdSkriningIds } },
+        });
+      }
+      if (createdRegIds.length > 0) {
+        await prisma.riwayat_pendaftaran.deleteMany({
+          where: { id: { in: createdRegIds } },
+        });
+      }
+      if (createdWargaIds.length > 0) {
+        await prisma.master_warga.deleteMany({
+          where: { id: { in: createdWargaIds } },
+        });
+      }
+      if (createdKaderIds.length > 0) {
+        await prisma.kader.deleteMany({
+          where: { id: { in: createdKaderIds } },
+        });
+      }
+
+      const [remSkr, remReg, remWarga, remKader] = await Promise.all([
+        prisma.hasil_skrining.count({
+          where: {
+            OR: [
+              { pencatat_nama_snapshot: { contains: suffix } },
+              { pengedit_nama_snapshot: { contains: suffix } },
+            ],
+          },
+        }),
+        prisma.riwayat_pendaftaran.count({
+          where: { petugas_nama_snapshot: { contains: suffix } },
+        }),
+        prisma.master_warga.count({
+          where: { nama: { contains: suffix } },
+        }),
+        prisma.kader.count({
+          where: { nama_kader: { contains: suffix } },
+        }),
+      ]);
+      assert.equal(remSkr, 0, "Sisa hasil_skrining uji harus 0");
+      assert.equal(remReg, 0, "Sisa riwayat_pendaftaran uji harus 0");
+      assert.equal(remWarga, 0, "Sisa master_warga uji harus 0");
+      assert.equal(remKader, 0, "Sisa kader uji harus 0");
     }
   });
 });

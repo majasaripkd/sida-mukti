@@ -4,12 +4,14 @@ import { status_keaktifan_kader } from "@prisma/client";
 
 import prisma from "@/lib/prisma";
 import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { recordLogAktivitas } from "@/server/log-aktivitas";
 import {
   clearPetugasAktifCookie,
   getPetugasAktifOptions,
   getTodayWibDateString,
   isPetugasDeskModule,
   setPetugasAktifCookie,
+  verifyAndResolvePetugasAktif,
 } from "@/server/petugas-aktif";
 
 export const dynamic = "force-dynamic";
@@ -89,15 +91,36 @@ export async function POST(request: Request) {
       );
     }
 
+    const namaKader = kader.nama_kader.trim().slice(0, 100);
+    const previous = await verifyAndResolvePetugasAktif(authorization.module);
+
     const payload = {
       module: authorization.module,
       kaderId: kader.id,
-      namaSnapshot: kader.nama_kader.trim().slice(0, 100),
+      namaSnapshot: namaKader,
       tanggalWib: getTodayWibDateString(),
       dipilihPada: new Date().toISOString(),
     };
 
     await setPetugasAktifCookie(payload);
+
+    if (!previous) {
+      await recordLogAktivitas({
+        kategori_aktivitas: "Autentikasi",
+        jenis_ikon_status: "Info",
+        nama_aktor_snapshot: namaKader,
+        jabatan_aktor_snapshot: authorization.module,
+        deskripsi_aktivitas: `Mulai bertugas (konfirmasi petugas shift) di modul ${authorization.module}`,
+      });
+    } else if (previous.kaderId !== kader.id) {
+      await recordLogAktivitas({
+        kategori_aktivitas: "Autentikasi",
+        jenis_ikon_status: "Info",
+        nama_aktor_snapshot: namaKader,
+        jabatan_aktor_snapshot: authorization.module,
+        deskripsi_aktivitas: `Ganti petugas shift di modul ${authorization.module} (dari ${previous.namaSnapshot} ke ${namaKader})`,
+      });
+    }
 
     return NextResponse.json(
       {

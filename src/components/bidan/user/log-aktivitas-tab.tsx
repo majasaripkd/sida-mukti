@@ -407,9 +407,11 @@ export function LogAktivitasTab({ initialLogResult }: LogAktivitasTabProps) {
                 {/* Baris Atas: Nama Aktor, Jabatan Snapshot, Kategori, dan Waktu */}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
                   {/* Snapshot Identitas Aktor (§6.4, §6.6) */}
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-900 shrink-0">
-                    <User className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span>{log.nama_aktor_snapshot}</span>
+                  <span className="inline-flex items-start sm:items-center gap-1.5 text-xs font-bold text-gray-900 min-w-0 max-w-full">
+                    <User className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5 sm:mt-0" />
+                    <span className="min-w-0 break-words whitespace-normal leading-snug">
+                      {log.nama_aktor_snapshot}
+                    </span>
                   </span>
 
                   {/* Snapshot Jabatan Aktor */}

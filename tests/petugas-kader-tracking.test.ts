@@ -544,4 +544,231 @@ test("Petugas Kader per Shift — Keamanan Cookie, DB, Excel, & Riwayat Petugas"
       }
     }
   });
+
+  await t.test("5. Log Autentikasi nama asli Bidan, Opsi 1 shift kader, & tampilan nama utuh tanpa truncate", async () => {
+    const { resolveNamaBidanAktif } = await import("../src/server/petugas-aktif");
+    const { recordLogAktivitas, getLogAktivitasPaginated } = await import(
+      "../src/server/log-aktivitas"
+    );
+
+    // 5.1 loginAction memakai resolveNamaBidanAktif("Bidan Desa") khusus modul Bidan
+    const actionsFile = readRepoFile("src/server/actions.ts");
+    assert.ok(actionsFile.includes("resolveNamaBidanAktif"));
+    const loginFnMatch = actionsFile.match(/export async function loginAction[\s\S]*?export async function logoutAction/);
+    assert.ok(loginFnMatch, "Fungsi loginAction harus ditemukan");
+    const loginFnSource = loginFnMatch[0];
+    assert.ok(
+      loginFnSource.includes('account.nama_modul === "Bidan"') &&
+        loginFnSource.includes('resolveNamaBidanAktif("Bidan Desa")'),
+      "loginAction wajib memakai resolveNamaBidanAktif('Bidan Desa') untuk modul Bidan",
+    );
+    assert.ok(
+      loginFnSource.includes("`Akun ${account.nama_modul}`"),
+      "loginAction wajib tetap mencatat akun meja bersama untuk login awal meja kader",
+    );
+    assert.ok(
+      !/nama_aktor_snapshot:\s*account\.nama_modul\s*===\s*"Bidan"\s*\?\s*"Bidan Desa"/.test(
+        loginFnSource,
+      ),
+      "loginAction tidak boleh lagi menuliskan 'Bidan Desa' secara hardcoded tanpa resolveNamaBidanAktif",
+    );
+
+    // 5.2 POST /api/petugas-aktif menerapkan Opsi 1 (mulai bertugas, ganti petugas, anti-duplikat)
+    const petugasApi = readRepoFile("src/app/api/petugas-aktif/route.ts");
+    const postIdx = petugasApi.indexOf("export async function POST");
+    const deleteIdx = petugasApi.indexOf("export async function DELETE");
+    assert.ok(postIdx > 0 && deleteIdx > postIdx);
+    const postSource = petugasApi.slice(postIdx, deleteIdx);
+
+    const prevReadIdx = postSource.indexOf("verifyAndResolvePetugasAktif(authorization.module)");
+    const setCookieIdx = postSource.indexOf("await setPetugasAktifCookie(payload)");
+    assert.ok(
+      prevReadIdx > 0 && setCookieIdx > prevReadIdx,
+      "Petugas aktif sebelumnya wajib dibaca sebelum cookie petugas baru disimpan",
+    );
+    assert.ok(
+      postSource.includes("recordLogAktivitas(") &&
+        postSource.includes('kategori_aktivitas: "Autentikasi"') &&
+        postSource.includes('jenis_ikon_status: "Info"') &&
+        postSource.includes(
+          "Mulai bertugas (konfirmasi petugas shift) di modul ${authorization.module}",
+        ) &&
+        postSource.includes(
+          "Ganti petugas shift di modul ${authorization.module} (dari ${previous.namaSnapshot} ke ${namaKader})",
+        ) &&
+        postSource.includes("else if (previous.kaderId !== kader.id)"),
+      "POST /api/petugas-aktif wajib mencatat Mulai bertugas, Ganti petugas shift, dan mencegah duplikat bila kader sama",
+    );
+
+    // 5.3 LogAktivitasTab merender nama aktor utuh tanpa truncate / text-ellipsis / overflow-hidden / line-clamp-
+    const logTabSource = readRepoFile("src/components/bidan/user/log-aktivitas-tab.tsx");
+    const actorBlockMatch = logTabSource.match(
+      /\{\/\* Snapshot Identitas Aktor[\s\S]*?\{log\.nama_aktor_snapshot\}[\s\S]*?<\/span>\s*<\/span>/,
+    );
+    assert.ok(actorBlockMatch, "Blok render log.nama_aktor_snapshot wajib ditemukan");
+    const actorBlock = actorBlockMatch[0];
+    const outerSpanMatch = actorBlock.match(/<span className="([^"]+)">/);
+    assert.ok(outerSpanMatch, "Wrapper nama aktor wajib ditemukan");
+    const outerSpanClasses = outerSpanMatch[1]!;
+    assert.ok(!outerSpanClasses.includes("shrink-0"), "Wrapper nama aktor tidak boleh memakai shrink-0");
+    assert.ok(
+      outerSpanClasses.includes("min-w-0") &&
+        outerSpanClasses.includes("max-w-full") &&
+        outerSpanClasses.includes("items-start") &&
+        outerSpanClasses.includes("sm:items-center"),
+      "Wrapper nama aktor wajib memakai min-w-0 max-w-full items-start sm:items-center",
+    );
+    for (const forbidden of ["truncate", "text-ellipsis", "overflow-hidden", "line-clamp-"]) {
+      assert.ok(
+        !actorBlock.includes(forbidden),
+        `Blok nama aktor tidak boleh mengandung '${forbidden}'`,
+      );
+    }
+    assert.ok(
+      actorBlock.includes("break-words") &&
+        actorBlock.includes("whitespace-normal") &&
+        actorBlock.includes("leading-snug"),
+      "Teks nama aktor wajib memakai break-words whitespace-normal leading-snug",
+    );
+
+    // 5.4 BidanAccountMenu memakai namaBidan (fallback 'Bidan Desa') secara utuh tanpa truncate
+    const accountMenu = readRepoFile("src/components/bidan/bidan-account-menu.tsx");
+    assert.ok(
+      accountMenu.includes("const displayNamaBidan = trimmedNamaBidan || 'Bidan Desa';") ||
+        accountMenu.includes("namaBidan?.trim() || 'Bidan Desa'"),
+      "BidanAccountMenu wajib memiliki fallback displayNamaBidan 'Bidan Desa'",
+    );
+    assert.ok(
+      !accountMenu.includes("Admin · Bidan Desa"),
+      "Tooltip collapsed tidak boleh lagi memakai teks statis 'Admin · Bidan Desa'",
+    );
+    assert.ok(
+      !accountMenu.includes("Menu akun Admin Bidan Desa"),
+      "aria-label tombol menu akun tidak boleh lagi memakai teks statis 'Admin Bidan Desa'",
+    );
+    assert.equal(
+      (accountMenu.match(/aria-label=\{`Menu akun \$\{displayNamaBidan\}/g) ?? []).length,
+      2,
+      "aria-label desktop dan mobile wajib memakai displayNamaBidan",
+    );
+
+    // Cek tombol footer desktop
+    const desktopBtnMatch = accountMenu.match(
+      /id="bidan-avatar-menu-btn"[\s\S]*?<ChevronsUpDown/,
+    );
+    assert.ok(desktopBtnMatch, "Blok tombol footer desktop #bidan-avatar-menu-btn wajib ditemukan");
+    assert.ok(desktopBtnMatch[0].includes("{displayNamaBidan}"));
+    assert.ok(!desktopBtnMatch[0].includes("truncate"));
+    assert.ok(
+      desktopBtnMatch[0].includes("break-words") &&
+        desktopBtnMatch[0].includes("whitespace-normal") &&
+        desktopBtnMatch[0].includes("leading-snug"),
+      "Nama Bidan pada footer sidebar wajib memakai break-words whitespace-normal leading-snug",
+    );
+    assert.ok(
+      desktopBtnMatch[0].includes("showBidanRoleLabel") &&
+        desktopBtnMatch[0].includes("Bidan Desa"),
+      "Sublabel 'Bidan Desa' hanya boleh muncul saat nama asli Bidan terisi",
+    );
+
+    // Cek tooltip mode collapsed
+    const tooltipMatch = accountMenu.match(/role="tooltip"[\s\S]*?<\/div>/);
+    assert.ok(tooltipMatch, "Tooltip collapsed wajib ditemukan");
+    assert.ok(tooltipMatch[0].includes("{displayNamaBidan}"));
+    assert.ok(!tooltipMatch[0].includes("truncate"));
+
+    // Cek header popover desktop & bottom-sheet mobile
+    const headerMatch = accountMenu.match(
+      /\{\/\* Header ringkas identitas Bidan \*\/\}[\s\S]*?<div className="my-1\.5 border-t/,
+    );
+    assert.ok(headerMatch, "Header ringkas identitas Bidan pada menu akun wajib ditemukan");
+    assert.ok(headerMatch[0].includes("{displayNamaBidan}"));
+    assert.ok(!headerMatch[0].includes("truncate"));
+    assert.ok(
+      headerMatch[0].includes("break-words") &&
+        headerMatch[0].includes("whitespace-normal") &&
+        headerMatch[0].includes("leading-snug"),
+      "Header popover/bottom-sheet wajib menampilkan nama Bidan utuh tanpa truncate",
+    );
+    assert.ok(
+      headerMatch[0].includes("showBidanRoleLabel") &&
+        headerMatch[0].includes("Bidan Desa"),
+      "Sublabel 'Bidan Desa' pada header popover/bottom-sheet tidak boleh dobel saat fallback",
+    );
+
+    // 5.5 Pengujian pencatatan log Autentikasi ke DB laboratorium sida_mukti_test & pembersihan
+    const suffix = String(Date.now()).slice(-6);
+    const createdLogIds: bigint[] = [];
+    const marker = `ZZ_SHIFT_LOG_${suffix}`;
+    const longKaderA = `ZZ_KADER_A_${suffix}_NAMA_SANGAT_PANJANG_UNTUK_UJI_TAMPILAN_UTUH_POSYANDU_SIDA_MUKTI_MAJASARI_RW01`.slice(
+      0,
+      100,
+    );
+    const longKaderB = `ZZ_KADER_B_${suffix}_PENGGANTI_SHIFT_NAMA_PANJANG_UNTUK_UJI_LOG_AUTENTIKASI_MEJA_K2_MAJASARI`.slice(
+      0,
+      100,
+    );
+
+    try {
+      // Pastikan resolveNamaBidanAktif konsisten dengan record tabel bidan di sida_mukti_test
+      const bidanRow = await prisma.bidan.findFirst({
+        select: { nama_bidan: true },
+        orderBy: { id: "asc" },
+      });
+      const resolvedBidan = await resolveNamaBidanAktif("Bidan Desa");
+      const expectedBidan = bidanRow?.nama_bidan?.trim().slice(0, 100) || "Bidan Desa";
+      assert.equal(resolvedBidan, expectedBidan);
+
+      // Kasus A: Konfirmasi petugas shift pertama kali
+      const logA = await recordLogAktivitas({
+        kategori_aktivitas: "Autentikasi",
+        jenis_ikon_status: "Info",
+        nama_aktor_snapshot: longKaderA,
+        jabatan_aktor_snapshot: "Meja Kluster 2",
+        deskripsi_aktivitas: `Mulai bertugas (konfirmasi petugas shift) di modul Meja Kluster 2 [${marker}]`,
+      });
+      assert.ok(logA, "Log Kasus A (mulai bertugas) wajib tersimpan di sida_mukti_test");
+      createdLogIds.push(BigInt(logA.id));
+      assert.equal(logA.nama_aktor_snapshot, longKaderA);
+      assert.equal(logA.kategori_aktivitas, "Autentikasi");
+      assert.equal(logA.jenis_ikon_status, "Info");
+
+      // Kasus B: Ganti petugas shift (kader berbeda)
+      const logB = await recordLogAktivitas({
+        kategori_aktivitas: "Autentikasi",
+        jenis_ikon_status: "Info",
+        nama_aktor_snapshot: longKaderB,
+        jabatan_aktor_snapshot: "Meja Kluster 2",
+        deskripsi_aktivitas: `Ganti petugas shift di modul Meja Kluster 2 (dari ${longKaderA} ke ${longKaderB}) [${marker}]`,
+      });
+      assert.ok(logB, "Log Kasus B (ganti petugas) wajib tersimpan di sida_mukti_test");
+      createdLogIds.push(BigInt(logB.id));
+      assert.equal(logB.nama_aktor_snapshot, longKaderB);
+      assert.ok(logB.deskripsi_aktivitas.includes(longKaderA));
+      assert.ok(logB.deskripsi_aktivitas.includes(longKaderB));
+
+      // Verifikasi pembacaan ulang lewat getLogAktivitasPaginated (filter Autentikasi & nama panjang utuh)
+      const fetched = await getLogAktivitasPaginated({
+        kategori: "Autentikasi",
+        search: marker,
+        limit: 10,
+      });
+      assert.equal(fetched.totalCount, 2);
+      assert.ok(fetched.items.some((item) => item.nama_aktor_snapshot === longKaderA));
+      assert.ok(fetched.items.some((item) => item.nama_aktor_snapshot === longKaderB));
+    } finally {
+      if (createdLogIds.length > 0) {
+        await prisma.log_aktivitas.deleteMany({
+          where: { id: { in: createdLogIds } },
+        });
+      }
+      await prisma.log_aktivitas.deleteMany({
+        where: { deskripsi_aktivitas: { contains: marker } },
+      });
+      const remaining = await prisma.log_aktivitas.count({
+        where: { deskripsi_aktivitas: { contains: marker } },
+      });
+      assert.equal(remaining, 0, "Data pengujian log Autentikasi di sida_mukti_test wajib bersih");
+    }
+  });
 });

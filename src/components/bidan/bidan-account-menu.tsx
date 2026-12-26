@@ -200,7 +200,13 @@ export function BidanAccountMenu({
     markAllAsRead,
     deleteAll,
   } = useBidanNotifications();
-  const avatarAlt = namaBidan ? `Foto profil ${namaBidan}` : 'Avatar Admin Bidan Desa';
+  const trimmedNamaBidan = namaBidan?.trim() || '';
+  const displayNamaBidan = trimmedNamaBidan || 'Bidan Desa';
+  const showBidanRoleLabel =
+    trimmedNamaBidan.length > 0 && trimmedNamaBidan.toLowerCase() !== 'bidan desa';
+  const avatarAlt = trimmedNamaBidan
+    ? `Foto profil ${displayNamaBidan}`
+    : 'Avatar Admin Bidan Desa';
   const {
     isSupported: isPushSupported,
     permission: pushPermission,
@@ -391,7 +397,7 @@ export function BidanAccountMenu({
         ref={triggerRef}
         type="button"
         id="bidan-avatar-menu-btn"
-        aria-label={`Menu akun Admin Bidan Desa${unreadCount > 0 ? `, ${unreadCount} pemberitahuan belum dibaca` : ''}`}
+        aria-label={`Menu akun ${displayNamaBidan}${unreadCount > 0 ? `, ${unreadCount} pemberitahuan belum dibaca` : ''}`}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={handleToggleTrigger}
@@ -417,12 +423,14 @@ export function BidanAccountMenu({
         {!isCollapsed && (
           <>
             <span className="sidebar-footer-text flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-semibold leading-tight text-foreground">
-                Admin
+              <span className="min-w-0 break-words whitespace-normal text-sm font-semibold leading-snug text-foreground">
+                {displayNamaBidan}
               </span>
-              <span className="mt-0.5 truncate text-xs leading-tight text-muted-foreground">
-                Bidan Desa
-              </span>
+              {showBidanRoleLabel && (
+                <span className="mt-0.5 break-words whitespace-normal text-xs leading-tight text-muted-foreground">
+                  Bidan Desa
+                </span>
+              )}
             </span>
             <ChevronsUpDown
               size={16}
@@ -436,9 +444,9 @@ export function BidanAccountMenu({
       {isCollapsed && !isOpen && (
         <div
           role="tooltip"
-          className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md opacity-0 transition-opacity group-hover:opacity-100"
+          className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 w-max max-w-[260px] -translate-y-1/2 whitespace-normal break-words rounded bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md opacity-0 transition-opacity group-hover:opacity-100"
         >
-          Admin · Bidan Desa{unreadCount > 0 ? ` (${formatBadgeCount(unreadCount)})` : ''}
+          {displayNamaBidan}{unreadCount > 0 ? ` (${formatBadgeCount(unreadCount)})` : ''}
         </div>
       )}
     </div>
@@ -447,7 +455,7 @@ export function BidanAccountMenu({
       ref={triggerRef}
       type="button"
       id="bidan-avatar-menu-mobile-btn"
-      aria-label={`Menu akun Admin Bidan Desa${unreadCount > 0 ? `, ${unreadCount} pemberitahuan belum dibaca` : ''}`}
+      aria-label={`Menu akun ${displayNamaBidan}${unreadCount > 0 ? `, ${unreadCount} pemberitahuan belum dibaca` : ''}`}
       aria-haspopup="dialog"
       aria-expanded={isOpen}
       onClick={handleToggleTrigger}
@@ -476,12 +484,14 @@ export function BidanAccountMenu({
           showBadgeId={false}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold leading-tight text-foreground">
-            Admin
+          <p className="break-words whitespace-normal text-sm font-semibold leading-snug text-foreground">
+            {displayNamaBidan}
           </p>
-          <span className="mt-1 inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium leading-none text-secondary-foreground">
-            Bidan Desa
-          </span>
+          {showBidanRoleLabel && (
+            <span className="mt-1 inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium leading-none text-secondary-foreground">
+              Bidan Desa
+            </span>
+          )}
         </div>
         {!isDesktopVariant && (
           <button

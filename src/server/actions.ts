@@ -47,6 +47,7 @@ import {
   clearPetugasAktifCookie,
   PetugasAktifRequiredError,
   requirePetugasAktifForWrite,
+  resolveNamaBidanAktif,
 } from "@/server/petugas-aktif";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
 
@@ -255,13 +256,18 @@ export async function loginAction(
     }
 
     // §6.3 Log Login Kader / Modul
+    const namaAktorLogin =
+      account.nama_modul === "Bidan"
+        ? await resolveNamaBidanAktif("Bidan Desa").catch((err) => {
+            console.error("[loginAction] Gagal membaca nama Bidan aktif:", err);
+            return "Bidan Desa";
+          })
+        : `Akun ${account.nama_modul}`;
+
     await recordLogAktivitas({
       kategori_aktivitas: "Autentikasi",
       jenis_ikon_status: "Info",
-      nama_aktor_snapshot:
-        account.nama_modul === "Bidan"
-          ? "Bidan Desa"
-          : `Akun ${account.nama_modul}`,
+      nama_aktor_snapshot: namaAktorLogin,
       jabatan_aktor_snapshot: account.nama_modul,
       deskripsi_aktivitas: `Login ke sistem modul ${account.nama_modul}`,
     });

@@ -5,75 +5,198 @@ import path from "node:path";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import {
+  createLayananKesehatanSchema,
   updateLayananKesehatanSchema,
+  dokumentasiSlotSchema,
+  DEFAULT_LAYANAN_ICON_KEY,
+  MAX_LAYANAN_KESEHATAN_ITEMS,
+  MAX_DOKUMENTASI_ITEMS,
+  MAX_DOKUMENTASI_SLOT_VALUE,
   MAX_DOKUMENTASI_FILE_SIZE,
   ERROR_DOKUMENTASI_SIZE,
   ERROR_DOKUMENTASI_FORMAT,
   ALLOWED_DOKUMENTASI_EXTENSIONS,
+  type CreateLayananKesehatanInput,
   type UpdateLayananKesehatanInput,
 } from "@/lib/validations/schema";
 import type { layanan_kesehatan, dokumentasi_beranda } from "@prisma/client";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
 import { saveUploadedFile } from "@/lib/storage";
 
-/**
- * Mengambil daftar 4 fokus utama layanan kesehatan dari database.
- * Sesuai Dokumen Spesifik §2.1 dan _Global/02.md §14.
- */
-export async function getLayananKesehatanList(): Promise<layanan_kesehatan[]> {
-  const list = await prisma.layanan_kesehatan.findMany({
-    orderBy: { id: "asc" },
-  });
+// ─── Error Classes ────────────────────────────────────────────────────────────
 
-  return list;
+export class LayananNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LayananNotFoundError";
+  }
 }
 
-/**
- * Memperbarui judul dan deskripsi fokus layanan kesehatan.
- * Sesuai Dokumen Spesifik §2.4, §2.5, §2.6 dan _Global/02.md §14.3, §14.4, §16.6.
- *
- * - Memvalidasi input melalui skema Zod terpusat (frontend & backend enforcement).
- * - Memperbarui record pada database.
- * - Memanggil revalidatePath("/") untuk memastikan halaman Landing Page publik
- *   otomatis terbarui dengan data terbaru (§2.4 point 6, §5.1).
- */
-export async function updateLayananKesehatan(
-  id: number,
-  data: UpdateLayananKesehatanInput,
-): Promise<layanan_kesehatan> {
-  // Validasi Backend (Enforcement terhadap constraint Zod terpusat)
-  const validated = updateLayananKesehatanSchema.parse(data);
-
-  // Pastikan record dengan id tersebut ada
-  const existing = await prisma.layanan_kesehatan.findUnique({
-    where: { id },
-  });
-
-  if (!existing) {
-    throw new Error(`Data layanan kesehatan dengan ID ${id} tidak ditemukan.`);
+export class LayananLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LayananLimitError";
   }
+}
 
-  // Update record
-  const updated = await prisma.layanan_kesehatan.update({
-    where: { id },
-    data: {
-      judul_layanan: validated.judul_layanan,
-      deskripsi_layanan: validated.deskripsi_layanan,
-      updated_at: new Date(),
-    },
-  });
+export class DokumentasiNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DokumentasiNotFoundError";
+  }
+}
 
-  // Pembaruan cache landing page & bidan layanan
+export class DokumentasiLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DokumentasiLimitError";
+  }
+}
+
+function safeRevalidateLayananPaths(): void {
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
     revalidatePath("/bidan/layanan/layanan-kesehatan");
   } catch (error) {
-    // Pada context test runner, revalidatePath Next.js mungkin tidak tersedia
     console.warn("revalidatePath skipped in current context:", error);
   }
+}
 
+function safeRevalidateDokumentasiPaths(): void {
+  try {
+    revalidatePath("/");
+    revalidatePath("/bidan/layanan");
+    revalidatePath("/bidan/layanan/dokumentasi");
+  } catch (error) {
+    console.warn("revalidatePath skipped in current context:", error);
+  }
+}
+
+// ─── layanan_kesehatan ────────────────────────────────────────────────────────
+
+/**
+ * Mengambil seluruh daftar layanan kesehatan dari database (dinamis, boleh 0 baris).
+ * Diurutkan berdasarkan urutan_tampil ASC lalu id ASC.
+ */
+export async function getLayananKesehatanList(): Promise<layanan_kesehatan[]> {
+  return prisma.layanan_kesehatan.findMany({
+    orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
+  });
+}
+
+/**
+ * Menambahkan layanan kesehatan dinamis baru.
+ * - kategori_layanan diset null (PostgreSQL mengizinkan banyak NULL pada indeks UNIQUE).
+ * - urutan_tampil otomatis diisi (MAX saat ini + 1).
+ * - Dibatasi batas atas lunak MAX_LAYANAN_KESEHATAN_ITEMS (20 layanan).
+ */
+export async function createLayananKesehatan(
+  data: CreateLayananKesehatanInput,
+): Promise<layanan_kesehatan> {
+  const validated = createLayananKesehatanSchema.parse(data);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const count = await tx.layanan_kesehatan.count();
+    if (count >= MAX_LAYANAN_KESEHATAN_ITEMS) {
+      throw new LayananLimitError(
+        `Batas maksimal ${MAX_LAYANAN_KESEHATAN_ITEMS} layanan kesehatan tercapai.`,
+      );
+    }
+
+    const aggregate = await tx.layanan_kesehatan.aggregate({
+      _max: { urutan_tampil: true },
+    });
+    const nextUrutan = (aggregate._max.urutan_tampil ?? 0) + 1;
+
+    return tx.layanan_kesehatan.create({
+      data: {
+        kategori_layanan: null,
+        judul_layanan: validated.judul_layanan,
+        deskripsi_layanan: validated.deskripsi_layanan,
+        urutan_tampil: nextUrutan,
+        label_fokus: validated.label_fokus ?? null,
+        ikon_key: validated.ikon_key ?? DEFAULT_LAYANAN_ICON_KEY,
+        updated_at: new Date(),
+      },
+    });
+  });
+
+  safeRevalidateLayananPaths();
+  return created;
+}
+
+/**
+ * Memperbarui judul, deskripsi, serta opsional label singkat & ikon layanan kesehatan.
+ * - Mempertahankan nilai label_fokus dan ikon_key lama jika field tidak disertakan.
+ */
+export async function updateLayananKesehatan(
+  id: number,
+  data: UpdateLayananKesehatanInput,
+): Promise<layanan_kesehatan> {
+  const validated = updateLayananKesehatanSchema.parse(data);
+
+  const existing = await prisma.layanan_kesehatan.findUnique({
+    where: { id },
+  });
+
+  if (!existing) {
+    throw new LayananNotFoundError(
+      `Data layanan kesehatan dengan ID ${id} tidak ditemukan.`,
+    );
+  }
+
+  const updateData: {
+    judul_layanan: string;
+    deskripsi_layanan: string;
+    label_fokus?: string | null;
+    ikon_key?: string | null;
+    updated_at: Date;
+  } = {
+    judul_layanan: validated.judul_layanan,
+    deskripsi_layanan: validated.deskripsi_layanan,
+    updated_at: new Date(),
+  };
+
+  if (validated.label_fokus !== undefined) {
+    updateData.label_fokus = validated.label_fokus;
+  }
+
+  if (validated.ikon_key !== undefined) {
+    updateData.ikon_key = validated.ikon_key;
+  }
+
+  const updated = await prisma.layanan_kesehatan.update({
+    where: { id },
+    data: updateData,
+  });
+
+  safeRevalidateLayananPaths();
   return updated;
+}
+
+/**
+ * Menghapus satu record layanan kesehatan berdasarkan ID.
+ */
+export async function deleteLayananKesehatan(
+  id: number,
+): Promise<layanan_kesehatan> {
+  const existing = await prisma.layanan_kesehatan.findUnique({
+    where: { id },
+  });
+
+  if (!existing) {
+    throw new LayananNotFoundError(
+      `Data layanan kesehatan dengan ID ${id} tidak ditemukan.`,
+    );
+  }
+
+  const deleted = await prisma.layanan_kesehatan.delete({
+    where: { id },
+  });
+
+  safeRevalidateLayananPaths();
+  return deleted;
 }
 
 // ─── dokumentasi_beranda ──────────────────────────────────────────────────────
@@ -86,37 +209,32 @@ const CANONICAL_PLACEHOLDERS: Record<number, string> = {
   5: "/dokumentasi/placeholder-5.jpg",
 };
 
+function validateDokumentasiBufferAndName(
+  buffer: Buffer,
+  originalFilename: string,
+): { safeExt: string } {
+  if (buffer.length > MAX_DOKUMENTASI_FILE_SIZE) {
+    throw new Error(ERROR_DOKUMENTASI_SIZE);
+  }
+
+  const ext = path.extname(originalFilename).toLowerCase();
+  if (!(ALLOWED_DOKUMENTASI_EXTENSIONS as readonly string[]).includes(ext)) {
+    throw new Error(ERROR_DOKUMENTASI_FORMAT);
+  }
+
+  return { safeExt: ext === ".jpeg" ? ".jpg" : ext };
+}
+
 /**
- * Mengambil daftar 5 slot foto dokumentasi beranda dari basis data.
- * Memastikan tepat 5 record slot 1 sampai 5 secara idempotent per _Global/02.md §15.2.
+ * Mengambil seluruh daftar foto dokumentasi beranda dari database secara dinamis.
+ * Tidak melakukan auto-upsert 5 slot sehingga foto yang sudah dihapus tidak muncul kembali.
  */
 export async function getDokumentasiBerandaList(): Promise<dokumentasi_beranda[]> {
-  let list = await prisma.dokumentasi_beranda.findMany({
+  const list = await prisma.dokumentasi_beranda.findMany({
     orderBy: { slot_urutan: "asc" },
   });
 
-  // Jika belum ada 5 slot, lakukan provisioning idempotent canonical
-  if (list.length < 5) {
-    for (const slot of [1, 2, 3, 4, 5]) {
-      const exists = list.some((item) => item.slot_urutan === slot);
-      if (!exists) {
-        await prisma.dokumentasi_beranda.upsert({
-          where: { slot_urutan: slot },
-          update: {},
-          create: {
-            slot_urutan: slot,
-            foto_path: CANONICAL_PLACEHOLDERS[slot] || `/dokumentasi/placeholder-${slot}.jpg`,
-          },
-        });
-      }
-    }
-
-    list = await prisma.dokumentasi_beranda.findMany({
-      orderBy: { slot_urutan: "asc" },
-    });
-  }
-
-  // Verifikasi ketersediaan berkas fisik upload untuk mencegah broken image jika file terhapus/hilang
+  // Verifikasi ketersediaan berkas fisik upload lokal untuk mencegah broken image
   const verifiedList = await Promise.all(
     list.map(async (item) => {
       if (item.foto_path?.startsWith("/uploads/")) {
@@ -129,14 +247,13 @@ export async function getDokumentasiBerandaList(): Promise<dokumentasi_beranda[]
           if (!stat.isFile() || stat.size === 0) {
             return {
               ...item,
-              foto_path: CANONICAL_PLACEHOLDERS[item.slot_urutan] || `/dokumentasi/placeholder-${item.slot_urutan}.jpg`,
+              foto_path: CANONICAL_PLACEHOLDERS[item.slot_urutan] ?? "",
             };
           }
         } catch {
-          // Berkas fisik tidak ditemukan di storage lokal -> fallback aman ke canonical placeholder
           return {
             ...item,
-            foto_path: CANONICAL_PLACEHOLDERS[item.slot_urutan] || `/dokumentasi/placeholder-${item.slot_urutan}.jpg`,
+            foto_path: CANONICAL_PLACEHOLDERS[item.slot_urutan] ?? "",
           };
         }
       }
@@ -148,46 +265,32 @@ export async function getDokumentasiBerandaList(): Promise<dokumentasi_beranda[]
 }
 
 /**
- * Menyimpan berkas foto dokumentasi baru hasil upload dari Bidan.
- *
- * Dokumen Spesifik §4.5, §4.6, §4.7 & _Global/02.md §15.3, §16.6:
- * - Menerima slot 1 sampai 5.
- * - Format file hanya .jpg dan .png.
- * - Ukuran maksimal 1 MB (1,048,576 bytes). Jika melebihi, throw "Batas max file 1 MB".
- * - Berkas disimpan pada folder public/uploads/dokumentasi/
- * - Field foto_path diperbarui pada tabel dokumentasi_beranda.
- * - revalidatePath dipanggil untuk pembaruan instan landing page & bidan layanan.
+ * Menambahkan foto dokumentasi beranda baru dengan slot_urutan otomatis (MAX + 1).
+ * Dilengkapi rollback aman (hapus file yang baru diunggah) bila penulisan database gagal.
  */
-export async function saveUploadedDokumentasi(
-  slot_urutan: number,
+export async function createNewDokumentasi(
   buffer: Buffer,
   originalFilename: string,
 ): Promise<dokumentasi_beranda> {
-  // 1. Validasi slot
-  if (![1, 2, 3, 4, 5].includes(slot_urutan)) {
-    throw new Error("Slot urutan foto hanya boleh 1, 2, 3, 4, atau 5.");
+  const { safeExt } = validateDokumentasiBufferAndName(buffer, originalFilename);
+
+  const count = await prisma.dokumentasi_beranda.count();
+  if (count >= MAX_DOKUMENTASI_ITEMS) {
+    throw new DokumentasiLimitError(
+      `Batas maksimal ${MAX_DOKUMENTASI_ITEMS} foto dokumentasi tercapai.`,
+    );
   }
 
-  // 2. Validasi ukuran file backend (maksimal 1 MB per §4.5, §4.6)
-  if (buffer.length > MAX_DOKUMENTASI_FILE_SIZE) {
-    throw new Error(ERROR_DOKUMENTASI_SIZE);
-  }
-
-  // 3. Validasi format/ekstensi file backend (hanya .jpg / .png)
-  const ext = path.extname(originalFilename).toLowerCase();
-  if (!(ALLOWED_DOKUMENTASI_EXTENSIONS as readonly string[]).includes(ext)) {
-    throw new Error(ERROR_DOKUMENTASI_FORMAT);
-  }
-
-  // 4. Ambil record dokumentasi lama untuk mendeteksi berkas fisik yang perlu dibersihkan
-  const existingDoc = await prisma.dokumentasi_beranda.findUnique({
-    where: { slot_urutan },
-    select: { foto_path: true },
+  const aggregate = await prisma.dokumentasi_beranda.aggregate({
+    _max: { slot_urutan: true },
   });
+  let nextSlot = (aggregate._max.slot_urutan ?? 0) + 1;
+  if (nextSlot > MAX_DOKUMENTASI_SLOT_VALUE) {
+    throw new Error("Slot urutan foto sudah mencapai batas maksimum database.");
+  }
 
-  // 5. Simpan file baru melalui abstraksi storage terpadu (Lokal vs Cloud)
-  const safeExt = ext === ".jpeg" ? ".jpg" : ext;
-  const fileName = `dokumentasi-slot-${slot_urutan}-${Date.now()}${safeExt}`;
+  const randomSuffix = Math.random().toString(36).slice(2, 6);
+  const fileName = `dokumentasi-slot-${nextSlot}-${Date.now()}-${randomSuffix}${safeExt}`;
 
   const publicFotoPath = await saveUploadedFile({
     buffer,
@@ -196,33 +299,165 @@ export async function saveUploadedDokumentasi(
     customFilename: fileName,
   });
 
-  // 7. Update database record dokumentasi_beranda
-  const updated = await prisma.dokumentasi_beranda.upsert({
+  // Simpan record ke database dengan retry aman jika terjadi benturan slot_urutan (P2002)
+  let created: dokumentasi_beranda | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      created = await prisma.dokumentasi_beranda.create({
+        data: {
+          slot_urutan: nextSlot,
+          foto_path: publicFotoPath,
+          updated_at: new Date(),
+        },
+      });
+      break;
+    } catch (error) {
+      lastError = error;
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      if (code === "P2002" && attempt < 2) {
+        const latestAgg = await prisma.dokumentasi_beranda.aggregate({
+          _max: { slot_urutan: true },
+        });
+        nextSlot = (latestAgg._max.slot_urutan ?? 0) + 1;
+        if (nextSlot > MAX_DOKUMENTASI_SLOT_VALUE) break;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (!created) {
+    await deleteUploadedFile(publicFotoPath).catch(() => false);
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Gagal menyimpan data foto dokumentasi ke database.");
+  }
+
+  safeRevalidateDokumentasiPaths();
+  return created;
+}
+
+/**
+ * Menyimpan berkas foto dokumentasi untuk slot_urutan tertentu (update foto / upsert slot).
+ * - Tidak lagi mengunci slot 1–5; menerima integer positif yang valid (1..32767).
+ * - Format file hanya .jpg/.jpeg/.png, ukuran maksimal 1 MB.
+ * - Membersihkan berkas lama secara aman melalui abstraksi storage terpadu.
+ */
+export async function saveUploadedDokumentasi(
+  slot_urutan: number,
+  buffer: Buffer,
+  originalFilename: string,
+): Promise<dokumentasi_beranda> {
+  // 1. Validasi slot urutan dinamis
+  const slotValidation = dokumentasiSlotSchema.safeParse(slot_urutan);
+  if (!slotValidation.success) {
+    throw new Error(
+      slotValidation.error.errors[0]?.message ??
+        "Slot urutan foto tidak valid.",
+    );
+  }
+
+  // 2. Validasi ukuran & format file backend
+  const { safeExt } = validateDokumentasiBufferAndName(buffer, originalFilename);
+
+  // 3. Ambil record dokumentasi lama untuk mendeteksi berkas fisik yang perlu dibersihkan
+  const existingDoc = await prisma.dokumentasi_beranda.findUnique({
     where: { slot_urutan },
-    update: {
-      foto_path: publicFotoPath,
-      updated_at: new Date(),
-    },
-    create: {
-      slot_urutan,
-      foto_path: publicFotoPath,
-      updated_at: new Date(),
-    },
+    select: { foto_path: true },
   });
 
-  // 8. Auto-Delete: jika ada berkas lama dan berbeda dari file baru, hapus berkas fisik lamanya
-  if (existingDoc?.foto_path && existingDoc.foto_path !== publicFotoPath) {
-    await deleteUploadedFile(existingDoc.foto_path);
+  // Jika slot belum ada, pastikan total foto tidak melampaui batas atas lunak
+  if (!existingDoc) {
+    const count = await prisma.dokumentasi_beranda.count();
+    if (count >= MAX_DOKUMENTASI_ITEMS) {
+      throw new DokumentasiLimitError(
+        `Batas maksimal ${MAX_DOKUMENTASI_ITEMS} foto dokumentasi tercapai.`,
+      );
+    }
   }
 
-  // 9. Invalidate cache Next.js untuk landing page & bidan layanan
+  // 4. Simpan file baru melalui abstraksi storage terpadu (Lokal vs Cloud)
+  const randomSuffix = Math.random().toString(36).slice(2, 6);
+  const fileName = `dokumentasi-slot-${slot_urutan}-${Date.now()}-${randomSuffix}${safeExt}`;
+
+  const publicFotoPath = await saveUploadedFile({
+    buffer,
+    originalFilename,
+    folder: "dokumentasi",
+    customFilename: fileName,
+  });
+
+  // 5. Update atau create record dokumentasi_beranda
+  let updated: dokumentasi_beranda;
   try {
-    revalidatePath("/");
-    revalidatePath("/bidan/layanan");
-    revalidatePath("/bidan/layanan/dokumentasi");
+    updated = await prisma.dokumentasi_beranda.upsert({
+      where: { slot_urutan },
+      update: {
+        foto_path: publicFotoPath,
+        updated_at: new Date(),
+      },
+      create: {
+        slot_urutan,
+        foto_path: publicFotoPath,
+        updated_at: new Date(),
+      },
+    });
   } catch (error) {
-    console.warn("revalidatePath skipped in current context:", error);
+    await deleteUploadedFile(publicFotoPath).catch(() => false);
+    throw error;
   }
+
+  // 6. Auto-Delete: jika ada berkas lama dan berbeda dari file baru, hapus berkas fisik lamanya
+  if (existingDoc?.foto_path && existingDoc.foto_path !== publicFotoPath) {
+    await deleteUploadedFile(existingDoc.foto_path).catch(() => false);
+  }
+
+  // 7. Invalidate cache Next.js
+  safeRevalidateDokumentasiPaths();
 
   return updated;
+}
+
+/**
+ * Menghapus record foto dokumentasi dari database dan membersihkan file fisiknya secara aman.
+ * Tidak menghapus aset placeholder/sistem bawaan (dilindungi oleh deleteUploadedFile).
+ */
+export async function deleteDokumentasiBeranda(identifier: {
+  id?: number;
+  slot_urutan?: number;
+}): Promise<dokumentasi_beranda> {
+  const existing = identifier.id
+    ? await prisma.dokumentasi_beranda.findUnique({ where: { id: identifier.id } })
+    : identifier.slot_urutan
+      ? await prisma.dokumentasi_beranda.findUnique({
+          where: { slot_urutan: identifier.slot_urutan },
+        })
+      : null;
+
+  if (!existing) {
+    throw new DokumentasiNotFoundError("Data foto dokumentasi tidak ditemukan.");
+  }
+
+  const deleted = await prisma.dokumentasi_beranda.delete({
+    where: { id: existing.id },
+  });
+
+  if (existing.foto_path) {
+    try {
+      await deleteUploadedFile(existing.foto_path);
+    } catch (cleanupErr) {
+      console.warn(
+        "[deleteDokumentasiBeranda] Pembersihan file fisik gagal (diabaikan):",
+        cleanupErr,
+      );
+    }
+  }
+
+  safeRevalidateDokumentasiPaths();
+  return deleted;
 }

@@ -17,7 +17,7 @@ interface ServiceCardCarouselProps {
  * §23.1 Ikon Visual Berdasarkan Judul Layanan (kategori_layanan)
  * Pemilihan ikon deterministik sesuai canonical category
  */
-function getCanonicalIcon(kategori: $Enums.kategori_layanan) {
+function getCanonicalIcon(kategori: $Enums.kategori_layanan | null) {
   switch (kategori) {
     case "KESEHATAN_IBU_DAN_ANAK":
       return (

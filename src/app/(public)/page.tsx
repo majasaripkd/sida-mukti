@@ -1,10 +1,10 @@
 import React from "react";
 import type { Metadata } from "next";
-import prisma from "@/lib/prisma";
 import { LandingContent } from "@/components/landing-content";
 import { getBerandaStats } from "@/server/beranda";
 import { getActiveKaderOrganogram } from "@/server/kader";
 import { getActiveJadwalPosyandu, getBidanKontak } from "@/server/landing";
+import { getLayananKesehatanList, getDokumentasiBerandaList } from "@/server/layanan";
 import { getStrukturOrganisasiGrouped } from "@/server/data";
 import {
   SEO_HOME_DESCRIPTION,
@@ -67,12 +67,8 @@ export default async function LandingPage() {
     activeJadwalList,
     bidanKontak,
   ] = await Promise.all([
-    prisma.layanan_kesehatan.findMany({
-      orderBy: { id: "asc" },
-    }),
-    prisma.dokumentasi_beranda.findMany({
-      orderBy: { slot_urutan: "asc" },
-    }),
+    getLayananKesehatanList(),
+    getDokumentasiBerandaList(),
     getBerandaStats(),
     getActiveKaderOrganogram(),
     getStrukturOrganisasiGrouped("PKD"),

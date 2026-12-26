@@ -323,11 +323,11 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
     assert.ok(serialized.includes("Kluster 2 Ibu dan Anak"));
     assert.ok(serialized.includes("Kluster 3 Dewasa dan Lansia"));
 
-    // Pastikan query Prisma, rendering JSON-LD, dan props LandingContent tetap utuh
+    // Pastikan helper server layanan & dokumentasi, rendering JSON-LD, dan props LandingContent tetap utuh
     const pageSource = readWorkspaceFile("src/app/(public)/page.tsx");
     assert.ok(pageSource.includes('type="application/ld+json"'));
-    assert.ok(pageSource.includes("prisma.layanan_kesehatan"));
-    assert.ok(pageSource.includes("prisma.dokumentasi_beranda"));
+    assert.ok(pageSource.includes("getLayananKesehatanList"));
+    assert.ok(pageSource.includes("getDokumentasiBerandaList"));
     assert.ok(pageSource.includes("<LandingContent"));
   });
 

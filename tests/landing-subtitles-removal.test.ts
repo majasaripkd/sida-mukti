@@ -78,9 +78,27 @@ test("Landing Page - Verifikasi Penghapusan Subjudul dan Tata Letak 4 Seksi", as
     );
   });
 
-  await t.test("4. Seksi 'Layanan Kesehatan' - Subjudul terhapus dan tata letak rapi", () => {
-    const markup = renderToStaticMarkup(
+  await t.test("4. Seksi 'Layanan Kesehatan' - Opsi A (0 item disembunyikan) & subjudul terhapus", () => {
+    const emptyMarkup = renderToStaticMarkup(
       React.createElement(ServiceCards, { items: [] })
+    );
+    assert.equal(emptyMarkup, "", "Opsi A: saat 0 layanan, komponen ServiceCards disembunyikan penuh");
+
+    const markup = renderToStaticMarkup(
+      React.createElement(ServiceCards, {
+        items: [
+          {
+            id: 1,
+            kategori_layanan: "KESEHATAN_IBU_DAN_ANAK",
+            judul_layanan: "Kesehatan Ibu & Anak",
+            deskripsi_layanan: "Pemeriksaan kesehatan ibu dan anak.",
+            urutan_tampil: 1,
+            label_fokus: null,
+            ikon_key: null,
+            updated_at: null,
+          },
+        ],
+      })
     );
 
     // Judul tetap ada

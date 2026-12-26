@@ -14,6 +14,9 @@ test("ServiceCards - Verifikasi Tata Letak Center-Aligned dan Spasi Vertikal Kar
       kategori_layanan: "KESEHATAN_IBU_DAN_ANAK",
       judul_layanan: "Kesehatan Ibu & Anak",
       deskripsi_layanan: "Pelayanan pemeriksaan kesehatan ibu hamil dan anak balita.",
+      urutan_tampil: 1,
+      label_fokus: null,
+      ikon_key: null,
       updated_at: new Date(),
     },
     {
@@ -21,6 +24,9 @@ test("ServiceCards - Verifikasi Tata Letak Center-Aligned dan Spasi Vertikal Kar
       kategori_layanan: "LAYANAN_IMUNISASI_DASAR",
       judul_layanan: "Kesehatan Usia Sekolah & Remaja",
       deskripsi_layanan: "Pemberian tablet tambah darah dan skrining gizi bagi remaja.",
+      urutan_tampil: 2,
+      label_fokus: null,
+      ikon_key: null,
       updated_at: new Date(),
     },
     {
@@ -28,6 +34,9 @@ test("ServiceCards - Verifikasi Tata Letak Center-Aligned dan Spasi Vertikal Kar
       kategori_layanan: "SKRINING_KESEHATAN_USIA_PRODUKTIF",
       judul_layanan: "Skrining Usia Produktif",
       deskripsi_layanan: "Pemeriksaan kesehatan berkala dan deteksi dini penyakit tidak menular.",
+      urutan_tampil: 3,
+      label_fokus: null,
+      ikon_key: null,
       updated_at: new Date(),
     },
     {
@@ -35,6 +44,9 @@ test("ServiceCards - Verifikasi Tata Letak Center-Aligned dan Spasi Vertikal Kar
       kategori_layanan: "KESEHATAN_LANSIA",
       judul_layanan: "Kesehatan Lansia",
       deskripsi_layanan: "Layanan pemantauan kesehatan dan skrining bagi warga lanjut usia.",
+      urutan_tampil: 4,
+      label_fokus: null,
+      ikon_key: null,
       updated_at: new Date(),
     },
   ];
@@ -72,10 +84,44 @@ test("ServiceCards - Verifikasi Tata Letak Center-Aligned dan Spasi Vertikal Kar
     );
   });
 
-  await t.test("3. Konten 4 layanan kesehatan canonical tampil lengkap", () => {
+  await t.test("3. Konten 4 layanan kesehatan canonical tampil lengkap tanpa tombol geser", () => {
     assert.ok(markup.includes("Kesehatan Ibu &amp; Anak") || markup.includes("Kesehatan Ibu & Anak"));
     assert.ok(markup.includes("Kesehatan Usia Sekolah &amp; Remaja") || markup.includes("Kesehatan Usia Sekolah & Remaja"));
     assert.ok(markup.includes("Skrining Usia Produktif"));
     assert.ok(markup.includes("Kesehatan Lansia"));
+    assert.ok(!markup.includes("layanan-carousel-prev"));
+    assert.ok(!markup.includes("layanan-carousel-next"));
+  });
+
+  await t.test("4. Adaptasi jumlah 0 (Opsi A), 2 card terpusat, dan > 4 card carousel", () => {
+    const emptyMarkup = renderToStaticMarkup(React.createElement(ServiceCards, { items: [] }));
+    assert.equal(emptyMarkup, "");
+
+    const twoCardMarkup = renderToStaticMarkup(
+      React.createElement(ServiceCards, { items: dummyServices.slice(0, 2) })
+    );
+    assert.ok(twoCardMarkup.includes("justify-center"));
+    assert.ok(!twoCardMarkup.includes("layanan-carousel-next"));
+
+    const fiveServices: layanan_kesehatan[] = [
+      ...dummyServices,
+      {
+        id: 5,
+        kategori_layanan: null,
+        judul_layanan: "Konseling Gizi",
+        deskripsi_layanan: "Konsultasi gizi balita dan ibu hamil.",
+        urutan_tampil: 5,
+        label_fokus: "Gizi",
+        ikon_key: "gizi",
+        updated_at: new Date(),
+      },
+    ];
+    const carouselMarkup = renderToStaticMarkup(
+      React.createElement(ServiceCards, { items: fiveServices })
+    );
+    assert.ok(carouselMarkup.includes("layanan-carousel-prev"));
+    assert.ok(carouselMarkup.includes("layanan-carousel-next"));
+    assert.ok(carouselMarkup.includes("Konseling Gizi"));
+    assert.ok(carouselMarkup.includes("Gizi"));
   });
 });

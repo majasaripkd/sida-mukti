@@ -114,7 +114,16 @@ export {
 
 // ─── Layanan Kesehatan & Dokumentasi Beranda Schemas (_Global/01.md §2.5) ────
 export {
+  MAX_LAYANAN_KESEHATAN_ITEMS,
+  MAX_DOKUMENTASI_ITEMS,
+  MAX_LABEL_FOKUS_LENGTH,
+  MAX_DOKUMENTASI_SLOT_VALUE,
+  LAYANAN_ICON_KEYS,
+  DEFAULT_LAYANAN_ICON_KEY,
+  LAYANAN_ICON_OPTIONS,
+  layananIconKeySchema,
   KATEGORI_LAYANAN_VALUES,
+  createLayananKesehatanSchema,
   updateLayananKesehatanSchema,
   updateDokumentasiBeranda,
   fotoPathUploadSchema,
@@ -126,6 +135,8 @@ export {
   dokumentasiSlotSchema,
   dokumentasiFileSchema,
   validateDokumentasiFile,
+  type LayananIconKey,
+  type CreateLayananKesehatanInput,
   type UpdateLayananKesehatanInput,
   type UpdateDokumentasiBerandaInput,
   type DokumentasiFileInput,

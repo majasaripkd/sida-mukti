@@ -53,7 +53,11 @@ export type ActiveSection =
   | "kontak"
   | "lokasi";
 
-export function LandingHeader() {
+export function LandingHeader({
+  showLayananLink = true,
+}: {
+  showLayananLink?: boolean;
+} = {}) {
   const [activeSection, setActiveSection] = useState<ActiveSection>("beranda");
   const [openDropdown, setOpenDropdown] = useState<"tentang" | "hubungi" | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -304,38 +308,43 @@ export function LandingHeader() {
                   onMouseLeave={() => setOpenDropdown(null)}
                   className="animate-slide-down absolute left-0 top-full mt-2 w-60 rounded-2xl bg-white/95 p-2 shadow-xl border border-white/80 backdrop-blur-xl soft-shadow z-50"
                 >
-                  <a
-                    href="#layanan-kesehatan"
-                    onClick={(e) => handleAnchorClick(e, "layanan-kesehatan")}
-                    className={[
-                      "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-300 ease-in-out",
-                      activeSection === "layanan-kesehatan"
-                        ? "bg-primary/15 text-emerald-900 font-semibold"
-                        : "text-gray-700 hover:bg-primary/10 hover:text-primary",
-                    ].join(" ")}
-                  >
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-green-50 text-primary">
-                      <Activity className="h-4 w-4" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-gray-900">
-                        Layanan Kesehatan
-                      </span>
-                      <span className="text-xs text-gray-500">
-                        Fokus layanan posyandu
-                      </span>
-                    </div>
-                  </a>
+                  {showLayananLink && (
+                    <a
+                      href="#layanan-kesehatan"
+                      onClick={(e) => handleAnchorClick(e, "layanan-kesehatan")}
+                      className={[
+                        "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-300 ease-in-out",
+                        activeSection === "layanan-kesehatan"
+                          ? "bg-primary/15 text-emerald-900 font-semibold"
+                          : "text-gray-700 hover:bg-primary/10 hover:text-primary",
+                      ].join(" ")}
+                    >
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-green-50 text-primary">
+                        <Activity className="h-4 w-4" />
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="font-semibold text-gray-900">
+                          Layanan Kesehatan
+                        </span>
+                        <span className="text-xs text-gray-500">
+                          Fokus layanan posyandu
+                        </span>
+                      </div>
+                    </a>
+                  )}
 
                   <a
                     href="#struktur-organisasi"
                     onClick={(e) => handleAnchorClick(e, "struktur-organisasi")}
                     className={[
-                      "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-300 ease-in-out mt-1",
+                      "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-300 ease-in-out",
+                      showLayananLink ? "mt-1" : "",
                       activeSection === "struktur-organisasi"
                         ? "bg-primary/15 text-emerald-900 font-semibold"
                         : "text-gray-700 hover:bg-primary/10 hover:text-primary",
-                    ].join(" ")}
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-green-50 text-primary">
                       <Users className="h-4 w-4" />
@@ -535,19 +544,21 @@ export function LandingHeader() {
 
                 {mobileTentangOpen && (
                   <div className="mt-1 flex flex-col gap-1 pl-4">
-                    <a
-                      href="#layanan-kesehatan"
-                      onClick={(e) => handleAnchorClick(e, "layanan-kesehatan")}
-                      className={[
-                        "flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-300 ease-in-out",
-                        activeSection === "layanan-kesehatan"
-                          ? "bg-primary text-white shadow-sm"
-                          : "text-gray-600 hover:bg-primary/10 hover:text-primary",
-                      ].join(" ")}
-                    >
-                      <Activity className="h-4 w-4" />
-                      <span>Layanan Kesehatan</span>
-                    </a>
+                    {showLayananLink && (
+                      <a
+                        href="#layanan-kesehatan"
+                        onClick={(e) => handleAnchorClick(e, "layanan-kesehatan")}
+                        className={[
+                          "flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-300 ease-in-out",
+                          activeSection === "layanan-kesehatan"
+                            ? "bg-primary text-white shadow-sm"
+                            : "text-gray-600 hover:bg-primary/10 hover:text-primary",
+                        ].join(" ")}
+                      >
+                        <Activity className="h-4 w-4" />
+                        <span>Layanan Kesehatan</span>
+                      </a>
+                    )}
 
                     <a
                       href="#struktur-organisasi"

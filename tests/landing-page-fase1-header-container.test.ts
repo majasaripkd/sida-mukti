@@ -57,8 +57,8 @@ console.log("\nTest 2: §1.2 — Ketentuan Centered Container (max-w-7xl, mx-aut
 console.log("\nTest 3: §1.3 — Ketergantungan Modul (Layanan Kesehatan, Dokumentasi, Prisma)");
 {
   const publicPageCode = fs.readFileSync(publicPagePath, "utf-8");
-  assert.ok(publicPageCode.includes("prisma.layanan_kesehatan"), "Landing Page terhubung ke data Layanan Kesehatan");
-  assert.ok(publicPageCode.includes("prisma.dokumentasi_beranda"), "Landing Page terhubung ke data Dokumentasi Beranda");
+  assert.ok(publicPageCode.includes("getLayananKesehatanList"), "Landing Page terhubung ke helper server Layanan Kesehatan");
+  assert.ok(publicPageCode.includes("getDokumentasiBerandaList"), "Landing Page terhubung ke helper server Dokumentasi Beranda");
   assert.ok(publicPageCode.includes("<LandingContent"), "Landing Page meneruskan data hasil query ke LandingContent");
 
   console.log("  ✓ Test 3 passed: Ketergantungan modul tersambung tanpa error layer (§1.3)");

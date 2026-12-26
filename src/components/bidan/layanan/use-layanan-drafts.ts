@@ -6,6 +6,8 @@ export interface LayananDraftData {
   serviceId: number;
   judul_layanan: string;
   deskripsi_layanan: string;
+  label_fokus?: string | null;
+  ikon_key?: string | null;
   updatedAt: number;
 }
 
@@ -23,7 +25,7 @@ export function getLayananDraftKey(serviceId: number, sessionId: string = "bidan
  */
 export function loadLayananDraft(
   serviceId: number,
-  sessionId: string = "bidan"
+  sessionId: string = "bidan",
 ): LayananDraftData | null {
   if (typeof window === "undefined") return null;
   try {
@@ -50,8 +52,13 @@ export function loadLayananDraft(
  */
 export function saveLayananDraft(
   serviceId: number,
-  data: { judul_layanan: string; deskripsi_layanan: string },
-  sessionId: string = "bidan"
+  data: {
+    judul_layanan: string;
+    deskripsi_layanan: string;
+    label_fokus?: string | null;
+    ikon_key?: string | null;
+  },
+  sessionId: string = "bidan",
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -59,11 +66,13 @@ export function saveLayananDraft(
       serviceId,
       judul_layanan: data.judul_layanan,
       deskripsi_layanan: data.deskripsi_layanan,
+      label_fokus: data.label_fokus,
+      ikon_key: data.ikon_key,
       updatedAt: Date.now(),
     };
     localStorage.setItem(
       getLayananDraftKey(serviceId, sessionId),
-      JSON.stringify(draft)
+      JSON.stringify(draft),
     );
   } catch (e) {
     console.warn("Failed to save draft to localStorage:", e);
@@ -75,7 +84,7 @@ export function saveLayananDraft(
  */
 export function removeLayananDraft(
   serviceId: number,
-  sessionId: string = "bidan"
+  sessionId: string = "bidan",
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -90,31 +99,67 @@ export function removeLayananDraft(
  */
 export function isDraftDiffers(
   draft: LayananDraftData | null,
-  current: { judul_layanan: string; deskripsi_layanan: string }
+  current: {
+    judul_layanan: string;
+    deskripsi_layanan: string;
+    label_fokus?: string | null;
+    ikon_key?: string | null;
+  },
 ): boolean {
   if (!draft) return false;
-  return (
+  if (
     draft.judul_layanan !== current.judul_layanan ||
     draft.deskripsi_layanan !== current.deskripsi_layanan
-  );
+  ) {
+    return true;
+  }
+  if (
+    draft.label_fokus !== undefined &&
+    (draft.label_fokus ?? "") !== (current.label_fokus ?? "")
+  ) {
+    return true;
+  }
+  if (
+    draft.ikon_key !== undefined &&
+    (draft.ikon_key ?? "") !== (current.ikon_key ?? "")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
- * React Hook untuk mengelola draft layanan kesehatan.
+ * React Hook untuk mengelola draft layanan kesehatan tanpa batas hardcode ID 1..20.
  */
 export function useLayananDrafts(sessionId: string = "bidan") {
   const [draftsMap, setDraftsMap] = useState<Record<number, LayananDraftData>>({});
 
-  // Muat semua draft saat mount
+  // Pindai seluruh key localStorage yang cocok dengan prefix sesi aktif (mendukung ID > 20)
   const refreshDrafts = useCallback(() => {
     if (typeof window === "undefined") return;
+    const prefix = `${STORAGE_PREFIX}_${sessionId}_`;
     const newMap: Record<number, LayananDraftData> = {};
-    for (let i = 1; i <= 20; i++) {
-      const d = loadLayananDraft(i, sessionId);
-      if (d) {
-        newMap[i] = d;
+
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(prefix)) continue;
+
+        const idPart = key.slice(prefix.length);
+        if (!/^\d+$/.test(idPart)) continue;
+
+        const serviceId = Number(idPart);
+        if (!Number.isSafeInteger(serviceId) || serviceId <= 0) continue;
+
+        const d = loadLayananDraft(serviceId, sessionId);
+        if (d) {
+          newMap[serviceId] = d;
+        }
       }
+    } catch (e) {
+      console.warn("Failed to scan drafts from localStorage:", e);
     }
+
     setDraftsMap(newMap);
   }, [sessionId]);
 
@@ -123,7 +168,15 @@ export function useLayananDrafts(sessionId: string = "bidan") {
   }, [refreshDrafts]);
 
   const saveDraft = useCallback(
-    (serviceId: number, data: { judul_layanan: string; deskripsi_layanan: string }) => {
+    (
+      serviceId: number,
+      data: {
+        judul_layanan: string;
+        deskripsi_layanan: string;
+        label_fokus?: string | null;
+        ikon_key?: string | null;
+      },
+    ) => {
       saveLayananDraft(serviceId, data, sessionId);
       setDraftsMap((prev) => ({
         ...prev,
@@ -131,11 +184,13 @@ export function useLayananDrafts(sessionId: string = "bidan") {
           serviceId,
           judul_layanan: data.judul_layanan,
           deskripsi_layanan: data.deskripsi_layanan,
+          label_fokus: data.label_fokus,
+          ikon_key: data.ikon_key,
           updatedAt: Date.now(),
         },
       }));
     },
-    [sessionId]
+    [sessionId],
   );
 
   const clearDraft = useCallback(
@@ -147,14 +202,14 @@ export function useLayananDrafts(sessionId: string = "bidan") {
         return copy;
       });
     },
-    [sessionId]
+    [sessionId],
   );
 
   const getDraft = useCallback(
     (serviceId: number): LayananDraftData | null => {
       return draftsMap[serviceId] || loadLayananDraft(serviceId, sessionId);
     },
-    [draftsMap, sessionId]
+    [draftsMap, sessionId],
   );
 
   return {

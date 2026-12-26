@@ -3,30 +3,74 @@ import Module from "node:module";
 import { NextResponse, NextRequest } from "next/server";
 
 let mockSessionModule: string | null = "Bidan";
+const deletedPaths: string[] = [];
 
-const mockDokumentasiDb = [
+type MockDoc = { id: number; slot_urutan: number; foto_path: string; updated_at: Date | null };
+let nextDocId = 6;
+let mockDokumentasiDb: MockDoc[] = [
   { id: 1, slot_urutan: 1, foto_path: "/dokumentasi/placeholder-1.jpg", updated_at: new Date() },
   { id: 2, slot_urutan: 2, foto_path: "/dokumentasi/placeholder-2.jpg", updated_at: new Date() },
   { id: 3, slot_urutan: 3, foto_path: "/dokumentasi/placeholder-3.jpg", updated_at: new Date() },
-  { id: 4, slot_urutan: 4, foto_path: "/dokumentasi/placeholder-4.jpg", updated_at: new Date() },
-  { id: 5, slot_urutan: 5, foto_path: "/dokumentasi/placeholder-5.jpg", updated_at: new Date() },
 ];
 
 const mockPrismaInstance = {
   dokumentasi_beranda: {
-    findMany: async () => [...mockDokumentasiDb],
-    findUnique: async ({ where }: { where: { slot_urutan: number } }) => {
-      return mockDokumentasiDb.find((item) => item.slot_urutan === where.slot_urutan) || null;
+    findMany: async () => [...mockDokumentasiDb].sort((a, b) => a.slot_urutan - b.slot_urutan),
+    count: async () => mockDokumentasiDb.length,
+    aggregate: async () => ({
+      _max: {
+        slot_urutan: mockDokumentasiDb.length > 0
+          ? Math.max(...mockDokumentasiDb.map((item) => item.slot_urutan))
+          : null,
+      },
+    }),
+    findUnique: async ({ where }: { where: { id?: number; slot_urutan?: number } }) => {
+      if (where.id !== undefined) {
+        return mockDokumentasiDb.find((item) => item.id === where.id) || null;
+      }
+      if (where.slot_urutan !== undefined) {
+        return mockDokumentasiDb.find((item) => item.slot_urutan === where.slot_urutan) || null;
+      }
+      return null;
+    },
+    create: async ({ data }: any) => {
+      const exists = mockDokumentasiDb.some((item) => item.slot_urutan === data.slot_urutan);
+      if (exists) {
+        const err: any = new Error("Unique constraint failed");
+        err.code = "P2002";
+        throw err;
+      }
+      const created: MockDoc = {
+        id: nextDocId++,
+        slot_urutan: data.slot_urutan,
+        foto_path: data.foto_path,
+        updated_at: data.updated_at ?? new Date(),
+      };
+      mockDokumentasiDb.push(created);
+      return created;
     },
     upsert: async ({ where, create, update }: any) => {
       const idx = mockDokumentasiDb.findIndex((item) => item.slot_urutan === where.slot_urutan);
       if (idx !== -1) {
-        mockDokumentasiDb[idx] = { ...mockDokumentasiDb[idx], ...update, updated_at: new Date() };
-        return mockDokumentasiDb[idx];
+        mockDokumentasiDb[idx] = { ...mockDokumentasiDb[idx]!, ...update, updated_at: new Date() };
+        return mockDokumentasiDb[idx]!;
       }
-      const newItem = { id: mockDokumentasiDb.length + 1, slot_urutan: where.slot_urutan, ...create, updated_at: new Date() };
+      const newItem: MockDoc = {
+        id: nextDocId++,
+        slot_urutan: where.slot_urutan,
+        foto_path: create.foto_path,
+        updated_at: new Date(),
+      };
       mockDokumentasiDb.push(newItem);
       return newItem;
+    },
+    delete: async ({ where }: { where: { id: number } }) => {
+      const idx = mockDokumentasiDb.findIndex((item) => item.id === where.id);
+      if (idx === -1) {
+        throw new Error("Record not found");
+      }
+      const [removed] = mockDokumentasiDb.splice(idx, 1);
+      return removed!;
     },
   },
   $disconnect: async () => {},
@@ -67,7 +111,12 @@ const origLoad = (Module as any)._load;
     return mockPrismaModule;
   }
   if (request.includes("upload-cleanup") || request === "@/server/upload-cleanup") {
-    return { deleteUploadedFile: async () => true };
+    return {
+      deleteUploadedFile: async (p?: string | null) => {
+        if (p) deletedPaths.push(p);
+        return true;
+      },
+    };
   }
   if (request === "node:fs/promises" || request === "fs/promises") {
     const actualFs = origLoad.call(this, request, parent, isMain);
@@ -76,6 +125,7 @@ const origLoad = (Module as any)._load;
       mkdir: async () => {},
       writeFile: async () => {},
       unlink: async () => {},
+      stat: async () => ({ isFile: () => true, size: 1024 }),
     };
   }
   return origLoad.call(this, request, parent, isMain);
@@ -84,9 +134,8 @@ const origLoad = (Module as any)._load;
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (_Spesifik/Bidan_Layanan.md §4, §5.3, _Global/02.md §15)", async (t) => {
-  // ─── 1. TEST SUITE VALIDASI ZOD FRONTEND & BACKEND ─────────────────────────
-  await t.test("1. Validasi Zod: Ketentuan File Foto Dokumentasi (§4.5, §4.6)", async (st) => {
+test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (Dinamis)", async (t) => {
+  await t.test("1. Validasi Zod: Ketentuan File Foto Dokumentasi & Slot Dinamis", async (st) => {
     const {
       validateDokumentasiFile,
       dokumentasiSlotSchema,
@@ -106,13 +155,13 @@ test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (_Spes
     await st.test("1.2 File valid .png <= 1 MB lolos validasi", () => {
       const res = validateDokumentasiFile({
         name: "dokumentasi_posyandu.png",
-        size: 1024 * 1024, // tepat 1 MB
+        size: 1024 * 1024,
         type: "image/png",
       });
       assert.equal(res.success, true);
     });
 
-    await st.test("1.3 File > 1 MB ditolak dengan pesan 'Batas max file 1 MB' (§4.6)", () => {
+    await st.test("1.3 File > 1 MB ditolak dengan pesan 'Batas max file 1 MB'", () => {
       const res = validateDokumentasiFile({
         name: "foto_besar.jpg",
         size: MAX_DOKUMENTASI_FILE_SIZE + 1,
@@ -125,7 +174,7 @@ test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (_Spes
       }
     });
 
-    await st.test("1.4 Format file selain .jpg dan .png ditolak (§4.5)", () => {
+    await st.test("1.4 Format file selain .jpg dan .png ditolak", () => {
       const res = validateDokumentasiFile({
         name: "dokumen.pdf",
         size: 100 * 1024,
@@ -134,166 +183,185 @@ test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (_Spes
       assert.equal(res.success, false);
     });
 
-    await st.test("1.5 Validasi slot_urutan menerima 1 sampai 5", () => {
+    await st.test("1.5 Validasi slot_urutan bersifat dinamis (menerima > 5, menolak <= 0 / > 32767)", () => {
       assert.equal(dokumentasiSlotSchema.safeParse(1).success, true);
-      assert.equal(dokumentasiSlotSchema.safeParse(2).success, true);
-      assert.equal(dokumentasiSlotSchema.safeParse(3).success, true);
-      assert.equal(dokumentasiSlotSchema.safeParse(4).success, true);
       assert.equal(dokumentasiSlotSchema.safeParse(5).success, true);
+      assert.equal(dokumentasiSlotSchema.safeParse(6).success, true);
+      assert.equal(dokumentasiSlotSchema.safeParse(20).success, true);
 
       assert.equal(dokumentasiSlotSchema.safeParse(0).success, false);
-      assert.equal(dokumentasiSlotSchema.safeParse(6).success, false);
       assert.equal(dokumentasiSlotSchema.safeParse(-1).success, false);
+      assert.equal(dokumentasiSlotSchema.safeParse(32768).success, false);
     });
   });
 
-  // ─── 2. TEST SUITE BACKEND SERVER FUNCTION ─────────────────────────────────
-  await t.test("2. Backend Server: getDokumentasiBerandaList & saveUploadedDokumentasi", async (st) => {
-    const { getDokumentasiBerandaList, saveUploadedDokumentasi } = await import(
-      "../src/server/layanan"
-    );
+  await t.test("2. Backend Server: Tanpa Auto-Reseed 5 Slot, Tambah/Update/Hapus Dinamis", async (st) => {
+    const {
+      getDokumentasiBerandaList,
+      createNewDokumentasi,
+      saveUploadedDokumentasi,
+      deleteDokumentasiBeranda,
+    } = await import("../src/server/layanan");
 
-    await st.test("2.1 getDokumentasiBerandaList mengembalikan 5 slot", async () => {
+    await st.test("2.1 getDokumentasiBerandaList tidak melakukan auto-reseed 5 slot", async () => {
       const list = await getDokumentasiBerandaList();
-      assert.equal(Array.isArray(list), true);
-      assert.equal(list.length, 5);
-      const slots = list.map((item) => item.slot_urutan);
-      assert.deepEqual(slots, [1, 2, 3, 4, 5]);
+      assert.equal(list.length, 3, "Harus mengembalikan tepat 3 baris aktual tanpa auto-upsert ke 5");
+      assert.deepEqual(list.map((i) => i.slot_urutan), [1, 2, 3]);
     });
 
-    await st.test("2.2 saveUploadedDokumentasi menolak slot di luar 1 sampai 5", async () => {
+    await st.test("2.2 getDokumentasiBerandaList mengembalikan [] ketika database kosong", async () => {
+      const backup = [...mockDokumentasiDb];
+      mockDokumentasiDb = [];
+      try {
+        const list = await getDokumentasiBerandaList();
+        assert.deepEqual(list, []);
+      } finally {
+        mockDokumentasiDb = backup;
+      }
+    });
+
+    await st.test("2.3 saveUploadedDokumentasi menolak slot <= 0 dan menerima slot > 5", async () => {
       const dummyBuffer = Buffer.from("fake-image-bytes");
       await assert.rejects(
         async () => {
-          await saveUploadedDokumentasi(6, dummyBuffer, "test.jpg");
+          await saveUploadedDokumentasi(0, dummyBuffer, "test.jpg");
         },
-        /Slot urutan foto hanya boleh 1, 2, 3, 4, atau 5/,
+        /minimal 1/,
       );
+
+      const savedSlot6 = await saveUploadedDokumentasi(6, dummyBuffer, "slot6.jpg");
+      assert.equal(savedSlot6.slot_urutan, 6);
+      assert.equal(savedSlot6.foto_path.startsWith("/uploads/dokumentasi/"), true);
     });
 
-    await st.test("2.3 saveUploadedDokumentasi menolak berkas > 1 MB (§4.6)", async () => {
-      const largeBuffer = Buffer.alloc(1024 * 1024 + 10);
+    await st.test("2.4 createNewDokumentasi mengisi slot_urutan otomatis MAX + 1", async () => {
+      const created = await createNewDokumentasi(Buffer.from("new-photo"), "baru.png");
+      assert.equal(created.slot_urutan, 7, "MAX saat ini 6 sehingga slot baru harus 7");
+      assert.equal(created.foto_path.startsWith("/uploads/dokumentasi/"), true);
+    });
+
+    await st.test("2.5 deleteDokumentasiBeranda menghapus record dan memanggil cleanup file", async () => {
+      const target = mockDokumentasiDb.find((d) => d.slot_urutan === 7);
+      assert.ok(target);
+      deletedPaths.length = 0;
+
+      const deleted = await deleteDokumentasiBeranda({ id: target.id });
+      assert.equal(deleted.id, target.id);
+      assert.equal(mockDokumentasiDb.some((d) => d.id === target.id), false);
+      assert.ok(deletedPaths.includes(target.foto_path));
+    });
+
+    await st.test("2.6 saveUploadedDokumentasi menolak berkas > 1 MB dan format invalid", async () => {
       await assert.rejects(
         async () => {
-          await saveUploadedDokumentasi(1, largeBuffer, "large.jpg");
+          await saveUploadedDokumentasi(1, Buffer.alloc(1024 * 1024 + 10), "large.jpg");
         },
         /Batas max file 1 MB/,
       );
-    });
 
-    await st.test("2.4 saveUploadedDokumentasi menolak format tidak valid", async () => {
-      const dummyBuffer = Buffer.from("pdf-data");
       await assert.rejects(
         async () => {
-          await saveUploadedDokumentasi(1, dummyBuffer, "laporan.pdf");
+          await saveUploadedDokumentasi(1, Buffer.from("pdf-data"), "laporan.pdf");
         },
         /Hanya file format \.jpg dan \.png yang diizinkan/,
       );
     });
-
-    await st.test("2.5 saveUploadedDokumentasi berhasil menyimpan berkas valid dan mengembalikan record terupdate", async () => {
-      const dummyBuffer = Buffer.from("valid-jpg-bytes");
-      const updated = await saveUploadedDokumentasi(1, dummyBuffer, "test_kegiatan.jpg");
-
-      assert.equal(updated.slot_urutan, 1);
-      assert.equal(typeof updated.foto_path, "string");
-      assert.equal(updated.foto_path.startsWith("/uploads/dokumentasi/"), true);
-      assert.notEqual(updated.updated_at, null);
-    });
   });
 
-  // ─── 3. TEST SUITE ROUTE HANDLER /api/bidan/layanan/dokumentasi ───────────
-  await t.test("3. Route Handler: /api/bidan/layanan/dokumentasi", async (st) => {
-    const { GET, POST } = await import(
+  await t.test("3. Route Handler: /api/bidan/layanan/dokumentasi (GET, POST create/update, DELETE)", async (st) => {
+    const { GET, POST, DELETE } = await import(
       "../src/app/api/bidan/layanan/dokumentasi/route"
     );
 
-    await st.test("3.1 GET /api/bidan/layanan/dokumentasi mengembalikan 5 slot", async () => {
+    await st.test("3.1 GET mengembalikan daftar aktual saat ini", async () => {
       const res = await GET();
       assert.equal(res.status, 200);
       const data = await res.json();
       assert.equal(data.success, true);
-      assert.equal(data.data.length, 5);
+      assert.equal(data.data.length, mockDokumentasiDb.length);
     });
 
-    await st.test("3.2 POST menolak request unauthenticated (401)", async () => {
+    await st.test("3.2 POST & DELETE menolak unauthenticated (401) dan non-Bidan (403)", async () => {
       mockSessionModule = null;
-      const formData = new FormData();
-      formData.append("slot_urutan", "1");
-      formData.append("file", new File(["test"], "foto.jpg", { type: "image/jpeg" }));
+      const fd = new FormData();
+      fd.append("file", new File(["test"], "foto.jpg", { type: "image/jpeg" }));
 
-      const req = new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
-        method: "POST",
-        body: formData,
-      });
+      assert.equal(
+        (await POST(new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", { method: "POST", body: fd }))).status,
+        401,
+      );
+      assert.equal(
+        (await DELETE(new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi?id=1", { method: "DELETE" }))).status,
+        401,
+      );
 
-      const res = await POST(req);
-      assert.equal(res.status, 401);
-    });
-
-    await st.test("3.3 POST menolak modul non-Bidan (403)", async () => {
       mockSessionModule = "Meja Pendaftaran";
-      const formData = new FormData();
-      formData.append("slot_urutan", "1");
-      formData.append("file", new File(["test"], "foto.jpg", { type: "image/jpeg" }));
-
-      const req = new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
-        method: "POST",
-        body: formData,
-      });
-
-      const res = await POST(req);
-      assert.equal(res.status, 403);
+      const fd2 = new FormData();
+      fd2.append("file", new File(["test"], "foto.jpg", { type: "image/jpeg" }));
+      assert.equal(
+        (await POST(new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", { method: "POST", body: fd2 }))).status,
+        403,
+      );
+      assert.equal(
+        (await DELETE(new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi?id=1", { method: "DELETE" }))).status,
+        403,
+      );
     });
 
-    await st.test("3.4 POST menolak file melebihi 1 MB dengan error 'Batas max file 1 MB' (400)", async () => {
+    await st.test("3.3 POST menolak file > 1 MB dengan 'Batas max file 1 MB' (400)", async () => {
       mockSessionModule = "Bidan";
       const formData = new FormData();
       formData.append("slot_urutan", "2");
+      formData.append("file", new File([new Uint8Array(1.2 * 1024 * 1024)], "foto_besar.jpg", { type: "image/jpeg" }));
 
-      // Berkas 1.2 MB
-      const largeContent = new Uint8Array(1.2 * 1024 * 1024);
-      formData.append("file", new File([largeContent], "foto_besar.jpg", { type: "image/jpeg" }));
-
-      const req = new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
-        method: "POST",
-        body: formData,
-      });
-
-      const res = await POST(req);
+      const res = await POST(
+        new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
+          method: "POST",
+          body: formData,
+        }),
+      );
       assert.equal(res.status, 400);
       const json = await res.json();
-      assert.equal(json.success, false);
       assert.equal(json.error, "Batas max file 1 MB");
     });
 
-    await st.test("3.5 POST berhasil mengunggah berkas valid <= 1 MB (200)", async () => {
+    await st.test("3.4 POST tanpa slot_urutan menambah foto baru (201) lalu DELETE menghapusnya (200)", async () => {
       mockSessionModule = "Bidan";
       const formData = new FormData();
-      formData.append("slot_urutan", "2");
+      formData.append("file", new File([new Uint8Array(200 * 1024)], "baru_kegiatan.png", { type: "image/png" }));
 
-      const validContent = new Uint8Array(200 * 1024);
-      formData.append("file", new File([validContent], "posyandu_kegiatan.png", { type: "image/png" }));
+      const createRes = await POST(
+        new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
+          method: "POST",
+          body: formData,
+        }),
+      );
+      assert.equal(createRes.status, 201);
+      const createdJson = await createRes.json();
+      assert.equal(createdJson.success, true);
+      assert.equal(createdJson.data.slot_urutan, 7);
 
-      const req = new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi", {
-        method: "POST",
-        body: formData,
-      });
+      const delRes = await DELETE(
+        new NextRequest(
+          `http://localhost:3000/api/bidan/layanan/dokumentasi?id=${createdJson.data.id}`,
+          { method: "DELETE" },
+        ),
+      );
+      assert.equal(delRes.status, 200);
+      assert.equal(mockDokumentasiDb.some((d) => d.id === createdJson.data.id), false);
 
-      const res = await POST(req);
-      assert.equal(res.status, 200);
-      const json = await res.json();
-      assert.equal(json.success, true);
-      assert.equal(json.data.slot_urutan, 2);
-      assert.equal(json.data.foto_path.startsWith("/uploads/dokumentasi/"), true);
+      // DELETE missing -> 404
+      const missingRes = await DELETE(
+        new NextRequest("http://localhost:3000/api/bidan/layanan/dokumentasi?id=999999", {
+          method: "DELETE",
+        }),
+      );
+      assert.equal(missingRes.status, 404);
     });
   });
 
-  // ─── 4. TEST SUITE ROUTE HANDLER PUBLIK /api/v1/landing/dokumentasi ─────────
-  await t.test("4. Public Route Handler: /api/v1/landing/dokumentasi (§5.3)", async (st) => {
-    const { GET } = await import(
-      "../src/app/api/v1/landing/dokumentasi/route"
-    );
+  await t.test("4. Public Route Handler: /api/v1/landing/dokumentasi", async (st) => {
+    const { GET } = await import("../src/app/api/v1/landing/dokumentasi/route");
 
     await st.test("4.1 GET /api/v1/landing/dokumentasi mengembalikan data publik tanpa auth", async () => {
       const res = await GET();
@@ -301,7 +369,7 @@ test("Tab Dokumentasi: Validasi, Backend Server & API Route Handler Suite (_Spes
       const json = await res.json();
       assert.equal(json.success, true);
       assert.equal(Array.isArray(json.data), true);
-      assert.equal(json.data.length, 5);
+      assert.equal(json.data.length, mockDokumentasiDb.length);
     });
   });
 });

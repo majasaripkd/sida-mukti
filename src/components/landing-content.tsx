@@ -46,49 +46,77 @@ export function LandingContent({
   // §19.1.5 Scroll Scrubbing
   useScrollScrub(".scrub-reveal", 0.25);
 
-  // §3.8 Sinkronisasi Carousel (durasi siklus 5 detik)
-  // §3.9 Pause Mechanism (pause-on-hover pada Desktop & pause-on-touch/touch-and-hold pada Mobile/Tablet)
-  const [carouselIndex, setCarouselIndex] = React.useState(0);
-  const [isCarouselPaused, setIsCarouselPaused] = React.useState(false);
-
-  React.useEffect(() => {
-    if (isCarouselPaused) return;
-    const interval = setInterval(() => {
-      // 60 is the common multiple of 5 (photos), 4 (service categories), and 3
-      setCarouselIndex((prev) => (prev + 1) % 60);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [isCarouselPaused]);
-
-  const handlePause = React.useCallback(() => setIsCarouselPaused(true), []);
-  const handleResume = React.useCallback(() => setIsCarouselPaused(false), []);
-
   const [servicesList, setServicesList] = React.useState<layanan_kesehatan[]>(layananKesehatan);
+  const [dokumentasiList, setDokumentasiList] = React.useState<dokumentasi_beranda[]>(dokumentasiBeranda);
+  const [prefersReducedMotion, setPrefersReducedMotion] = React.useState(false);
 
   React.useEffect(() => {
     setServicesList(layananKesehatan);
   }, [layananKesehatan]);
 
-  // Real-time synchronization & seamless refresh saat layar HP dibuka kembali (_Global/01.md §1.2, _Spesifik/Bidan_Layanan.md §2.4.6, §5.1)
   React.useEffect(() => {
+    setDokumentasiList(dokumentasiBeranda);
+  }, [dokumentasiBeranda]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(motionQuery.matches);
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    if (typeof motionQuery.addEventListener === "function") {
+      motionQuery.addEventListener("change", handleMotionChange);
+    }
+    return () => {
+      if (typeof motionQuery.removeEventListener === "function") {
+        motionQuery.removeEventListener("change", handleMotionChange);
+      }
+    };
+  }, []);
+
+  // §3.8 Sinkronisasi Carousel Hero Dinamis (durasi siklus 5 detik, aman terhadap 0 atau 1 foto)
+  // §3.9 Pause Mechanism (pause-on-hover pada Desktop & pause-on-touch pada Mobile/Tablet)
+  const [carouselIndex, setCarouselIndex] = React.useState(0);
+  const [isCarouselPaused, setIsCarouselPaused] = React.useState(false);
+  const heroPhotoCount = dokumentasiList.length;
+
+  React.useEffect(() => {
+    setCarouselIndex((prev) => (heroPhotoCount > 0 ? prev % heroPhotoCount : 0));
+  }, [heroPhotoCount]);
+
+  React.useEffect(() => {
+    if (isCarouselPaused || prefersReducedMotion || heroPhotoCount <= 1) return;
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      setCarouselIndex((prev) => (heroPhotoCount > 0 ? (prev + 1) % heroPhotoCount : 0));
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isCarouselPaused, prefersReducedMotion, heroPhotoCount]);
+
+  const handlePause = React.useCallback(() => setIsCarouselPaused(true), []);
+  const handleResume = React.useCallback(() => setIsCarouselPaused(false), []);
+
+  // Real-time synchronization Layanan Kesehatan (tambah, edit, hapus) lintas tab & polling aktif
+  React.useEffect(() => {
+    let pollInterval: NodeJS.Timeout | null = null;
     let isFetching = false;
     let lastFetchTime = 0;
     let isMounted = true;
     let controller: AbortController | null = null;
 
-    const fetchFreshLayanan = async () => {
+    const fetchFreshLayanan = async (force = false) => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const now = Date.now();
-      // Throttle 2 detik untuk menghindari pemanggilan ganda jika event focus dan visibilitychange terpicu bersamaan
-      if (now - lastFetchTime < 2000 || isFetching) return;
+      if (!force && (now - lastFetchTime < 2000 || isFetching)) return;
       isFetching = true;
       lastFetchTime = now;
       safeAbortController(controller);
       controller = new AbortController();
 
       try {
-        const res = await fetchClient("/api/bidan/layanan/kesehatan", {
+        const res = await fetchClient("/api/v1/landing/layanan", {
           cache: "no-store",
           retries: 0,
           timeoutMs: 8_000,
@@ -102,16 +130,34 @@ export function LandingContent({
         }
       } catch (err) {
         if (!isAbortError(err)) {
-          console.warn("Gagal sinkronisasi layanan kesehatan saat fokus kembali:", err);
+          console.warn("Gagal sinkronisasi layanan kesehatan:", err);
         }
       } finally {
         isFetching = false;
       }
     };
 
+    const startPolling = () => {
+      if (!pollInterval && typeof document !== "undefined" && document.visibilityState === "visible") {
+        pollInterval = setInterval(() => {
+          void fetchFreshLayanan(true);
+        }, 30000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
         void fetchFreshLayanan();
+        startPolling();
+      } else {
+        stopPolling();
       }
     };
 
@@ -127,17 +173,19 @@ export function LandingContent({
       }
     };
 
-    const handleLayananUpdate = (event: Event) => {
-      const customEvent = event as CustomEvent<layanan_kesehatan>;
-      const updated = customEvent.detail;
-      if (updated && updated.id) {
-        setServicesList((prev) =>
-          prev.map((item) => (item.id === updated.id ? updated : item))
-        );
-      } else {
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          void fetchFreshLayanan();
-        }
+    const handleLayananUpdate = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshLayanan(true);
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === "sida_mukti_layanan_sync_ts" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void fetchFreshLayanan(true);
       }
     };
 
@@ -145,14 +193,21 @@ export function LandingContent({
     window.addEventListener("focus", handleFocus);
     window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
+    window.addEventListener("storage", handleStorage);
+
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      startPolling();
+    }
 
     return () => {
       isMounted = false;
+      stopPolling();
       safeAbortController(controller);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
+      window.removeEventListener("storage", handleStorage);
     };
   }, []);
 
@@ -255,13 +310,7 @@ export function LandingContent({
     };
   }, []);
 
-  // Real-time synchronization Dokumentasi Hero Beranda (_Global/01.md §1.2, _Spesifik/Bidan_Layanan.md §4.7.1, §5.3)
-  const [dokumentasiList, setDokumentasiList] = React.useState<dokumentasi_beranda[]>(dokumentasiBeranda);
-
-  React.useEffect(() => {
-    setDokumentasiList(dokumentasiBeranda);
-  }, [dokumentasiBeranda]);
-
+  // Real-time synchronization Dokumentasi Hero Beranda (tambah, edit, hapus)
   React.useEffect(() => {
     let pollInterval: NodeJS.Timeout | null = null;
     let isMounted = true;
@@ -321,21 +370,9 @@ export function LandingContent({
       }
     };
 
-    const handleDokumentasiUpdate = (event: Event) => {
-      const customEvent = event as CustomEvent<dokumentasi_beranda>;
-      const updated = customEvent.detail;
-      if (updated && updated.slot_urutan) {
-        setDokumentasiList((prev) => {
-          const exists = prev.some((item) => item.slot_urutan === updated.slot_urutan);
-          if (exists) {
-            return prev.map((item) => (item.slot_urutan === updated.slot_urutan ? updated : item));
-          }
-          return [...prev, updated].sort((a, b) => a.slot_urutan - b.slot_urutan);
-        });
-      } else {
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          void fetchFreshDokumentasi();
-        }
+    const handleDokumentasiUpdate = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchFreshDokumentasi();
       }
     };
 
@@ -465,9 +502,8 @@ export function LandingContent({
     };
   }, []);
 
-  // Sinkronisasi penghitung putaran 5 slot foto dokumentasi hero (§3.3, §3.5)
-  const TOTAL_HERO_FOTO_SLOTS = 5;
-  const photoIndex = carouselIndex % TOTAL_HERO_FOTO_SLOTS;
+  // Penghitung indeks foto dokumentasi hero secara dinamis (aman untuk 0 item)
+  const photoIndex = heroPhotoCount > 0 ? carouselIndex % heroPhotoCount : 0;
 
   // §3.10 CTA Beranda: Menggulirkan layar secara INSTAN ke section Jadwal Posyandu
   const handleInstantScrollToJadwal = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -484,7 +520,7 @@ export function LandingContent({
     <div className="min-h-screen flex flex-col bg-gradient-to-br from-green-50/60 via-white to-emerald-50/50 text-foreground">
 
       {/* ── SECTION 1: HEADER — §1.1, §1.2, §2.1, §2.2 ───────────── */}
-      <LandingHeader />
+      <LandingHeader showLayananLink={servicesList.length > 0} />
 
       <main className="w-full flex-1">
 
@@ -568,13 +604,22 @@ export function LandingContent({
         {/* ── SECTION 3: TENTANG KAMI — §1.1, §1.2, §4 ────────────── */}
         <section id="tentang-kami" className="py-10 md:py-14 bg-white/50 border-t border-gray-100/70 scroll-mt-20">
           <LandingContainer>
-            {/* 4.1. Layanan Kesehatan Anchor (§4.1) */}
-            <div id="layanan-kesehatan" className="scroll-mt-24 mb-10 md:mb-12">
-              <ServiceCards items={servicesList} />
-            </div>
+            {/* 4.1. Layanan Kesehatan Anchor (Opsi A: sembunyikan penuh bila 0 layanan) */}
+            {servicesList.length > 0 && (
+              <div id="layanan-kesehatan" className="scroll-mt-24 mb-10 md:mb-12">
+                <ServiceCards items={servicesList} />
+              </div>
+            )}
 
-            {/* 4.2. Tim Kesehatan Desa / Struktur Organisasi Anchor (revisi.md Bagian A) */}
-            <div id="tim-kesehatan-desa" className="scroll-mt-24 pt-8 md:pt-10 border-t border-gray-100/80">
+            {/* 4.2. Tim Kesehatan Desa / Struktur Organisasi Anchor */}
+            <div
+              id="tim-kesehatan-desa"
+              className={
+                servicesList.length > 0
+                  ? "scroll-mt-24 pt-8 md:pt-10 border-t border-gray-100/80"
+                  : "scroll-mt-24"
+              }
+            >
               <div id="struktur-organisasi" />
               <OrganogramChart
                 kaderList={kaderList}

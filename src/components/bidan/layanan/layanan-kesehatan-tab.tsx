@@ -1,17 +1,23 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { HeartPulse } from "lucide-react";
+import { Plus, AlertCircle, CheckCircle2, HeartPulse } from "lucide-react";
 import {
   formatHeaderSyncTimeWib,
   useRegisterHeaderSync,
 } from "@/components/header-sync-provider";
+import { Button } from "@/components/ui/button";
+import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
 import { LayananKesehatanCard } from "./layanan-kesehatan-card";
-import { OP_REVEAL_DELAY, revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
-import { LayananKesehatanEditModal } from "./layanan-kesehatan-edit-modal";
+import { skeletonStaggerStyle } from "@/components/ui/stagger";
+import {
+  LayananKesehatanEditModal,
+  type LayananFormValues,
+} from "./layanan-kesehatan-edit-modal";
 import { UnsavedDraftModal } from "./unsaved-draft-modal";
 import { LayananNotificationModal } from "./layanan-notification-modal";
-import { useLayananDrafts, isDraftDiffers, type LayananDraftData } from "./use-layanan-drafts";
+import { useLayananDrafts, isDraftDiffers } from "./use-layanan-drafts";
+import { MAX_LAYANAN_KESEHATAN_ITEMS } from "@/lib/validations/schema";
 import type { layanan_kesehatan } from "@prisma/client";
 import {
   extractResponseErrorMessage,
@@ -21,41 +27,17 @@ import {
   readJsonSafely,
 } from "@/lib/fetch-client";
 
-// Data canonical fallback jika data DB sedang dimuat atau kosong
-const DEFAULT_SERVICES: layanan_kesehatan[] = [
-  {
-    id: 1,
-    kategori_layanan: "KESEHATAN_IBU_DAN_ANAK",
-    judul_layanan: "Kesehatan Ibu & Anak",
-    deskripsi_layanan:
-      "Layanan pemeriksaan kesehatan ibu hamil, ibu nifas, ibu menyusui, bayi, balita, dan anak prasekolah di posyandu.",
-    updated_at: null,
-  },
-  {
-    id: 2,
-    kategori_layanan: "LAYANAN_IMUNISASI_DASAR",
-    judul_layanan: "Layanan Imunisasi Dasar",
-    deskripsi_layanan:
-      "Layanan imunisasi dasar lengkap bagi bayi dan balita sesuai jadwal imunisasi nasional untuk mencegah penyakit berbahaya.",
-    updated_at: null,
-  },
-  {
-    id: 3,
-    kategori_layanan: "SKRINING_KESEHATAN_USIA_PRODUKTIF",
-    judul_layanan: "Skrining Kesehatan Usia Produktif",
-    deskripsi_layanan:
-      "Skrining kesehatan rutin bagi remaja dan dewasa usia produktif untuk deteksi dini penyakit tidak menular dan gangguan kesehatan jiwa.",
-    updated_at: null,
-  },
-  {
-    id: 4,
-    kategori_layanan: "KESEHATAN_LANSIA",
-    judul_layanan: "Kesehatan Lansia",
-    deskripsi_layanan:
-      "Pelayanan kesehatan, pemantauan kebugaran, dan pendampingan lansia untuk menjaga kesehatan di usia lanjut.",
-    updated_at: null,
-  },
-];
+function notifyLayananPublicSync(detail?: unknown): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("sida_mukti_layanan_updated", { detail }),
+  );
+  try {
+    localStorage.setItem("sida_mukti_layanan_sync_ts", Date.now().toString());
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
 
 export function LayananKesehatanTab() {
   const [items, setItems] = useState<layanan_kesehatan[]>([]);
@@ -63,23 +45,32 @@ export function LayananKesehatanTab() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [lastSyncTime, setLastSyncTime] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Modal Tambah / Edit States
+  const [modalMode, setModalMode] = useState<"create" | "edit">("edit");
   const [editingItem, setEditingItem] = useState<layanan_kesehatan | null>(null);
   const [activeDraftValues, setActiveDraftValues] = useState<{
     judul_layanan: string;
     deskripsi_layanan: string;
+    label_fokus?: string | null;
+    ikon_key?: string | null;
   } | null>(null);
-
-  // Modal States
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+
+  // Draft & Notification States
   const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
   const [pendingDraftItem, setPendingDraftItem] = useState<layanan_kesehatan | null>(null);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
 
-  const { draftsMap, getDraft, saveDraft, clearDraft, refreshDrafts } =
-    useLayananDrafts("bidan");
+  // Delete States
+  const [deletingItem, setDeletingItem] = useState<layanan_kesehatan | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  // Sinkronisasi status online/offline browser
+  const { draftsMap, getDraft, saveDraft, clearDraft } = useLayananDrafts("bidan");
+
   useEffect(() => {
     setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     const handleOnline = () => setIsOnline(true);
@@ -92,7 +83,6 @@ export function LayananKesehatanTab() {
     };
   }, []);
 
-  // Fetch data dari API (quiet=true untuk refresh manual agar kartu tidak berubah menjadi skeleton)
   const fetchLayanan = useCallback(async (quiet = false, externalSignal?: AbortSignal) => {
     let localController: AbortController | null = null;
     if (!externalSignal) {
@@ -107,6 +97,7 @@ export function LayananKesehatanTab() {
     try {
       if (quiet) setIsRefreshing(true);
       else setIsLoading(true);
+      setErrorMessage(null);
 
       const res = await fetchClient("/api/bidan/layanan/kesehatan", {
         cache: "no-store",
@@ -115,22 +106,35 @@ export function LayananKesehatanTab() {
         signal,
         errorContext: "bidan/layanan/kesehatan-list",
       });
-      const data = await readJsonSafely<{ success?: boolean; data?: layanan_kesehatan[] }>(res);
+      const data = await readJsonSafely<{
+        success?: boolean;
+        data?: layanan_kesehatan[];
+        error?: string;
+        message?: string;
+      }>(res);
       if (signal?.aborted) return;
 
-      if (res.ok && data?.success && Array.isArray(data.data) && data.data.length > 0) {
+      if (res.ok && data?.success && Array.isArray(data.data)) {
         setItems(data.data);
         setIsOnline(true);
         setLastSyncTime(formatHeaderSyncTimeWib());
       } else {
         setIsOnline(false);
-        setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
+        setErrorMessage(
+          extractResponseErrorMessage(data, "Gagal memuat daftar layanan kesehatan."),
+        );
       }
     } catch (e) {
       if (isAbortError(e) || signal?.aborted) return;
       console.warn("Failed to fetch layanan kesehatan:", e);
       setIsOnline(false);
-      setItems((prev) => (prev.length > 0 ? prev : DEFAULT_SERVICES));
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          e,
+          "Koneksi gagal saat memuat daftar layanan kesehatan.",
+          "bidan/layanan/kesehatan-list",
+        ),
+      );
     } finally {
       if (localController && abortControllerRef.current === localController) {
         abortControllerRef.current = null;
@@ -170,71 +174,83 @@ export function LayananKesehatanTab() {
     onRefresh: handleManualRefresh,
   });
 
-  // Handle Klik Edit pada Card (§2.2, §2.8)
+  const isAtLimit = items.length >= MAX_LAYANAN_KESEHATAN_ITEMS;
+
+  // Buka modal Tambah Layanan
+  const handleAddClick = () => {
+    if (isAtLimit) return;
+    setFeedbackNotice(null);
+    setErrorMessage(null);
+    setModalMode("create");
+    setEditingItem(null);
+    setActiveDraftValues(null);
+    setIsEditModalOpen(true);
+  };
+
+  // Buka modal Edit Layanan (cek draft lokal dulu)
   const handleEditClick = (item: layanan_kesehatan) => {
+    setFeedbackNotice(null);
     const existingDraft = getDraft(item.id);
     const differs = isDraftDiffers(existingDraft, item);
 
     if (existingDraft && differs) {
-      // Ada draft belum disimpan -> Tampilkan Dialog Konfirmasi (§2.8)
       setPendingDraftItem(item);
       setIsDraftModalOpen(true);
     } else {
-      // Tidak ada draft -> Buka modal edit dengan data database asli
+      setModalMode("edit");
       setEditingItem(item);
       setActiveDraftValues(null);
       setIsEditModalOpen(true);
     }
   };
 
-  // Pilihan "Lanjutkan" pada dialog perubahan belum disimpan (§2.8.2)
   const handleDraftLanjutkan = () => {
     if (!pendingDraftItem) return;
     const existingDraft = getDraft(pendingDraftItem.id);
     setIsDraftModalOpen(false);
+    setModalMode("edit");
     setEditingItem(pendingDraftItem);
     setActiveDraftValues(
       existingDraft
         ? {
             judul_layanan: existingDraft.judul_layanan,
             deskripsi_layanan: existingDraft.deskripsi_layanan,
+            label_fokus: existingDraft.label_fokus,
+            ikon_key: existingDraft.ikon_key,
           }
-        : null
+        : null,
     );
     setIsEditModalOpen(true);
     setPendingDraftItem(null);
   };
 
-  // Pilihan "Tidak" pada dialog perubahan belum disimpan (§2.8.1)
   const handleDraftTidak = () => {
     if (!pendingDraftItem) return;
-    // Hapus draft sebelumnya (§2.8.1)
     clearDraft(pendingDraftItem.id);
     setIsDraftModalOpen(false);
-    // Buka modal edit dengan data DB asli (mengetik ulang dari awal)
+    setModalMode("edit");
     setEditingItem(pendingDraftItem);
     setActiveDraftValues(null);
     setIsEditModalOpen(true);
     setPendingDraftItem(null);
   };
 
-  // Simpan perubahan ke Backend (§2.4)
-  const handleSaveEdit = async (
-    id: number,
-    formData: { judul_layanan: string; deskripsi_layanan: string }
+  // Simpan Tambah atau Edit ke backend
+  const handleSave = async (
+    id: number | null,
+    formData: LayananFormValues,
   ): Promise<boolean> => {
+    const isCreate = id === null;
     try {
       const res = await fetchClient("/api/bidan/layanan/kesehatan", {
-        method: "PUT",
+        method: isCreate ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          judul_layanan: formData.judul_layanan,
-          deskripsi_layanan: formData.deskripsi_layanan,
-        }),
+        body: JSON.stringify(isCreate ? formData : { id, ...formData }),
         retries: 0,
         timeoutMs: 15_000,
-        errorContext: "bidan/layanan/kesehatan-save",
+        errorContext: isCreate
+          ? "bidan/layanan/kesehatan-create"
+          : "bidan/layanan/kesehatan-save",
       });
 
       const json = await readJsonSafely<{
@@ -246,58 +262,45 @@ export function LayananKesehatanTab() {
 
       if (!res.ok || !json?.success || !json.data) {
         throw new Error(
-          extractResponseErrorMessage(json, "Gagal menyimpan perubahan."),
+          extractResponseErrorMessage(
+            json,
+            isCreate ? "Gagal menambahkan layanan kesehatan." : "Gagal menyimpan perubahan.",
+          ),
         );
       }
 
-      // 1. Bersihkan draft yang tersimpan di storage (§2.4 point 3)
-      clearDraft(id);
-
       const savedItem = json.data;
+      if (isCreate) {
+        setItems((prev) => [...prev, savedItem]);
+      } else {
+        clearDraft(id);
+        setItems((prev) => prev.map((it) => (it.id === id ? savedItem : it)));
+      }
 
-      // 2. Perbarui state lokal
-      setItems((prev) =>
-        prev.map((it) => (it.id === id ? savedItem : it))
-      );
-
-      // 3. Tutup modal edit
       setIsEditModalOpen(false);
       setEditingItem(null);
       setActiveDraftValues(null);
-
-      // 4. Tampilkan pop-up notifikasi (§2.4 point 5)
       setIsSuccessModalOpen(true);
-
-      // 5. Trigger event sinkronisasi real-time lintas-tab/landing page (§1.2, §5.1)
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("sida_mukti_layanan_updated", {
-            detail: json.data,
-          })
-        );
-      }
+      notifyLayananPublicSync({ action: isCreate ? "create" : "update", item: savedItem });
 
       return true;
     } catch (error) {
       const friendly = getFriendlyErrorMessage(
         error,
         "Terjadi kesalahan saat menyimpan data.",
-        "bidan/layanan/kesehatan-save",
+        isCreate ? "bidan/layanan/kesehatan-create" : "bidan/layanan/kesehatan-save",
       );
       throw new Error(friendly);
     }
   };
 
-  // Bidan meninggalkan penyuntingan via Kembali atau Tutup (§2.7)
-  const handleCloseEdit = (currentValues?: {
-    judul_layanan: string;
-    deskripsi_layanan: string;
-  }) => {
-    if (editingItem && currentValues) {
-      // Simpan perubahan sebagai draft jika berbeda dari nilai tersimpan (§2.7)
+  const handleCloseEdit = (currentValues?: LayananFormValues) => {
+    if (modalMode === "edit" && editingItem && currentValues) {
       const hasDiff =
         currentValues.judul_layanan !== editingItem.judul_layanan ||
-        currentValues.deskripsi_layanan !== editingItem.deskripsi_layanan;
+        currentValues.deskripsi_layanan !== editingItem.deskripsi_layanan ||
+        (currentValues.label_fokus ?? "") !== (editingItem.label_fokus ?? "") ||
+        (currentValues.ikon_key ?? "") !== (editingItem.ikon_key ?? "");
 
       if (hasDiff) {
         saveDraft(editingItem.id, currentValues);
@@ -308,86 +311,209 @@ export function LayananKesehatanTab() {
     setActiveDraftValues(null);
   };
 
+  // Konfirmasi Hapus melalui ActionDeleteModal
+  const handleConfirmDelete = async () => {
+    if (!deletingItem) return;
+    setIsDeleting(true);
+    setErrorMessage(null);
+    setFeedbackNotice(null);
+
+    try {
+      const res = await fetchClient(
+        `/api/bidan/layanan/kesehatan?id=${encodeURIComponent(deletingItem.id)}`,
+        {
+          method: "DELETE",
+          retries: 0,
+          timeoutMs: 15_000,
+          errorContext: "bidan/layanan/kesehatan-delete",
+        },
+      );
+
+      const json = await readJsonSafely<{
+        success?: boolean;
+        error?: string;
+        message?: string;
+      }>(res);
+
+      if (!res.ok || !json?.success) {
+        setErrorMessage(
+          extractResponseErrorMessage(json, "Gagal menghapus layanan kesehatan."),
+        );
+        return;
+      }
+
+      const deletedId = deletingItem.id;
+      clearDraft(deletedId);
+      setItems((prev) => prev.filter((it) => it.id !== deletedId));
+      setDeletingItem(null);
+      setFeedbackNotice("Layanan kesehatan berhasil dihapus dan halaman utama telah disinkronkan.");
+      notifyLayananPublicSync({ action: "delete", id: deletedId });
+    } catch (error) {
+      setErrorMessage(
+        getFriendlyErrorMessage(
+          error,
+          "Terjadi kesalahan saat menghapus layanan kesehatan.",
+          "bidan/layanan/kesehatan-delete",
+        ),
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <section
       aria-label="Panel Layanan Kesehatan"
-      className="space-y-6"
+      className="space-y-4"
       id="panel-layanan-kesehatan"
       role="tabpanel"
       tabIndex={0}
     >
-      {/* Top Banner Info Layanan Kesehatan */}
-      <div
-        style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-row items-center gap-2.5 sm:gap-3 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
-      >
-        <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <HeartPulse className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
-            Layanan Kesehatan Posyandu
-          </h2>
-        </div>
+      {/* Baris Aksi Tipis Kanan Atas (Tanpa Card Banner Memanjang) */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {isAtLimit && (
+          <span className="text-xs font-medium text-muted-foreground">
+            Maksimal {MAX_LAYANAN_KESEHATAN_ITEMS} layanan tercapai
+          </span>
+        )}
+        <Button
+          id="btn-tambah-layanan"
+          type="button"
+          size="sm"
+          onClick={handleAddClick}
+          disabled={isAtLimit}
+          className="h-9 rounded-xl px-4 text-xs font-semibold shadow-xs"
+        >
+          <Plus className="mr-1.5 h-4 w-4" />
+          Tambah Layanan
+        </Button>
       </div>
 
-      {/* Grid Card View — §2.2, _Global/03.md §13.2
-          Desktop: 4 kolom horizontal (lg:grid-cols-4)
-          Tablet/Mobile: 2 kolom (sm:grid-cols-2)
-          Fluid scale & uniform height per row (items-stretch) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 items-stretch">
-        {isLoading && items.length === 0
-          ? Array.from({ length: 4 }).map((_, index) => (
-              <div
-                key={index}
-                style={skeletonStaggerStyle(index * 45)}
-                className="skeleton-stagger flex flex-col justify-between h-[230px] rounded-2xl bg-card p-5 sm:p-6 border border-border/80 shadow-xs"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="h-12 w-12 rounded-xl shimmer-soft" />
-                    <div className="h-5 w-24 rounded-full shimmer-soft" />
-                  </div>
-                  <div className="h-5 w-3/4 rounded shimmer-soft" />
-                  <div className="space-y-2">
-                    <div className="h-3.5 w-full rounded shimmer-soft" />
-                    <div className="h-3.5 w-4/5 rounded shimmer-soft" />
-                  </div>
+      {/* Feedback Hapus Sukses */}
+      {feedbackNotice && (
+        <div
+          className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 animate-in fade-in"
+          role="status"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{feedbackNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 underline text-xs"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {/* Banner Error */}
+      {errorMessage && (
+        <div
+          className="flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-xs font-medium text-red-700 border border-red-200 animate-in fade-in"
+          role="alert"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="text-red-500 hover:text-red-700 text-xs underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {/* Grid Card View Dinamis */}
+      {isLoading && items.length === 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 items-stretch">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div
+              key={index}
+              style={skeletonStaggerStyle(index * 45)}
+              className="skeleton-stagger flex flex-col justify-between h-[230px] rounded-2xl bg-card p-5 sm:p-6 border border-border/80 shadow-xs"
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-11 w-11 rounded-xl shimmer-soft" />
+                  <div className="h-5 w-24 rounded-full shimmer-soft" />
                 </div>
-                <div className="mt-5 pt-3 border-t border-border/50 flex items-center justify-between">
-                  <div className="h-3 w-24 rounded shimmer-soft" />
-                  <div className="h-8 w-8 rounded-full shimmer-soft" />
+                <div className="h-5 w-3/4 rounded shimmer-soft" />
+                <div className="space-y-2">
+                  <div className="h-3.5 w-full rounded shimmer-soft" />
+                  <div className="h-3.5 w-4/5 rounded shimmer-soft" />
                 </div>
               </div>
-            ))
-          : items.map((item, index) => {
-              const draft = draftsMap[item.id] || getDraft(item.id);
-              const hasUnsaved = isDraftDiffers(draft, item);
+              <div className="mt-5 pt-3 border-t border-border/50 flex items-center justify-end gap-2">
+                <div className="h-8 w-8 rounded-full shimmer-soft" />
+                <div className="h-8 w-8 rounded-full shimmer-soft" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div
+          data-testid="layanan-empty-state"
+          className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-emerald-200 bg-white/80 px-6 py-12 text-center shadow-xs"
+        >
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+            <HeartPulse className="h-6 w-6" />
+          </div>
+          <h3 className="text-sm sm:text-base font-bold text-gray-900">
+            Belum ada layanan kesehatan
+          </h3>
+          <p className="mt-1 max-w-md text-xs sm:text-sm text-muted-foreground">
+            Tambahkan layanan kesehatan pertama agar informasi layanan tampil di halaman utama Posyandu Sida Mukti.
+          </p>
+          <Button
+            id="btn-tambah-layanan-empty"
+            type="button"
+            size="sm"
+            onClick={handleAddClick}
+            className="mt-4 h-9 rounded-xl px-4 text-xs font-semibold"
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            Tambah Layanan Pertama
+          </Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 items-stretch">
+          {items.map((item, index) => {
+            const draft = draftsMap[item.id] || getDraft(item.id);
+            const hasUnsaved = isDraftDiffers(draft, item);
 
-              return (
-                <LayananKesehatanCard
-                  key={item.id}
-                  item={item}
-                  focusIndex={index + 1}
-                  animationIndex={index}
-                  hasUnsavedDraft={hasUnsaved}
-                  onEdit={handleEditClick}
-                />
-              );
-            })}
-      </div>
+            return (
+              <LayananKesehatanCard
+                key={item.id}
+                item={item}
+                focusIndex={index + 1}
+                animationIndex={index}
+                hasUnsavedDraft={hasUnsaved}
+                onEdit={handleEditClick}
+                onDelete={setDeletingItem}
+              />
+            );
+          })}
+        </div>
+      )}
 
-      {/* Modal Penyuntingan (§2.3, §2.5, §2.6) */}
+      {/* Modal Tambah / Edit Layanan */}
       <LayananKesehatanEditModal
         isOpen={isEditModalOpen}
+        mode={modalMode}
         item={editingItem}
         initialValues={activeDraftValues}
         onClose={handleCloseEdit}
-        onSave={handleSaveEdit}
+        onSave={handleSave}
         onDraftChange={(id, data) => saveDraft(id, data)}
       />
 
-      {/* Modal Konfirmasi Perubahan Belum Disimpan (§2.8) */}
+      {/* Modal Konfirmasi Perubahan Belum Disimpan */}
       <UnsavedDraftModal
         isOpen={isDraftModalOpen}
         onClose={() => {
@@ -398,7 +524,17 @@ export function LayananKesehatanTab() {
         onTidak={handleDraftTidak}
       />
 
-      {/* Pop-up Notifikasi Sukses Simpan (§2.4 point 5) */}
+      {/* Modal Konfirmasi Hapus */}
+      <ActionDeleteModal
+        isOpen={Boolean(deletingItem)}
+        onClose={() => {
+          if (!isDeleting) setDeletingItem(null);
+        }}
+        onConfirm={handleConfirmDelete}
+        isDeleting={isDeleting}
+      />
+
+      {/* Pop-up Notifikasi Sukses Simpan */}
       <LayananNotificationModal
         isOpen={isSuccessModalOpen}
         onClose={() => setIsSuccessModalOpen(false)}

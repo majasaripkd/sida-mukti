@@ -824,14 +824,24 @@ model layanan_kesehatan {
   // §14.1 — INT, Auto Increment, NOT NULL, Primary Key.
   id Int @id @default(autoincrement())
 
-  // §14.2 — ENUM, NOT NULL, UNIQUE.
-  kategori_layanan kategori_layanan @unique
+  // §14.2 — ENUM, NULLABLE, UNIQUE (PostgreSQL mengizinkan banyak nilai NULL pada indeks unik).
+  // Menjaga 4 record asli canonical sekaligus mendukung penambahan layanan dinamis.
+  kategori_layanan kategori_layanan? @unique
 
   // §14.3 — Batas maksimal 50 karakter.
   judul_layanan String @db.VarChar(50)
 
   // §14.4 — Batas maksimal 500 karakter.
   deskripsi_layanan String @db.VarChar(500)
+
+  // Urutan tampil dinamis (default 1, diisi berurutan untuk baris lama).
+  urutan_tampil Int @default(1)
+
+  // Label singkat opsional pengganti hardcode "Fokus 1..4".
+  label_fokus String? @db.VarChar(40)
+
+  // Kunci ikon opsional dari daftar allowlist ikon outline.
+  ikon_key String? @db.VarChar(40)
 
   // §14.5 — Melacak kapan terakhir kali teks layanan disunting oleh Bidan.
   updated_at DateTime? @updatedAt

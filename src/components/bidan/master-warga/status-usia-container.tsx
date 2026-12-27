@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Baby,
   CheckCircle2,
-  ChevronDown,
   Clock,
   HeartHandshake,
   HeartPulse,
@@ -31,6 +30,7 @@ import {
 import { MenuPage } from "@/components/menu-page";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { Button } from "@/components/ui/button";
+import { CenteredFilterSelect } from "@/components/ui/centered-filter-select";
 import { Modal } from "@/components/ui/modal";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { cn } from "@/lib/utils";
@@ -702,12 +702,14 @@ export function StatusUsiaContainer({
   });
 
   const selectedPreviewRwLabel =
-    rwFilterOptions.find((opt) => opt.value === previewRw)?.label || "Semua RW";
+    rwFilterOptions.find((opt) => opt.value === previewRw)?.label ||
+    (previewRw ? `RW ${previewRw}` : "Semua RW");
   const selectedPreviewRtLabel =
-    rtFilterOptions.find((opt) => opt.value === previewRt)?.label || "Semua RT";
+    rtFilterOptions.find((opt) => opt.value === previewRt)?.label ||
+    (previewRt ? `RT ${previewRt}` : "Semua RT");
   const selectedPreviewDomisiliLabel =
     DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === previewDomisili)?.label ||
-    "Semua Domisili";
+    previewDomisili;
 
   const activeQueueBreakdown = useMemo(() => {
     const entries = Object.entries(statusKunci.rincian || {}).filter(
@@ -1357,7 +1359,7 @@ export function StatusUsiaContainer({
 
         {/* ── 5. Panel Pratinjau Dampak (Filter RW/Domisili Opsional Khusus Panel Ini) ── */}
         <section className="rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-gray-100">
+          <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3 pb-3 border-b border-gray-100">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">
                 Pratinjau Dampak Perubahan
@@ -1367,78 +1369,51 @@ export function StatusUsiaContainer({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 shrink-0">
               {/* Filter Domisili khusus pratinjau */}
-              <div className="col-span-2 sm:col-span-1 relative min-w-[130px]">
-                <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="truncate">{selectedPreviewDomisiliLabel}</span>
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0 ml-1" />
-                </div>
-                <select
-                  id="status-usia-preview-domisili"
-                  aria-label="Filter domisili untuk pratinjau dampak"
-                  value={previewDomisili}
-                  onChange={(e) => setPreviewDomisili(e.target.value)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                >
-                  {DOMISILI_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <CenteredFilterSelect
+                id="status-usia-preview-domisili"
+                label="Domisili"
+                labelIcon={<Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+                value={previewDomisili}
+                onChange={setPreviewDomisili}
+                options={DOMISILI_FILTER_OPTIONS}
+                displayLabel={selectedPreviewDomisiliLabel}
+                isActive={previewDomisili !== "Semua Domisili"}
+                ariaLabel="Filter domisili untuk pratinjau dampak"
+                theme="green"
+                className="col-span-2 sm:col-span-1 sm:min-w-[160px]"
+              />
 
               {/* Filter RW khusus pratinjau */}
-              <div className="relative min-w-[110px]">
-                <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="truncate">{selectedPreviewRwLabel}</span>
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0 ml-1" />
-                </div>
-                <select
-                  id="status-usia-preview-rw"
-                  aria-label="Filter wilayah RW untuk pratinjau dampak"
-                  value={previewRw}
-                  onChange={(e) => handlePreviewRwChange(e.target.value)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                >
-                  {rwFilterOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <CenteredFilterSelect
+                id="status-usia-preview-rw"
+                label="Wilayah RW"
+                labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+                value={previewRw}
+                onChange={handlePreviewRwChange}
+                options={rwFilterOptions}
+                displayLabel={selectedPreviewRwLabel}
+                isActive={previewRw !== ""}
+                ariaLabel="Filter wilayah RW untuk pratinjau dampak"
+                theme="green"
+                className="sm:min-w-[128px]"
+              />
 
               {/* Filter RT khusus pratinjau (Berjenjang mengikuti RW) */}
-              <div className="relative min-w-[110px]">
-                <div className="flex items-center justify-between h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-700 pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="truncate">{selectedPreviewRtLabel}</span>
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0 ml-1" />
-                </div>
-                <select
-                  id="status-usia-preview-rt"
-                  aria-label="Filter wilayah RT untuk pratinjau dampak"
-                  value={previewRt}
-                  onChange={(e) => setPreviewRt(e.target.value)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                >
-                  {rtFilterOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <CenteredFilterSelect
+                id="status-usia-preview-rt"
+                label="Wilayah RT"
+                labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+                value={previewRt}
+                onChange={setPreviewRt}
+                options={rtFilterOptions}
+                displayLabel={selectedPreviewRtLabel}
+                isActive={previewRt !== ""}
+                ariaLabel="Filter wilayah RT untuk pratinjau dampak"
+                theme="green"
+                className="sm:min-w-[128px]"
+              />
             </div>
           </div>
 

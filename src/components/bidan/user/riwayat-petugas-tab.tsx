@@ -6,7 +6,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -16,13 +15,13 @@ import {
   Loader2,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   UserCheck,
   Users,
   X,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { CenteredFilterSelect } from "@/components/ui/centered-filter-select";
 import { Input } from "@/components/ui/input";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
 import {
@@ -269,17 +268,6 @@ function renderSortIcon(
   );
 }
 
-function hasInitialAdvancedFilter(filters: RiwayatPetugasResult["filters"]): boolean {
-  return (
-    filters.jenisAksi !== "SEMUA" ||
-    filters.kategori !== "SEMUA" ||
-    filters.rw !== "SEMUA" ||
-    filters.form !== "SEMUA" ||
-    filters.statusKader !== "SEMUA" ||
-    !filters.includeBidan
-  );
-}
-
 export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabProps>) {
   const [data, setData] = useState<RiwayatPetugasResult>(initialData);
   const [startDate, setStartDate] = useState<string>(initialData.filters.startDate);
@@ -308,9 +296,6 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
     initialData.filters.sort,
   );
   const [sortDir, setSortDir] = useState<RekapPetugasSortDir>(initialData.filters.dir);
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState<boolean>(() =>
-    hasInitialAdvancedFilter(initialData.filters),
-  );
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
@@ -572,6 +557,25 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
     return Array.from(merged);
   }, [data.availableRw, rw]);
 
+  const rwSelectOptions = useMemo(
+    () => [
+      { value: "SEMUA", label: "Semua RW" },
+      ...rwOptions.map((rwLabel) => ({ value: rwLabel, label: rwLabel })),
+    ],
+    [rwOptions],
+  );
+
+  const formSelectOptions = useMemo(
+    () => [
+      { value: "SEMUA", label: "Semua Form" },
+      ...JENIS_FORM_SKRINING_VALUES.map((formName) => ({
+        value: formName,
+        label: formName,
+      })),
+    ],
+    [],
+  );
+
   const activePetugasLabel = useMemo(() => {
     if (!petugasKey) return "";
     const found = data.rekapPerKader.find((r) => r.key === petugasKey);
@@ -579,20 +583,17 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
     return getPetugasKeyFallbackLabel(petugasKey);
   }, [petugasKey, data.rekapPerKader]);
 
-  const activeAdvancedCount =
-    (jenisAksi !== "SEMUA" ? 1 : 0) +
-    (kategori !== "SEMUA" ? 1 : 0) +
-    (rw !== "SEMUA" ? 1 : 0) +
-    (form !== "SEMUA" ? 1 : 0) +
-    (statusKader !== "SEMUA" ? 1 : 0) +
-    (!includeBidan ? 1 : 0);
-
   const hasCustomFilterOrSort =
     startDate !== monthStartWib ||
     endDate !== todayWib ||
     peran !== "SEMUA" ||
     searchInput.trim() !== "" ||
-    activeAdvancedCount > 0 ||
+    jenisAksi !== "SEMUA" ||
+    kategori !== "SEMUA" ||
+    rw !== "SEMUA" ||
+    form !== "SEMUA" ||
+    statusKader !== "SEMUA" ||
+    !includeBidan ||
     petugasKey !== "" ||
     sortField !== DEFAULT_SORT_FIELD ||
     sortDir !== DEFAULT_SORT_DIR;
@@ -685,6 +686,22 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
 
   const currentSortKey = `${sortField}:${sortDir}`;
   const isAlternateSort = !SORT_OPTIONS.some((opt) => opt.value === currentSortKey);
+  const selectedSortDisplayLabel =
+    SORT_OPTIONS.find((opt) => opt.value === currentSortKey)?.label ??
+    ALTERNATE_SORT_LABELS[currentSortKey] ??
+    `${sortField} (${sortDir})`;
+  const sortSelectOptions = useMemo(() => {
+    if (!isAlternateSort) return SORT_OPTIONS;
+    return [
+      ...SORT_OPTIONS,
+      {
+        value: currentSortKey,
+        label:
+          ALTERNATE_SORT_LABELS[currentSortKey] ??
+          `${sortField} (${sortDir})`,
+      },
+    ];
+  }, [isAlternateSort, currentSortKey, sortField, sortDir]);
   const startDateMax = endDate && endDate < todayWib ? endDate : todayWib;
 
   const getAriaSort = (
@@ -787,10 +804,10 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
 
         {/* Baris Filter Utama */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <label
               htmlFor="riwayat-petugas-start-date"
-              className="block text-[11px] font-semibold text-gray-600"
+              className="block text-xs font-medium text-gray-500 text-center"
             >
               Dari Tanggal
             </label>
@@ -798,6 +815,8 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
               id="riwayat-petugas-start-date"
               value={startDate}
               max={startDateMax}
+              centered
+              triggerClassName="h-9 rounded-lg px-8"
               onChange={(val) => {
                 if (val) {
                   setStartDate(val);
@@ -808,10 +827,10 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
             />
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <label
               htmlFor="riwayat-petugas-end-date"
-              className="block text-[11px] font-semibold text-gray-600"
+              className="block text-xs font-medium text-gray-500 text-center"
             >
               Sampai Tanggal
             </label>
@@ -820,6 +839,8 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
               value={endDate}
               min={startDate || undefined}
               max={todayWib}
+              centered
+              triggerClassName="h-9 rounded-lg px-8"
               onChange={(val) => {
                 if (val) {
                   setEndDate(val);
@@ -830,34 +851,24 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
             />
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="riwayat-petugas-peran"
-              className="block text-[11px] font-semibold text-gray-600"
-            >
-              Meja / Peran
-            </label>
-            <select
-              id="riwayat-petugas-peran"
-              value={peran}
-              onChange={(e) => {
-                setPeran(e.target.value as RiwayatPetugasPeranFilter);
-                setPetugasKey("");
-              }}
-              className="h-10 w-full rounded-xl border border-input bg-background px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              {PERAN_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CenteredFilterSelect
+            id="riwayat-petugas-peran"
+            label="Meja / Peran"
+            theme="primary"
+            value={peran}
+            options={PERAN_OPTIONS}
+            isActive={peran !== "SEMUA"}
+            ariaLabel="Filter meja atau peran petugas"
+            onChange={(val) => {
+              setPeran(val as RiwayatPetugasPeranFilter);
+              setPetugasKey("");
+            }}
+          />
 
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <label
               htmlFor="riwayat-petugas-search"
-              className="block text-[11px] font-semibold text-gray-600"
+              className="block text-xs font-medium text-gray-500 text-center"
             >
               Cari Nama Kader / Warga
             </label>
@@ -868,8 +879,8 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Nama kader atau warga..."
-                className="h-10 rounded-xl pl-9 pr-8 text-xs sm:text-sm"
+                placeholder="Nama kader atau warga"
+                className="h-9 rounded-lg pl-9 pr-8 text-xs md:text-xs placeholder:text-xs"
               />
               {searchInput && (
                 <button
@@ -889,200 +900,119 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
           </div>
         </div>
 
-        {/* Baris Kontrol Filter Lanjutan & Reset */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3">
-          <button
-            type="button"
-            id="btn-toggle-filter-lanjutan"
-            aria-expanded={isAdvancedOpen}
-            aria-controls="riwayat-petugas-advanced-filters"
-            onClick={() => setIsAdvancedOpen((prev) => !prev)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors",
-              isAdvancedOpen || activeAdvancedCount > 0
-                ? "border-primary/30 bg-primary/5 text-primary"
-                : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100",
-            )}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-            <span>Filter Lanjutan</span>
-            {activeAdvancedCount > 0 && (
-              <span className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground tabular-nums">
-                {activeAdvancedCount}
-              </span>
-            )}
-            <ChevronDown
-              className={cn(
-                "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
-                isAdvancedOpen && "rotate-180",
-              )}
-            />
-          </button>
+        {/* Filter Tambahan (Selalu Ditampilkan) */}
+        <div
+          id="riwayat-petugas-advanced-filters"
+          className="grid grid-cols-1 gap-3 rounded-xl border border-gray-100 bg-gray-50/70 p-3 sm:grid-cols-2 lg:grid-cols-3 sm:p-4"
+        >
+          <CenteredFilterSelect
+            id="riwayat-petugas-jenis-aksi"
+            label="Jenis Aksi"
+            theme="primary"
+            value={jenisAksi}
+            options={JENIS_AKSI_OPTIONS}
+            isActive={jenisAksi !== "SEMUA"}
+            ariaLabel="Filter jenis aksi petugas"
+            onChange={(val) => {
+              setJenisAksi(val as RiwayatPetugasJenisAksiFilter);
+              setPetugasKey("");
+            }}
+          />
 
-          {hasCustomFilterOrSort && (
+          <CenteredFilterSelect
+            id="riwayat-petugas-kategori"
+            label="Kategori Kader"
+            theme="primary"
+            value={kategori}
+            options={KATEGORI_OPTIONS}
+            isActive={kategori !== "SEMUA"}
+            ariaLabel="Filter kategori kader"
+            onChange={(val) => {
+              setKategori(val as RiwayatPetugasKategoriFilter);
+              setPetugasKey("");
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="riwayat-petugas-rw"
+            label="Wilayah RW"
+            theme="primary"
+            value={rw}
+            options={rwSelectOptions}
+            displayLabel={rw === "SEMUA" ? "Semua RW" : rw}
+            isActive={rw !== "SEMUA"}
+            ariaLabel="Filter wilayah RW petugas"
+            onChange={(val) => {
+              setRw(val);
+              setPetugasKey("");
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="riwayat-petugas-form"
+            label="Jenis Form Skrining"
+            theme="primary"
+            value={form}
+            options={formSelectOptions}
+            isActive={form !== "SEMUA"}
+            ariaLabel="Filter jenis form skrining"
+            onChange={(val) => {
+              setForm(val as RiwayatPetugasFormFilter);
+              setPetugasKey("");
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="riwayat-petugas-status-kader"
+            label="Status Kader"
+            theme="primary"
+            value={statusKader}
+            options={STATUS_KADER_OPTIONS}
+            isActive={statusKader !== "SEMUA"}
+            ariaLabel="Filter status keaktifan kader"
+            onChange={(val) => {
+              setStatusKader(val as RiwayatPetugasStatusKaderFilter);
+              setPetugasKey("");
+            }}
+          />
+
+          <div className="space-y-1 min-w-0">
+            <span className="block text-xs font-medium text-gray-500 text-center">
+              Cakupan Koreksi Bidan
+            </span>
+            <label
+              htmlFor="riwayat-petugas-include-bidan"
+              className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 transition-colors hover:bg-gray-50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20"
+            >
+              <span className="text-xs font-medium text-gray-800">
+                Sertakan Bidan
+              </span>
+              <input
+                id="riwayat-petugas-include-bidan"
+                type="checkbox"
+                checked={includeBidan}
+                onChange={(e) => {
+                  setIncludeBidan(e.target.checked);
+                  setPetugasKey("");
+                }}
+                className="h-4 w-4 rounded border-gray-300 text-primary accent-primary focus:ring-primary/20"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Tombol Reset Filter (hanya tampil saat ada filter/urutan kustom) */}
+        {hasCustomFilterOrSort && (
+          <div className="flex justify-end border-t border-gray-100 pt-3">
             <button
               type="button"
               id="btn-riwayat-petugas-reset-filter"
               onClick={handleResetFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50 hover:text-gray-900"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50 hover:text-gray-900"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
               <span>Reset Filter</span>
             </button>
-          )}
-        </div>
-
-        {/* Panel Lipat Filter Lanjutan */}
-        {isAdvancedOpen && (
-          <div
-            id="riwayat-petugas-advanced-filters"
-            className="grid grid-cols-1 gap-3 rounded-xl border border-gray-100 bg-gray-50/70 p-3 sm:grid-cols-2 lg:grid-cols-3 sm:p-4"
-          >
-            <div className="space-y-1">
-              <label
-                htmlFor="riwayat-petugas-jenis-aksi"
-                className="block text-[11px] font-semibold text-gray-600"
-              >
-                Jenis Aksi
-              </label>
-              <select
-                id="riwayat-petugas-jenis-aksi"
-                value={jenisAksi}
-                onChange={(e) => {
-                  setJenisAksi(e.target.value as RiwayatPetugasJenisAksiFilter);
-                  setPetugasKey("");
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-white px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                {JENIS_AKSI_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="riwayat-petugas-kategori"
-                className="block text-[11px] font-semibold text-gray-600"
-              >
-                Kategori Kader
-              </label>
-              <select
-                id="riwayat-petugas-kategori"
-                value={kategori}
-                onChange={(e) => {
-                  setKategori(e.target.value as RiwayatPetugasKategoriFilter);
-                  setPetugasKey("");
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-white px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                {KATEGORI_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="riwayat-petugas-rw"
-                className="block text-[11px] font-semibold text-gray-600"
-              >
-                Wilayah RW
-              </label>
-              <select
-                id="riwayat-petugas-rw"
-                value={rw}
-                onChange={(e) => {
-                  setRw(e.target.value);
-                  setPetugasKey("");
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-white px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                <option value="SEMUA">Semua RW</option>
-                {rwOptions.map((rwLabel) => (
-                  <option key={rwLabel} value={rwLabel}>
-                    {rwLabel}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="riwayat-petugas-form"
-                className="block text-[11px] font-semibold text-gray-600"
-              >
-                Jenis Form Skrining
-              </label>
-              <select
-                id="riwayat-petugas-form"
-                value={form}
-                onChange={(e) => {
-                  setForm(e.target.value as RiwayatPetugasFormFilter);
-                  setPetugasKey("");
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-white px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                <option value="SEMUA">Semua Form</option>
-                {JENIS_FORM_SKRINING_VALUES.map((formName) => (
-                  <option key={formName} value={formName}>
-                    {formName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="riwayat-petugas-status-kader"
-                className="block text-[11px] font-semibold text-gray-600"
-              >
-                Status Kader
-              </label>
-              <select
-                id="riwayat-petugas-status-kader"
-                value={statusKader}
-                onChange={(e) => {
-                  setStatusKader(e.target.value as RiwayatPetugasStatusKaderFilter);
-                  setPetugasKey("");
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-white px-3 text-xs sm:text-sm font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                {STATUS_KADER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <span className="block text-[11px] font-semibold text-gray-600">
-                Cakupan Koreksi Bidan
-              </span>
-              <label
-                htmlFor="riwayat-petugas-include-bidan"
-                className="flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-input bg-white px-3 transition-colors hover:bg-gray-50"
-              >
-                <span className="text-xs sm:text-sm font-medium text-gray-800">
-                  Sertakan Bidan
-                </span>
-                <input
-                  id="riwayat-petugas-include-bidan"
-                  type="checkbox"
-                  checked={includeBidan}
-                  onChange={(e) => {
-                    setIncludeBidan(e.target.checked);
-                    setPetugasKey("");
-                  }}
-                  className="h-4 w-4 rounded border-gray-300 text-primary accent-primary focus:ring-primary/20"
-                />
-              </label>
-            </div>
           </div>
         )}
       </section>
@@ -1173,36 +1103,27 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-end gap-2 w-full sm:w-auto">
             {isLoading && (
-              <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
+              <div className="flex h-9 items-center shrink-0">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              </div>
             )}
-            <div className="flex items-center gap-1.5 w-full sm:w-auto">
-              <label
-                htmlFor="riwayat-petugas-sort"
-                className="text-[11px] font-semibold text-gray-600 whitespace-nowrap"
-              >
-                Urutkan
-              </label>
-              <select
-                id="riwayat-petugas-sort"
-                value={currentSortKey}
-                onChange={(e) => handleSortSelectChange(e.target.value)}
-                className="h-9 flex-1 sm:flex-none sm:min-w-[215px] rounded-xl border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-                {isAlternateSort && (
-                  <option value={currentSortKey}>
-                    {ALTERNATE_SORT_LABELS[currentSortKey] ??
-                      `${sortField} (${sortDir})`}
-                  </option>
-                )}
-              </select>
-            </div>
+            <CenteredFilterSelect
+              id="riwayat-petugas-sort"
+              label="Urutkan"
+              theme="primary"
+              value={currentSortKey}
+              options={sortSelectOptions}
+              displayLabel={selectedSortDisplayLabel}
+              isActive={
+                sortField !== DEFAULT_SORT_FIELD || sortDir !== DEFAULT_SORT_DIR
+              }
+              ariaLabel="Urutkan ringkasan petugas"
+              className="w-full sm:w-[245px]"
+              triggerClassName="h-9 rounded-lg px-6"
+              onChange={handleSortSelectChange}
+            />
           </div>
         </div>
 

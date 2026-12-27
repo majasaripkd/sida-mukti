@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { getRiwayatSkriningK2, updateHasilSkriningK2, type RiwayatSkriningK2Filter } from "@/server/skrining";
+import {
+  getRiwayatSkriningK2,
+  updateHasilSkriningK2,
+  type RiwayatPeriodeFilter,
+  type RiwayatStatusKlinisFilter,
+} from "@/server/skrining";
 import { requireClusterDesk } from "@/app/api/_authorization";
 import {
   PetugasAktifRequiredError,
@@ -9,25 +14,45 @@ import {
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+const VALID_PERIODE = new Set<RiwayatPeriodeFilter>(["HARI_INI", "MTD", "YTD", "SEMUA"]);
+const VALID_STATUS = new Set<RiwayatStatusKlinisFilter>(["ALL", "RUJUK", "TBC", "NORMAL"]);
+
 export async function GET(request: Request) {
   const authorization = await requireClusterDesk("KLUSTER_2");
   if (authorization instanceof NextResponse) return authorization;
 
   const { searchParams } = new URL(request.url);
   const tabParam = searchParams.get("tab");
-  const tab = tabParam === "arsip-k2" ? "arsip-k2" : "riwayat-hari-ini";
+  const tab =
+    tabParam === "arsip-k2"
+      ? "arsip-k2"
+      : tabParam === "riwayat-hari-ini"
+        ? "riwayat-hari-ini"
+        : "gabungan";
   const search = searchParams.get("search") ?? undefined;
   const sasaran = searchParams.get("sasaran") ?? undefined;
   const rw = searchParams.get("rw") ?? undefined;
   const rt = searchParams.get("rt") ?? undefined;
   const tanggalSelesai = searchParams.get("tanggal_selesai") ?? undefined;
-  const periode = (searchParams.get("periode") as RiwayatSkriningK2Filter["periode"]) ?? undefined;
-  const sort = (searchParams.get("sort") as RiwayatSkriningK2Filter["sort"]) ?? undefined;
+  const periodeRaw = searchParams.get("periode")?.toUpperCase() as RiwayatPeriodeFilter | undefined;
+  const periode = periodeRaw && VALID_PERIODE.has(periodeRaw) ? periodeRaw : undefined;
+  const statusRaw = searchParams.get("status")?.toUpperCase() as RiwayatStatusKlinisFilter | undefined;
+  const status = statusRaw && VALID_STATUS.has(statusRaw) ? statusRaw : undefined;
+  const sortParam = searchParams.get("sort");
+  const sort =
+    sortParam === "baru-lama" ||
+    sortParam === "lama-baru" ||
+    sortParam === "A-Z" ||
+    sortParam === "Z-A"
+      ? sortParam
+      : undefined;
   const limitParam = searchParams.get("limit");
   const pageParam = searchParams.get("page");
 
-  const limit = limitParam ? parseInt(limitParam, 10) : 16;
-  const page = pageParam ? parseInt(pageParam, 10) : 1;
+  const parsedLimit = limitParam ? parseInt(limitParam, 10) : 16;
+  const parsedPage = pageParam ? parseInt(pageParam, 10) : 1;
+  const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 16;
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
   try {
     const data = await getRiwayatSkriningK2({
@@ -38,6 +63,7 @@ export async function GET(request: Request) {
       rt,
       tanggalSelesai,
       periode,
+      status,
       sort,
       limit,
       page,

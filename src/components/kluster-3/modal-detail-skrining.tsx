@@ -120,7 +120,9 @@ export function ModalDetailSkrining({
 
   useEffect(() => {
     if (isOpen && initialItem) {
-      const formAwal = "Form Dewasa/Lansia";
+      const formAwal =
+        DROPDOWN_JENIS_FORM_K3.find((f) => f.canonical === initialItem.kategori_form_skrining)
+          ?.canonical ?? "Form Dewasa/Lansia";
       setSelectedForm(formAwal);
       fetchFormHistory(initialItem.wargaId, formAwal);
     } else {

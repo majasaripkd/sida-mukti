@@ -478,7 +478,7 @@ export function KlusterFollowUpCard({
           </div>
 
           <Link
-            href={`/${slug}/riwayat-skrining/riwayat-hari-ini`}
+            href={`/${slug}/riwayat-skrining/data-riwayat`}
             className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border/80 bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted/60"
           >
             <span>Riwayat</span>
@@ -558,7 +558,7 @@ export function KlusterFollowUpCard({
 
         {totalTindakLanjut > list.length && (
           <p className="text-[11px] text-muted-foreground text-right">
-            Menampilkan {list.length} dari {totalTindakLanjut} warga perlu tindak lanjut. Lihat selengkapnya di Riwayat Hari Ini.
+            Menampilkan {list.length} dari {totalTindakLanjut} warga perlu tindak lanjut. Lihat selengkapnya di Data Riwayat.
           </p>
         )}
       </div>

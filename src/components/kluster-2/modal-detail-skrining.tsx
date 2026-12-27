@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatToDMY } from "@/components/ui/datepicker-dmy";
+import { NikSementaraBadge } from "@/components/ui/nik-sementara-badge";
 import { formatJenisKelamin } from "@/lib/utils";
 import { formatTerakhirDiubah } from "@/lib/petugas-format";
 import { ScreeningEditSections } from "@/components/forms/screening-edit-sections";
@@ -45,6 +46,7 @@ export const DROPDOWN_JENIS_FORM_K2 = [
   { label: "Ibu Nifas/Menyusui", canonical: "Form Ibu Nifas/Menyusui" },
   { label: "Bayi/Balita/Apras", canonical: "Form Bayi/Balita/Apras" },
   { label: "Anak/Remaja", canonical: "Form Anak/Remaja" },
+  { label: "Kesehatan Jiwa", canonical: "Form Kesehatan Jiwa" },
 ] as const;
 
 /**
@@ -81,6 +83,10 @@ function getInitialFormForKluster2(
   item: RiwayatSkriningK2Item,
   aturan?: readonly AturanStatusUsiaItem[] | null,
 ): string {
+  if (item.kategori_form_skrining === "Form Kesehatan Jiwa") {
+    return "Form Kesehatan Jiwa";
+  }
+
   const ambang = getAmbangUsia(aturan);
   const s = (item.sasaran_saat_daftar || "").toLowerCase();
   const isMale =
@@ -193,7 +199,13 @@ function getInitialFormForKluster2(
       const showMaternal = !isMale && !isInfantOrChild;
 
       const availableForms = DROPDOWN_JENIS_FORM_K2.filter((f) => {
-        if (!showMaternal && (f.canonical === "Form Ibu Hamil" || f.canonical === "Form Ibu Nifas/Menyusui")) {
+        if (
+          !showMaternal &&
+          (f.canonical === "Form Ibu Hamil" ||
+            f.canonical === "Form Ibu Nifas/Menyusui" ||
+            (f.canonical === "Form Kesehatan Jiwa" &&
+              initialItem.kategori_form_skrining !== "Form Kesehatan Jiwa"))
+        ) {
           return false;
         }
         return true;
@@ -337,7 +349,13 @@ function getInitialFormForKluster2(
                   (initialItem?.sasaran_saat_daftar || "").toLowerCase().includes(s)
                 );
                 const showMaternal = !isMale && !isInfantOrChild;
-                if (!showMaternal && (opt.canonical === "Form Ibu Hamil" || opt.canonical === "Form Ibu Nifas/Menyusui")) {
+                if (
+                  !showMaternal &&
+                  (opt.canonical === "Form Ibu Hamil" ||
+                    opt.canonical === "Form Ibu Nifas/Menyusui" ||
+                    (opt.canonical === "Form Kesehatan Jiwa" &&
+                      initialItem?.kategori_form_skrining !== "Form Kesehatan Jiwa"))
+                ) {
                   return false;
                 }
                 return true;
@@ -418,7 +436,10 @@ function getInitialFormForKluster2(
                   </div>
                   <div>
                     <span className="text-gray-500">NIK:</span>
-                    <p className="font-mono font-medium text-gray-900">{formatValue(initialItem.nik)}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="font-mono font-medium text-gray-900">{formatValue(initialItem.nik)}</p>
+                      {initialItem.nik?.startsWith("99") && <NikSementaraBadge />}
+                    </div>
                   </div>
                   <div>
                     <span className="text-gray-500">No. KK:</span>

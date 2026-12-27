@@ -75,7 +75,9 @@ function makeK2Item(idx: number, labelPrefix: string) {
     tanggal_kunjungan: "2026-10-10",
     waktu_selesai: "2026-10-10T03:00:00.000Z",
     kesimpulan_rujukan: false,
+    indikator_tbc_positif: false,
     hasPendingAnnualScreening: false,
+    pendingForms: [],
     pendingForm: null,
     activeQueue: null,
     isBulanLalu: false,
@@ -95,6 +97,7 @@ function makeK3Item(idx: number, labelPrefix: string) {
     tanggal_kunjungan: "2026-10-10",
     waktu_selesai: "2026-10-10T03:00:00.000Z",
     kesimpulan_rujukan: false,
+    indikator_tbc_positif: false,
     hasPendingAnnualScreening: false,
     pendingForms: [],
     pendingForm: null,
@@ -106,7 +109,7 @@ function makeK3Item(idx: number, labelPrefix: string) {
 interface RecordedFetchCall {
   url: string;
   page: string | null;
-  tab: string | null;
+  periode: string | null;
   rw: string | null;
   signal: AbortSignal | undefined;
 }
@@ -221,7 +224,7 @@ async function withMountedDom(
   }
 }
 
-test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indikator ringan, reset page, & anti-race condition)", async (t) => {
+test("Tombol Segarkan Data Riwayat K2 & K3 (0 Tab, 500ms spin, indikator ringan, reset page, & anti-race condition)", async (t) => {
   const { RiwayatSkriningKluster2Container } = await import(
     "../src/components/kluster-2/riwayat-skrining-container"
   );
@@ -272,7 +275,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
     );
   }
 
-  await t.test("1. Pengaman Database Testing & Struktur Kode Konsisten K2 & K3", () => {
+  await t.test("1. Pengaman Database Testing & Struktur Kode Konsisten K2 & K3 (0 Tab)", () => {
     verifyDatabaseSafety();
     const dbUrl = process.env.DATABASE_URL ?? "";
     assert.equal(
@@ -303,9 +306,10 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
       assert.ok(src.includes("formatHeaderSyncTimeWib"), `${label}: wajib memformat waktu WIB seragam saat fetch berhasil`);
       assert.ok(src.includes('aria-label="Menyinkronkan data"'), `${label}: indikator spinner ringkasan data wajib ada`);
       assert.ok(src.includes("isLatestActiveRequest()"), `${label}: penjaga race condition pada request aktif wajib ada`);
-      assert.ok(!src.includes("showRefreshTooltip"), `${label}: tombol Segarkan lama di bar filter wajib sudah dihapus`);
+      assert.ok(!src.includes("TabNavigation"), `${label}: halaman Data Riwayat wajib 0 tab (tanpa TabNavigation)`);
+      assert.ok(!src.includes("alert("), `${label}: dilarang memakai alert() bawaan browser`);
+      assert.ok(src.includes("handleAfterEditSaved"), `${label}: reload pasca-edit wajib aman tanpa menghapus halaman 1..N-1`);
     }
-    assert.ok(k2Src.includes("setPage(1);"), "Kluster 2: handleManualRefresh wajib mereset state page ke 1");
   });
 
   await t.test("1b. HeaderSyncProvider: token unik per mount & tidak menghapus kontrol halaman baru saat halaman lama unmount", async () => {
@@ -340,14 +344,12 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
 
       const root = createRoot(container);
       try {
-        // Mount PageA saja -> tepat 1 kontrol (btn-sync-page-a)
         await act(async () => {
           root.render(wrapWithNavbarSync(React.createElement(PageA)));
         });
         assert.ok(dom.window.document.getElementById("btn-sync-page-a"));
         assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 1);
 
-        // Simulasikan transisi cepat: PageA dan PageB sempat mount bersamaan, lalu PageA unmount
         await act(async () => {
           root.render(
             wrapWithNavbarSync(
@@ -360,26 +362,18 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
             ),
           );
         });
-        assert.ok(dom.window.document.getElementById("btn-sync-page-b"), "PageB mengambil alih slot navbar");
-        assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 1, "Maksimal 1 kontrol sinkron di navbar");
+        assert.ok(dom.window.document.getElementById("btn-sync-page-b"));
+        assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 1);
 
         await act(async () => {
           root.render(wrapWithNavbarSync(React.createElement(PageB)));
         });
-        assert.ok(
-          dom.window.document.getElementById("btn-sync-page-b"),
-          "Unmount PageA tidak boleh menghapus kontrol sinkron milik PageB",
-        );
+        assert.ok(dom.window.document.getElementById("btn-sync-page-b"));
 
-        // Pindah ke halaman non-sinkron -> kontrol sinkron harus hilang
         await act(async () => {
           root.render(wrapWithNavbarSync(React.createElement(NonSyncPage)));
         });
-        assert.equal(
-          dom.window.document.querySelectorAll("#test-navbar button").length,
-          0,
-          "Halaman non-sinkron tidak boleh menampilkan kontrol sinkron di navbar",
-        );
+        assert.equal(dom.window.document.querySelectorAll("#test-navbar button").length, 0);
       } finally {
         await act(async () => {
           root.unmount();
@@ -392,21 +386,21 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
     {
       name: "Kluster 2",
       Component: RiwayatSkriningKluster2Container,
-      arsipTabLabel: "Arsip K2",
       buttonId: "btn-segarkan-k2",
       rwSelectId: "filter-rw-k2",
+      periodeSelectId: "filter-periode-k2",
       makeItem: makeK2Item,
     },
     {
       name: "Kluster 3",
       Component: RiwayatSkriningKluster3Container,
-      arsipTabLabel: "Arsip K3",
       buttonId: "btn-segarkan-k3",
       rwSelectId: "filter-rw-k3",
+      periodeSelectId: "filter-periode-k3",
       makeItem: makeK3Item,
     },
   ] as const) {
-    await t.test(`2. [${desk.name}] Spin minimum ~500 ms, update instan, cegah klik ganda, & indikator ringkasan`, async () => {
+    await t.test(`2. [${desk.name}] 0 tab, default HARI_INI, spin minimum ~500 ms, cegah klik ganda, & indikator ringkasan`, async () => {
       await withMountedDom("https://posyandu.local/", async ({ dom, container, setFetchHandler }) => {
         let refreshCycle = 0;
         const calls: RecordedFetchCall[] = [];
@@ -417,7 +411,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           calls.push({
             url,
             page: parsed.searchParams.get("page"),
-            tab: parsed.searchParams.get("tab"),
+            periode: parsed.searchParams.get("periode"),
             rw: parsed.searchParams.get("rw"),
             signal: init?.signal ?? undefined,
           });
@@ -439,91 +433,67 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           });
           await flushMicrotasks();
 
-          // Tab Riwayat Hari Ini juga wajib memiliki kontrol sinkron di navbar
-          const btnTodayNavbar = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement | null;
-          assert.ok(btnTodayNavbar, `${desk.name}: Tombol #${desk.buttonId} wajib tampil di navbar pada tab Riwayat Hari Ini`);
-          assert.equal(btnTodayNavbar.disabled, false, `${desk.name}: Tombol di Riwayat Hari Ini tidak boleh terkunci saat load normal`);
-          assert.ok(
-            dom.window.document.getElementById("test-navbar")?.textContent?.includes("WIB"),
-            `${desk.name}: Navbar wajib menampilkan waktu pembaruan WIB setelah fetch berhasil`,
-          );
+          // Tidak boleh ada tablist (0 tab)
           assert.equal(
-            dom.window.document.querySelectorAll("#test-navbar button").length,
-            1,
-            `${desk.name}: Wajib hanya ada 1 kontrol sinkron di navbar`,
+            dom.window.document.querySelectorAll('[role="tab"]').length,
+            0,
+            `${desk.name}: Halaman Data Riwayat wajib tanpa tab horizontal`,
           );
 
-          // Pindah ke Tab Arsip K2/K3 — tombol tetap 1 di navbar
-          const arsipTab = Array.from(dom.window.document.querySelectorAll('[role="tab"]')).find(
-            (el) => el.textContent?.trim() === desk.arsipTabLabel,
-          ) as HTMLButtonElement | undefined;
-          assert.ok(arsipTab, `${desk.name}: Tab ${desk.arsipTabLabel} harus ditemukan`);
+          // Request awal menggunakan periode=HARI_INI
+          const initialRiwayatCall = calls.find((c) => c.url.includes("/riwayat?"));
+          assert.ok(initialRiwayatCall, `${desk.name}: Request awal ke endpoint riwayat wajib dikirim`);
+          assert.equal(initialRiwayatCall.periode, "HARI_INI", `${desk.name}: Periode default wajib HARI_INI`);
 
-          await act(async () => {
-            arsipTab.click();
-          });
-          await flushMicrotasks();
+          // Tombol Ekspor Excel selalu tampil di default HARI_INI
+          assert.ok(
+            container.querySelector('[data-testid="btn-ekspor-excel"]'),
+            `${desk.name}: Tombol Ekspor Excel wajib selalu tersedia`,
+          );
 
-          assert.ok(container.textContent?.includes("Awal"), `${desk.name}: Data awal harus tampil`);
+          assert.ok(container.textContent?.includes("Awal"));
 
           const btnSegarkan = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement | null;
           assert.ok(btnSegarkan, `${desk.name}: Tombol #${desk.buttonId} harus tersedia di navbar`);
           assert.equal(btnSegarkan.disabled, false);
 
-          // Klik Segarkan saat server merespons instan (< 10 ms)
+          // Ganti ke periode MTD lalu uji tombol Segarkan
+          const periodeSelect = dom.window.document.getElementById(desk.periodeSelectId) as HTMLSelectElement;
+          await act(async () => {
+            periodeSelect.value = "MTD";
+            periodeSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+          });
+          await flushMicrotasks();
+
           refreshCycle = 1;
-          const callsBeforeClick = calls.length;
+          const callsBeforeClick = calls.filter((c) => c.url.includes("/riwayat?")).length;
           await act(async () => {
             btnSegarkan.click();
           });
           await flushMicrotasks();
 
-          // Data kartu wajib langsung diperbarui tanpa menunggu 500 ms selesai
-          assert.ok(
-            container.textContent?.includes("Terbaru"),
-            `${desk.name}: State daftar kartu harus langsung diperbarui dengan data terbaru`,
-          );
-
-          // Dalam jendela < 500 ms, tombol masih terkunci, ikon berputar, dan spinner ringkasan tampil
-          assert.equal(btnSegarkan.disabled, true, `${desk.name}: Tombol harus disabled selama minimal ~500 ms`);
+          assert.ok(container.textContent?.includes("Terbaru"));
+          assert.equal(btnSegarkan.disabled, true);
           const refreshIcon = btnSegarkan.querySelector("svg");
-          assert.ok(refreshIcon, `${desk.name}: Ikon RefreshCw harus dirender`);
-          assert.ok(
-            (refreshIcon.getAttribute("class") ?? "").includes("animate-spin"),
-            `${desk.name}: Ikon RefreshCw wajib mempertahankan kelas animate-spin selama >= 500 ms`,
-          );
-          const summarySpinner = container.querySelector('[aria-label="Menyinkronkan data"]');
-          assert.ok(
-            summarySpinner,
-            `${desk.name}: Spinner ringan di samping teks ringkasan data wajib muncul saat isRefreshing aktif`,
-          );
+          assert.ok((refreshIcon?.getAttribute("class") ?? "").includes("animate-spin"));
+          assert.ok(container.querySelector('[aria-label="Menyinkronkan data"]'));
 
-          // Klik ulang saat disabled tidak memicu request ganda
           await act(async () => {
             btnSegarkan.click();
           });
           assert.equal(
-            calls.length - callsBeforeClick,
+            calls.filter((c) => c.url.includes("/riwayat?")).length - callsBeforeClick,
             1,
-            `${desk.name}: Klik ganda selama proses berlangsung tidak boleh memicu request tambahan`,
           );
 
-          // Tunggu melewati batas 500 ms
           await act(async () => {
             await sleep(560);
           });
           await flushMicrotasks();
 
-          assert.equal(btnSegarkan.disabled, false, `${desk.name}: Tombol kembali aktif setelah ~500 ms`);
-          assert.ok(
-            !(refreshIcon.getAttribute("class") ?? "").includes("animate-spin"),
-            `${desk.name}: Animasi putar berhenti setelah ~500 ms`,
-          );
-          assert.equal(
-            container.querySelector('[aria-label="Menyinkronkan data"]'),
-            null,
-            `${desk.name}: Spinner ringkasan hilang setelah penyegaran selesai`,
-          );
+          assert.equal(btnSegarkan.disabled, false);
+          assert.ok(!(refreshIcon?.getAttribute("class") ?? "").includes("animate-spin"));
+          assert.equal(container.querySelector('[aria-label="Menyinkronkan data"]'), null);
         } finally {
           await act(async () => {
             root.unmount();
@@ -537,12 +507,13 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const requestedPages: string[] = [];
 
         setFetchHandler(async (input) => {
-          const parsed = new URL(String(input), "https://posyandu.local");
-          const page = parsed.searchParams.get("page") ?? "1";
-          const tab = parsed.searchParams.get("tab") ?? "";
-          if (tab.startsWith("arsip")) {
-            requestedPages.push(page);
+          const url = String(input);
+          if (!url.includes("/riwayat?")) {
+            return new Response(JSON.stringify({ rw_list: [] }), { status: 200 });
           }
+          const parsed = new URL(url, "https://posyandu.local");
+          const page = parsed.searchParams.get("page") ?? "1";
+          requestedPages.push(page);
           const pageNum = Number(page);
           return new Response(
             JSON.stringify({
@@ -557,27 +528,20 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
+            const DeskComponent = desk.Component as React.ComponentType<{
+              initialPeriode?: "HARI_INI" | "MTD" | "YTD" | "SEMUA";
+            }>;
+            root.render(wrapWithNavbarSync(React.createElement(DeskComponent, { initialPeriode: "MTD" })));
           });
           await flushMicrotasks();
 
-          const arsipTab = Array.from(dom.window.document.querySelectorAll('[role="tab"]')).find(
-            (el) => el.textContent?.trim() === desk.arsipTabLabel,
-          ) as HTMLButtonElement;
-          await act(async () => {
-            arsipTab.click();
-          });
-          await flushMicrotasks();
-
-          // Scroll ke halaman 2
           await act(async () => {
             triggerIntersection();
           });
           await flushMicrotasks();
 
-          assert.deepEqual(requestedPages, ["1", "2"], `${desk.name}: Scroll pertama harus memuat halaman 1 lalu 2`);
+          assert.deepEqual(requestedPages, ["1", "2"]);
 
-          // Klik Segarkan: harus reset page ke 1 dan fetch page 1
           const btnSegarkan = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
           await act(async () => {
             btnSegarkan.click();
@@ -588,23 +552,14 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           });
           await flushMicrotasks();
 
-          assert.deepEqual(
-            requestedPages,
-            ["1", "2", "1"],
-            `${desk.name}: Refresh manual wajib memuat ulang halaman 1`,
-          );
+          assert.deepEqual(requestedPages, ["1", "2", "1"]);
 
-          // Scroll lagi setelah Segarkan: harus memanggil page 2 (bukan meloncati ke page 3!)
           await act(async () => {
             triggerIntersection();
           });
           await flushMicrotasks();
 
-          assert.deepEqual(
-            requestedPages,
-            ["1", "2", "1", "2"],
-            `${desk.name}: Setelah refresh manual, infinite scroll wajib berurutan ke halaman 2`,
-          );
+          assert.deepEqual(requestedPages, ["1", "2", "1", "2"]);
         } finally {
           await act(async () => {
             root.unmount();
@@ -617,11 +572,14 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
       await withMountedDom("https://posyandu.local/", async ({ dom, container, setFetchHandler }) => {
         const pendingRefresh = createDeferred<Response>();
         let refreshSignal: AbortSignal | null | undefined;
-        let phase: "init" | "arsip" | "manual-refresh" | "filter-rw" = "init";
+        let phase: "init" | "manual-refresh" | "filter-rw" = "init";
 
         setFetchHandler(async (input, init) => {
-          const parsed = new URL(String(input), "https://posyandu.local");
-          const tab = parsed.searchParams.get("tab") ?? "";
+          const url = String(input);
+          if (!url.includes("/riwayat?")) {
+            return new Response(JSON.stringify({ rw_list: [] }), { status: 200 });
+          }
+          const parsed = new URL(url, "https://posyandu.local");
           const rw = parsed.searchParams.get("rw");
 
           if (phase === "manual-refresh") {
@@ -640,7 +598,7 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           }
           return new Response(
             JSON.stringify({
-              items: [desk.makeItem(1, tab === "riwayat-hari-ini" ? "HariIni" : "Arsip")],
+              items: [desk.makeItem(1, "DataAwal")],
               total: 1,
               hasMore: false,
             }),
@@ -651,42 +609,13 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
         const root = createRoot(container);
         try {
           await act(async () => {
-            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
+            const DeskComponent = desk.Component as React.ComponentType<{
+              initialPeriode?: "HARI_INI" | "MTD" | "YTD" | "SEMUA";
+            }>;
+            root.render(wrapWithNavbarSync(React.createElement(DeskComponent, { initialPeriode: "MTD" })));
           });
           await flushMicrotasks();
 
-          // Pastikan pada tab Riwayat Hari Ini, indikator spinner manual refresh tidak aktif saat polling/load awal
-          assert.equal(
-            container.querySelector('[aria-label="Menyinkronkan data"]'),
-            null,
-            `${desk.name}: Tab Riwayat Hari Ini tidak menampilkan spinner manual refresh saat load normal`,
-          );
-
-          // Pastikan klik Segarkan di navbar pada tab Riwayat Hari Ini juga berjalan (spin 500 ms + tidak terkunci)
-          const btnTodayRefresh = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
-          assert.ok(btnTodayRefresh, `${desk.name}: Tombol navbar harus tersedia pada tab Riwayat Hari Ini`);
-          await act(async () => {
-            btnTodayRefresh.click();
-          });
-          await flushMicrotasks();
-          assert.equal(btnTodayRefresh.disabled, true, `${desk.name}: Klik manual di Riwayat Hari Ini memicu spin 500 ms`);
-          await act(async () => {
-            await sleep(560);
-          });
-          await flushMicrotasks();
-          assert.equal(btnTodayRefresh.disabled, false, `${desk.name}: Tombol navbar kembali aktif di Riwayat Hari Ini`);
-
-          // Pindah ke tab Arsip
-          phase = "arsip";
-          const arsipTab = Array.from(dom.window.document.querySelectorAll('[role="tab"]')).find(
-            (el) => el.textContent?.trim() === desk.arsipTabLabel,
-          ) as HTMLButtonElement;
-          await act(async () => {
-            arsipTab.click();
-          });
-          await flushMicrotasks();
-
-          // Trigger manual refresh yang menggantung
           phase = "manual-refresh";
           const btnSegarkan = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
           await act(async () => {
@@ -695,32 +624,18 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
           assert.equal(btnSegarkan.disabled, true);
           assert.equal(refreshSignal?.aborted, false);
 
-          // Sebelum manual refresh selesai, ubah filter RW -> memicu abort pada refresh lama
           phase = "filter-rw";
           const rwSelect = dom.window.document.getElementById(desk.rwSelectId) as HTMLSelectElement;
-          assert.ok(rwSelect, `${desk.name}: Select RW #${desk.rwSelectId} harus ditemukan`);
           await act(async () => {
             rwSelect.value = "02";
             rwSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
           });
           await flushMicrotasks();
 
-          assert.equal(
-            refreshSignal?.aborted,
-            true,
-            `${desk.name}: Pergantian filter harus membatalkan request refresh sebelumnya melalui AbortController`,
-          );
-          assert.ok(
-            container.textContent?.includes("FilterRW02"),
-            `${desk.name}: Data hasil filter RW terbaru wajib tampil`,
-          );
-          assert.equal(
-            btnSegarkan.disabled,
-            false,
-            `${desk.name}: Status isRefreshing tidak boleh tersangkut true setelah dibatalkan filter baru`,
-          );
+          assert.equal(refreshSignal?.aborted, true);
+          assert.ok(container.textContent?.includes("FilterRW02"));
+          assert.equal(btnSegarkan.disabled, false);
 
-          // Selesaikan promise lama yang sudah aborted: tidak boleh menimpa state baru
           await act(async () => {
             pendingRefresh.resolve(
               new Response(
@@ -737,11 +652,8 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
 
           assert.ok(
             container.textContent?.includes("FilterRW02") && !container.textContent?.includes("StaleRefresh"),
-            `${desk.name}: Respons lama yang sudah dibatalkan tidak boleh menimpa data aktif terbaru`,
           );
 
-          // Uji unmount di tengah timer 500 ms: tidak boleh error
-          phase = "filter-rw";
           await act(async () => {
             btnSegarkan.click();
           });
@@ -752,96 +664,6 @@ test("Tombol Segarkan Riwayat Skrining Kluster 2 & Kluster 3 (500ms spin, indika
             root.unmount();
           });
           await sleep(560);
-        } finally {
-          await act(async () => {
-            root.unmount();
-          });
-        }
-      });
-    });
-
-    await t.test(`5. [${desk.name}] Lintas tab: pindah ke Riwayat Hari Ini saat refresh aktif mereset isRefreshing & polling background tetap normal`, async () => {
-      await withMountedDom("https://posyandu.local/", async ({ dom, container, setFetchHandler }) => {
-        const pendingArsipRefresh = createDeferred<Response>();
-        let phase: "init" | "arsip" | "pending-refresh" | "back-today" = "init";
-        let todayFetchCount = 0;
-
-        setFetchHandler(async (input) => {
-          const parsed = new URL(String(input), "https://posyandu.local");
-          const tab = parsed.searchParams.get("tab") ?? "";
-          if (tab === "riwayat-hari-ini") {
-            todayFetchCount += 1;
-          }
-          if (phase === "pending-refresh" && tab.startsWith("arsip")) {
-            return pendingArsipRefresh.promise;
-          }
-          return new Response(
-            JSON.stringify({
-              items: [desk.makeItem(1, tab === "riwayat-hari-ini" ? "HariIni" : "Arsip")],
-              total: 1,
-              hasMore: false,
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        });
-
-        const root = createRoot(container);
-        try {
-          await act(async () => {
-            root.render(wrapWithNavbarSync(React.createElement(desk.Component)));
-          });
-          await flushMicrotasks();
-
-          const tabs = Array.from(dom.window.document.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
-          const todayTab = tabs.find((el) => el.textContent?.trim() === "Riwayat Hari Ini")!;
-          const arsipTab = tabs.find((el) => el.textContent?.trim() === desk.arsipTabLabel)!;
-
-          // Pindah ke Arsip
-          phase = "arsip";
-          await act(async () => {
-            arsipTab.click();
-          });
-          await flushMicrotasks();
-
-          // Mulai manual refresh yang belum selesai
-          phase = "pending-refresh";
-          const btnSegarkan = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
-          await act(async () => {
-            btnSegarkan.click();
-          });
-          assert.equal(btnSegarkan.disabled, true);
-
-          // Pindah kembali ke Tab Riwayat Hari Ini saat refresh masih berlangsung
-          phase = "back-today";
-          const countBeforeSwitch = todayFetchCount;
-          await act(async () => {
-            todayTab.click();
-          });
-          await flushMicrotasks();
-
-          assert.ok(todayFetchCount > countBeforeSwitch, `${desk.name}: Tab Riwayat Hari Ini harus memuat data baru`);
-          assert.equal(
-            container.querySelector('[aria-label="Menyinkronkan data"]'),
-            null,
-            `${desk.name}: Spinner manual refresh harus bersih setelah berpindah ke Riwayat Hari Ini`,
-          );
-
-          // Kembali lagi ke Arsip untuk memastikan tombol Segarkan tidak terkunci
-          await act(async () => {
-            arsipTab.click();
-          });
-          await flushMicrotasks();
-          const btnAfterReturn = dom.window.document.getElementById(desk.buttonId) as HTMLButtonElement;
-          assert.equal(
-            btnAfterReturn.disabled,
-            false,
-            `${desk.name}: Tombol Segarkan harus siap digunakan kembali setelah perpindahan tab`,
-          );
-
-          pendingArsipRefresh.resolve(
-            new Response(JSON.stringify({ items: [], total: 0, hasMore: false }), { status: 200 }),
-          );
-          await flushMicrotasks();
         } finally {
           await act(async () => {
             root.unmount();

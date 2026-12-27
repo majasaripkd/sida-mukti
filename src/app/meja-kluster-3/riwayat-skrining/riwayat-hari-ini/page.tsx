@@ -1,13 +1,11 @@
-import { RiwayatSkriningKluster3Container } from "@/components/kluster-3/riwayat-skrining-container";
-import { MenuPage } from "@/components/menu-page";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default function RiwayatHariIniKluster3Page() {
-  return (
-    <MenuPage title="Riwayat Hari Ini">
-      <RiwayatSkriningKluster3Container activeTab="riwayat-hari-ini" hideTabBar />
-    </MenuPage>
-  );
+/**
+ * Redirect aman dari rute lama Riwayat Hari Ini K3 ke Data Riwayat K3 dengan filter periode Hari Ini.
+ */
+export default function RiwayatHariIniKluster3RedirectPage() {
+  redirect("/meja-kluster-3/riwayat-skrining/data-riwayat?periode=HARI_INI");
 }

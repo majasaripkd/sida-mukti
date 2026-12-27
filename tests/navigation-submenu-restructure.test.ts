@@ -143,11 +143,27 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       ],
       [
         "src/app/meja-kluster-2/riwayat-skrining/page.tsx",
-        "/meja-kluster-2/riwayat-skrining/riwayat-hari-ini",
+        "/meja-kluster-2/riwayat-skrining/data-riwayat",
+      ],
+      [
+        "src/app/meja-kluster-2/riwayat-skrining/riwayat-hari-ini/page.tsx",
+        "/meja-kluster-2/riwayat-skrining/data-riwayat?periode=HARI_INI",
+      ],
+      [
+        "src/app/meja-kluster-2/riwayat-skrining/arsip-k2/page.tsx",
+        "/meja-kluster-2/riwayat-skrining/data-riwayat?periode=MTD",
       ],
       [
         "src/app/meja-kluster-3/riwayat-skrining/page.tsx",
-        "/meja-kluster-3/riwayat-skrining/riwayat-hari-ini",
+        "/meja-kluster-3/riwayat-skrining/data-riwayat",
+      ],
+      [
+        "src/app/meja-kluster-3/riwayat-skrining/riwayat-hari-ini/page.tsx",
+        "/meja-kluster-3/riwayat-skrining/data-riwayat?periode=HARI_INI",
+      ],
+      [
+        "src/app/meja-kluster-3/riwayat-skrining/arsip-k3/page.tsx",
+        "/meja-kluster-3/riwayat-skrining/data-riwayat?periode=MTD",
       ],
     ];
 
@@ -166,7 +182,11 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       ["src/app/bidan/master-warga/data-warga/page.tsx", ["MasterWargaContainer", 'title="Data Warga"']],
       ["src/app/bidan/master-warga/status-medis/page.tsx", ["StatusMedisContainer", 'title="Status Medis"', "listStatusMedisWargaPaginated"]],
       ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Sasaran"', "getJumlahSasaranIndividu"]],
+      ["src/app/meja-kluster-2/riwayat-skrining/data-riwayat/page.tsx", ['title="Data Riwayat K2"', "initialPeriode={initialPeriode}", "hideTabBar"]],
+      ["src/app/meja-kluster-2/riwayat-skrining/kewajiban-tahunan/page.tsx", ['title="Kewajiban Tahunan"', "KewajibanTahunanKluster2Container"]],
       ["src/app/bidan/master-warga/laporan/page.tsx", ["LaporanContainer", 'title="Laporan"', "force-dynamic", "revalidate = 0"]],
+      ["src/app/meja-kluster-3/riwayat-skrining/data-riwayat/page.tsx", ['title="Data Riwayat K3"', "initialPeriode={initialPeriode}", "hideTabBar"]],
+      ["src/app/meja-kluster-3/riwayat-skrining/kewajiban-tahunan/page.tsx", ['title="Kewajiban Tahunan"', "KewajibanTahunanKluster3Container"]],
       ["src/app/bidan/layanan/layanan-kesehatan/page.tsx", ['title="Layanan Kesehatan"', 'activeTab="layanan-kesehatan"', "hideTabBar"]],
       ["src/app/bidan/layanan/jadwal-posyandu/page.tsx", ['title="Jadwal Posyandu"', 'activeTab="jadwal-posyandu"', "hideTabBar"]],
       ["src/app/bidan/layanan/dokumentasi/page.tsx", ['title="Dokumentasi"', 'activeTab="dokumentasi"', "hideTabBar"]],
@@ -179,10 +199,6 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       ["src/app/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini/page.tsx", ['title="Antrean Hari Ini"', 'activeTab="antrean-hari-ini"', "hideTabBar"]],
       ["src/app/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati/page.tsx", ['title="Antrean Dilewati"', 'activeTab="antrean-dilewati"', "hideTabBar"]],
       ["src/app/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran/page.tsx", ['title="Arsip Pendaftaran"', 'activeTab="arsip-pendaftaran"', "hideTabBar"]],
-      ["src/app/meja-kluster-2/riwayat-skrining/riwayat-hari-ini/page.tsx", ['title="Riwayat Hari Ini"', 'activeTab="riwayat-hari-ini"', "hideTabBar"]],
-      ["src/app/meja-kluster-2/riwayat-skrining/arsip-k2/page.tsx", ['title="Arsip K2"', 'activeTab="arsip-k2"', "hideTabBar"]],
-      ["src/app/meja-kluster-3/riwayat-skrining/riwayat-hari-ini/page.tsx", ['title="Riwayat Hari Ini"', 'activeTab="riwayat-hari-ini"', "hideTabBar"]],
-      ["src/app/meja-kluster-3/riwayat-skrining/arsip-k3/page.tsx", ['title="Arsip K3"', 'activeTab="arsip-k3"', "hideTabBar"]],
     ];
 
     for (const [file, tokens] of pages) {
@@ -296,13 +312,19 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(pendaftaranLayout.includes("<PendaftaranSyncProvider>"));
 
     const k2Layout = readRepoFile("src/app/meja-kluster-2/layout.tsx");
-    assert.ok(k2Layout.includes("/meja-kluster-2/riwayat-skrining/riwayat-hari-ini"));
-    assert.ok(k2Layout.includes("/meja-kluster-2/riwayat-skrining/arsip-k2"));
+    assert.ok(k2Layout.includes("/meja-kluster-2/riwayat-skrining/data-riwayat"));
+    assert.ok(k2Layout.includes("/meja-kluster-2/riwayat-skrining/kewajiban-tahunan"));
+    assert.ok(k2Layout.includes('label: "Data Riwayat K2"'));
+    assert.ok(k2Layout.includes('label: "Kewajiban Tahunan"'));
+    assert.ok(!k2Layout.includes("Arsip"), "Label submenu K2 tidak boleh lagi memakai kata Arsip");
     assert.ok(k2Layout.includes("disabled: !activeQueueId && !isFormScreeningPage"));
 
     const k3Layout = readRepoFile("src/app/meja-kluster-3/layout.tsx");
-    assert.ok(k3Layout.includes("/meja-kluster-3/riwayat-skrining/riwayat-hari-ini"));
-    assert.ok(k3Layout.includes("/meja-kluster-3/riwayat-skrining/arsip-k3"));
+    assert.ok(k3Layout.includes("/meja-kluster-3/riwayat-skrining/data-riwayat"));
+    assert.ok(k3Layout.includes("/meja-kluster-3/riwayat-skrining/kewajiban-tahunan"));
+    assert.ok(k3Layout.includes('label: "Data Riwayat K3"'));
+    assert.ok(k3Layout.includes('label: "Kewajiban Tahunan"'));
+    assert.ok(!k3Layout.includes("Arsip"), "Label submenu K3 tidak boleh lagi memakai kata Arsip");
     assert.ok(k3Layout.includes("disabled: !activeQueueId && !isFormScreeningPage"));
   });
 

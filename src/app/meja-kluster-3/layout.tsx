@@ -7,7 +7,7 @@ import { SidebarLayout, type SidebarNavigationItem } from "@/components/sidebar-
 import { ClusterDeskProvider, useActiveQueueId } from "@/components/queue/cluster-desk-provider";
 import { PetugasAktifProvider } from "@/components/petugas-aktif-provider";
 
-import { LayoutDashboard, ListOrdered, ClipboardList, FileSearch, Clock3, Archive } from "lucide-react";
+import { LayoutDashboard, ListOrdered, ClipboardList, FileSearch, History, CalendarClock } from "lucide-react";
 
 /**
  * Inner layout yang membaca `activeQueueId` dari ClusterDeskProvider untuk
@@ -32,23 +32,23 @@ function MejaKluster3LayoutInner({ children }: Readonly<{ children: ReactNode }>
       disabledTooltip: "Panggil warga terlebih dahulu di menu Antrean",
     },
     {
-      href: "/meja-kluster-3/riwayat-skrining/riwayat-hari-ini",
+      href: "/meja-kluster-3/riwayat-skrining/data-riwayat",
       matchPath: "/meja-kluster-3/riwayat-skrining",
       label: "Riwayat Skrining",
       icon: FileSearch,
       children: [
         {
-          href: "/meja-kluster-3/riwayat-skrining/riwayat-hari-ini",
-          label: "Riwayat Hari Ini",
-          description: "Hasil skrining Kluster 3 hari ini",
-          icon: Clock3,
+          href: "/meja-kluster-3/riwayat-skrining/data-riwayat",
+          label: "Data Riwayat K3",
+          description: "Seluruh riwayat skrining Kluster 3",
+          icon: History,
           isDefault: true,
         },
         {
-          href: "/meja-kluster-3/riwayat-skrining/arsip-k3",
-          label: "Arsip K3",
-          description: "Arsip hasil skrining Kluster 3 sebelumnya",
-          icon: Archive,
+          href: "/meja-kluster-3/riwayat-skrining/kewajiban-tahunan",
+          label: "Kewajiban Tahunan",
+          description: "Warga belum tuntas skrining tahunan",
+          icon: CalendarClock,
         },
       ],
     },

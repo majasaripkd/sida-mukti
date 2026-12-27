@@ -1746,6 +1746,105 @@ export interface KewajibanSkriningTahunanK2Result {
  * @param options       Opsi opsional (tahunBerjalan, tx)
  * @returns { hasPendingAnnualScreening, pendingForms, completedForms }
  */
+const K2_PRIMARY_FORMS = [
+  "Form Bayi/Balita/Apras",
+  "Form Anak/Remaja",
+  "Form Ibu Hamil",
+  "Form Ibu Nifas/Menyusui",
+] as const;
+
+export const CANONICAL_K2_FORMS = [
+  ...K2_PRIMARY_FORMS,
+  "Form Kesehatan Jiwa",
+] as const;
+
+function normalizeStatusMedisValue(raw: string | null | undefined): StatusMedis | null {
+  if (raw === "IBU_HAMIL" || raw === "Ibu Hamil") return "Ibu Hamil";
+  if (raw === "IBU_NIFAS" || raw === "Ibu Nifas") return "Ibu Nifas";
+  if (raw === "IBU_MENYUSUI" || raw === "Ibu Menyusui") return "Ibu Menyusui";
+  return null;
+}
+
+function normalizeJenisKelaminValue(raw: string | null | undefined): "Perempuan" | "Laki-laki" {
+  return raw === "PEREMPUAN" || raw === "Perempuan" ? "Perempuan" : "Laki-laki";
+}
+
+function isWargaEligibleK2Annual(
+  warga: {
+    status_keaktifan_warga: string;
+    jenis_kelamin: string;
+    status_medis: string | null;
+    tanggal_lahir: Date;
+    tanggal_meninggal: Date | null;
+  },
+  aturanAktif: readonly AturanStatusUsiaItem[],
+): { eligible: boolean; derived: ReturnType<typeof hitungDerivedWarga>; statusMedis: StatusMedis | null; jenisKelamin: "Perempuan" | "Laki-laki" } {
+  const statusMedis = normalizeStatusMedisValue(warga.status_medis);
+  const jenisKelamin = normalizeJenisKelaminValue(warga.jenis_kelamin);
+  const ambang = getAmbangUsia(aturanAktif);
+  const derived = hitungDerivedWarga(
+    warga.tanggal_lahir,
+    warga.tanggal_meninggal,
+    statusMedis,
+    jenisKelamin,
+    aturanAktif,
+  );
+
+  const eligible =
+    warga.status_keaktifan_warga === "AKTIF" &&
+    statusMedis !== null &&
+    jenisKelamin === "Perempuan" &&
+    derived.usia >= ambang.dewasaMinTahun &&
+    derived.usia <= ambang.statusMedisMaxTahun;
+
+  return { eligible, derived, statusMedis, jenisKelamin };
+}
+
+function getK3RequiredAnnualForms(
+  warga: {
+    status_keaktifan_warga: string;
+    jenis_kelamin: string;
+    status_medis: string | null;
+    tanggal_lahir: Date;
+    tanggal_meninggal: Date | null;
+  },
+  aturanAktif: readonly AturanStatusUsiaItem[],
+): { forms: string[]; derived: ReturnType<typeof hitungDerivedWarga>; jenisKelamin: "Perempuan" | "Laki-laki" } {
+  const statusMedis = normalizeStatusMedisValue(warga.status_medis);
+  const jenisKelamin = normalizeJenisKelaminValue(warga.jenis_kelamin);
+  const ambang = getAmbangUsia(aturanAktif);
+  const derived = hitungDerivedWarga(
+    warga.tanggal_lahir,
+    warga.tanggal_meninggal,
+    statusMedis,
+    jenisKelamin,
+    aturanAktif,
+  );
+
+  if (warga.status_keaktifan_warga !== "AKTIF") {
+    return { forms: [], derived, jenisKelamin };
+  }
+
+  // Kecualikan perempuan usia < 60 (<= statusMedisMaxTahun) yang memiliki status_medis aktif (ranah K2)
+  if (
+    jenisKelamin === "Perempuan" &&
+    statusMedis !== null &&
+    derived.usia <= ambang.statusMedisMaxTahun
+  ) {
+    return { forms: [], derived, jenisKelamin };
+  }
+
+  if (derived.usia < ambang.dewasaMinTahun) {
+    return { forms: [], derived, jenisKelamin };
+  }
+
+  const forms: string[] = ["Form Kesehatan Jiwa"];
+  if (derived.usia >= ambang.lansiaMinTahun) {
+    forms.push("Form SKILAS", "Form AKS");
+  }
+  return { forms, derived, jenisKelamin };
+}
+
 export async function cekKewajibanSkriningTahunanK2(
   wargaId: number,
   options?: {
@@ -1754,7 +1853,8 @@ export async function cekKewajibanSkriningTahunanK2(
   }
 ): Promise<KewajibanSkriningTahunanK2Result> {
   const client = options?.tx ?? prisma;
-  const currentYear = options?.tahunBerjalan ?? getOperationalDate().getFullYear();
+  const currentYear =
+    options?.tahunBerjalan ?? getCalendarDateInJakarta(getOperationalDate()).year;
 
   const warga = await client.master_warga.findUniqueOrThrow({
     where: { id: wargaId },
@@ -1762,43 +1862,22 @@ export async function cekKewajibanSkriningTahunanK2(
       tanggal_lahir: true,
       tanggal_meninggal: true,
       status_medis: true,
+      status_keaktifan_warga: true,
       jenis_kelamin: true,
     },
   });
 
-  const rawStatusMedis = warga.status_medis as string | null;
-  const normalizedStatusMedis: StatusMedis | null =
-    rawStatusMedis === "IBU_HAMIL" || rawStatusMedis === "Ibu Hamil"
-      ? "Ibu Hamil"
-      : rawStatusMedis === "IBU_NIFAS" || rawStatusMedis === "Ibu Nifas"
-        ? "Ibu Nifas"
-        : rawStatusMedis === "IBU_MENYUSUI" || rawStatusMedis === "Ibu Menyusui"
-          ? "Ibu Menyusui"
-          : null;
-
-  const normalizedJenisKelamin =
-    (warga.jenis_kelamin as string) === "PEREMPUAN" || (warga.jenis_kelamin as string) === "Perempuan"
-      ? "Perempuan"
-      : "Laki-laki";
-
   const aturanAktif = await getAturanStatusUsiaAktif({ db: options?.tx });
-  const ambang = getAmbangUsia(aturanAktif);
-
-  const derived = hitungDerivedWarga(
-    warga.tanggal_lahir,
-    warga.tanggal_meninggal,
-    normalizedStatusMedis,
-    normalizedJenisKelamin,
+  const { eligible: isEligibleKj } = isWargaEligibleK2Annual(
+    {
+      status_keaktifan_warga: warga.status_keaktifan_warga as string,
+      jenis_kelamin: warga.jenis_kelamin as string,
+      status_medis: warga.status_medis as string | null,
+      tanggal_lahir: warga.tanggal_lahir,
+      tanggal_meninggal: warga.tanggal_meninggal,
+    },
     aturanAktif,
   );
-
-  // §11.2.1 Meja Kluster 2 hanya memproses Form Kesehatan Jiwa sebagai form tahunan
-  // khusus untuk Ibu Hamil, Ibu Nifas, Ibu Menyusui sesuai ambang Dewasa & batas atas Status Medis aktif.
-  const isEligibleKj =
-    normalizedStatusMedis !== null &&
-    normalizedJenisKelamin === "Perempuan" &&
-    derived.usia >= ambang.dewasaMinTahun &&
-    derived.usia <= ambang.statusMedisMaxTahun;
 
   if (!isEligibleKj) {
     return {
@@ -1867,7 +1946,8 @@ export async function cekKewajibanSkriningTahunanK3(
   }
 ): Promise<KewajibanSkriningTahunanK3Result> {
   const client = options?.tx ?? prisma;
-  const currentYear = options?.tahunBerjalan ?? getOperationalDate().getFullYear();
+  const currentYear =
+    options?.tahunBerjalan ?? getCalendarDateInJakarta(getOperationalDate()).year;
 
   const warga = await client.master_warga.findUniqueOrThrow({
     where: { id: wargaId },
@@ -1875,42 +1955,29 @@ export async function cekKewajibanSkriningTahunanK3(
       tanggal_lahir: true,
       tanggal_meninggal: true,
       status_medis: true,
+      status_keaktifan_warga: true,
       jenis_kelamin: true,
     },
   });
 
-  const rawJenisKelamin = warga.jenis_kelamin as string;
-  const normalizedJenisKelamin =
-    rawJenisKelamin === "PEREMPUAN" || rawJenisKelamin === "Perempuan"
-      ? "Perempuan"
-      : "Laki-laki";
-
   const aturanAktifK3 = await getAturanStatusUsiaAktif({ db: options?.tx });
-  const ambangK3 = getAmbangUsia(aturanAktifK3);
-
-  const derived = hitungDerivedWarga(
-    warga.tanggal_lahir,
-    warga.tanggal_meninggal,
-    null,
-    normalizedJenisKelamin,
+  const { forms: annualForms } = getK3RequiredAnnualForms(
+    {
+      status_keaktifan_warga: warga.status_keaktifan_warga as string,
+      jenis_kelamin: warga.jenis_kelamin as string,
+      status_medis: warga.status_medis as string | null,
+      tanggal_lahir: warga.tanggal_lahir,
+      tanggal_meninggal: warga.tanggal_meninggal,
+    },
     aturanAktifK3,
   );
 
-  // Usia minimal K3 mengikuti batas bawah Dewasa aktif
-  if (derived.usia < ambangK3.dewasaMinTahun) {
+  if (annualForms.length === 0) {
     return {
       hasPendingAnnualScreening: false,
       pendingForms: [],
       completedForms: [],
     };
-  }
-
-  // Tentukan form tahunan yang eligible:
-  // Dewasa: Form Kesehatan Jiwa (1x/tahun)
-  // Lansia: Form Kesehatan Jiwa, Form SKILAS, Form AKS (1x/tahun)
-  const annualForms: string[] = ["Form Kesehatan Jiwa"];
-  if (derived.usia >= ambangK3.lansiaMinTahun) {
-    annualForms.push("Form SKILAS", "Form AKS");
   }
 
   const awalTahun = new Date(Date.UTC(currentYear, 0, 1));
@@ -1973,14 +2040,18 @@ export interface RiwayatSkriningK2Item {
   diperbaruiPada?: string | null;
 }
 
+export type RiwayatPeriodeFilter = "HARI_INI" | "MTD" | "YTD" | "SEMUA";
+export type RiwayatStatusKlinisFilter = "ALL" | "RUJUK" | "TBC" | "NORMAL";
+
 export interface RiwayatSkriningK2Filter {
-  tab: "riwayat-hari-ini" | "arsip-k2";
+  tab?: "riwayat-hari-ini" | "arsip-k2" | "gabungan";
   search?: string;
   sasaran?: string; // "Bayi" | "Balita" | "Apras" | "Anak" | "Remaja" | "Ibu Hamil" | "Ibu Nifas" | "Ibu Menyusui"
   rw?: string;
   rt?: string;
   tanggalSelesai?: string; // YYYY-MM-DD
-  periode?: "MTD" | "YTD" | "SEMUA";
+  periode?: RiwayatPeriodeFilter;
+  status?: RiwayatStatusKlinisFilter;
   sort?: "baru-lama" | "lama-baru" | "A-Z" | "Z-A";
   limit?: number;
   page?: number;
@@ -1992,23 +2063,14 @@ export interface RiwayatSkriningK2Response {
   hasMore: boolean;
 }
 
-const K2_PRIMARY_FORMS = [
-  "Form Bayi/Balita/Apras",
-  "Form Anak/Remaja",
-  "Form Ibu Hamil",
-  "Form Ibu Nifas/Menyusui",
-];
-
 /**
- * Mengambil riwayat skrining Meja Kluster 2 berdasarkan tab dan filter.
+ * Mengambil riwayat skrining Meja Kluster 2 berdasarkan mode gabungan atau tab legacy dan filter.
  *
- * §7.2:
- *   - Tab 1: Riwayat Hari Ini (tanggal operasional saat ini).
- *   - Tab 2: Arsip K2 (tanggal sebelum hari operasional saat ini).
- * §7.4:
- *   - kategori_form_skrining digunakan untuk identifikasi form.
- *   - Form KJ tidak ditampilkan di daftar K2 (masuk K3), tetapi digunakan
- *     untuk mengevaluasi status kewajiban tahunan (hasPendingAnnualScreening).
+ * - Mode gabungan (default saat `tab` tidak dikirim / `"gabungan"`):
+ *   menggabungkan Riwayat Hari Ini + Arsip K2 dalam satu query dengan filter `periode`
+ *   (`HARI_INI` default | `MTD` | `YTD` | `SEMUA`), `tanggalSelesai` (prioritas di atas `periode`),
+ *   dan `status` (`ALL` | `RUJUK` | `TBC` | `NORMAL`).
+ * - Kompatibilitas mundur: `tab: "riwayat-hari-ini"` dan `tab: "arsip-k2"` tetap didukung penuh.
  */
 export async function getRiwayatSkriningK2(
   filter: RiwayatSkriningK2Filter
@@ -2022,22 +2084,25 @@ export async function getRiwayatSkriningK2(
   }
 
   const operationalDate = getOperationalDate();
-  const currentYear = operationalDate.getUTCFullYear();
-  const currentMonth = operationalDate.getUTCMonth();
+  const { year: currentYear, month: currentMonthOneBased } =
+    getCalendarDateInJakarta(operationalDate);
+  const currentMonth = currentMonthOneBased - 1;
   const startOfMonth = new Date(Date.UTC(currentYear, currentMonth, 1));
   const startOfYear = new Date(Date.UTC(currentYear, 0, 1));
   const limit = Math.max(1, Math.min(filter.limit ?? 16, 100));
   const page = Math.max(1, filter.page ?? 1);
   const skip = (page - 1) * limit;
+  const hasTanggalSelesai = Boolean(filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "");
 
-  // 1. Kondisi filter tanggal untuk tab
-  let dateCondition: Prisma.hasil_skriningWhereInput;
+  // 1. Kondisi filter tanggal
+  let dateCondition: Prisma.hasil_skriningWhereInput = {};
   if (filter.tab === "riwayat-hari-ini") {
     dateCondition = { tanggal_kunjungan: operationalDate };
-  } else {
-    // Tab arsip-k2: default MTD jika periode diatur MTD
-    if (filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "") {
+  } else if (filter.tab === "arsip-k2") {
+    if (hasTanggalSelesai) {
       dateCondition = { tanggal_kunjungan: { lt: operationalDate } };
+    } else if (filter.periode === "HARI_INI") {
+      dateCondition = { tanggal_kunjungan: operationalDate };
     } else if (filter.periode === "MTD") {
       dateCondition = { tanggal_kunjungan: { gte: startOfMonth, lt: operationalDate } };
     } else if (filter.periode === "YTD") {
@@ -2045,15 +2110,29 @@ export async function getRiwayatSkriningK2(
     } else {
       dateCondition = { tanggal_kunjungan: { lt: operationalDate } };
     }
+  } else {
+    // Mode gabungan: jika Tanggal Selesai diisi, prioritaskan Tanggal Selesai tanpa membatasi hari ini/arsip
+    if (hasTanggalSelesai) {
+      dateCondition = {};
+    } else if (filter.periode === "MTD") {
+      dateCondition = { tanggal_kunjungan: { gte: startOfMonth, lte: operationalDate } };
+    } else if (filter.periode === "YTD") {
+      dateCondition = { tanggal_kunjungan: { gte: startOfYear, lte: operationalDate } };
+    } else if (filter.periode === "SEMUA") {
+      dateCondition = {};
+    } else {
+      // Default mode gabungan: Hari Ini
+      dateCondition = { tanggal_kunjungan: operationalDate };
+    }
   }
 
   // 2. Kondisi filter kategori form K2 utama
-  const formCondition: Prisma.hasil_skriningWhereInput["kategori_form_skrining"] = {
-    in: K2_PRIMARY_FORMS,
+  const formCondition: Prisma.hasil_skriningWhereInput = {
+    kategori_form_skrining: { in: [...K2_PRIMARY_FORMS] },
   };
 
   // Kondisi filter sasaran spesifik Kluster 2 (Bayi, Balita, Apras, Anak, Remaja, Ibu Hamil, Ibu Nifas, Ibu Menyusui)
-  let sasaranCondition: Prisma.hasil_skriningWhereInput = {};
+  let sasaranCondition: Prisma.hasil_skriningWhereInput | null = null;
   if (filter.sasaran && filter.sasaran.trim() !== "" && filter.sasaran !== "ALL") {
     const sTrimmed = filter.sasaran.trim();
     if (sTrimmed === "Ibu Nifas/Menyusui") {
@@ -2087,7 +2166,7 @@ export async function getRiwayatSkriningK2(
   }
 
   // 3. Kondisi filter search (startsWith case-insensitive untuk nama, partial search untuk nik atau no_kk)
-  let searchCondition: Prisma.hasil_skriningWhereInput = {};
+  let searchCondition: Prisma.hasil_skriningWhereInput | null = null;
   if (filter.search && filter.search.trim() !== "") {
     const q = filter.search.trim();
     const isPureDigits = /^\d+$/.test(q);
@@ -2114,9 +2193,9 @@ export async function getRiwayatSkriningK2(
     }
   }
 
-  // 4. Kondisi filter RW & RT presisi (pada tab arsip)
-  let rwCondition: Prisma.hasil_skriningWhereInput = {};
-  if (filter.tab === "arsip-k2") {
+  // 4. Kondisi filter RW & RT presisi
+  let rwCondition: Prisma.hasil_skriningWhereInput | null = null;
+  if (filter.rw?.trim() || filter.rt?.trim()) {
     const { buildExactRtRwFieldFilter } = await import("@/server/wilayah");
     const wargaRtRw = buildExactRtRwFieldFilter("rt_rw", filter.rw, filter.rt);
     const riwayatRtRw = buildExactRtRwFieldFilter(
@@ -2134,10 +2213,10 @@ export async function getRiwayatSkriningK2(
     }
   }
 
-  // 5. Kondisi filter tanggal selesai (pada tab arsip)
-  let tanggalSelesaiCondition: Prisma.hasil_skriningWhereInput = {};
-  if (filter.tab === "arsip-k2" && filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "") {
-    const parts = filter.tanggalSelesai.trim().split("-");
+  // 5. Kondisi filter tanggal selesai (prioritas atas periode pada mode gabungan maupun arsip-k2)
+  let tanggalSelesaiCondition: Prisma.hasil_skriningWhereInput | null = null;
+  if (filter.tab !== "riwayat-hari-ini" && hasTanggalSelesai) {
+    const parts = filter.tanggalSelesai!.trim().split("-");
     if (parts.length === 3) {
       const y = Number(parts[0]);
       const m = Number(parts[1]);
@@ -2158,16 +2237,28 @@ export async function getRiwayatSkriningK2(
     }
   }
 
+  // 6. Kondisi filter status klinis
+  let statusCondition: Prisma.hasil_skriningWhereInput | null = null;
+  if (filter.status === "RUJUK") {
+    statusCondition = { kesimpulan_rujukan: true };
+  } else if (filter.status === "TBC") {
+    statusCondition = { indikator_tbc_positif: true };
+  } else if (filter.status === "NORMAL") {
+    statusCondition = { kesimpulan_rujukan: false, indikator_tbc_positif: false };
+  }
+
+  const andConditions: Prisma.hasil_skriningWhereInput[] = [dateCondition, formCondition];
+  if (sasaranCondition) andConditions.push(sasaranCondition);
+  if (searchCondition) andConditions.push(searchCondition);
+  if (rwCondition) andConditions.push(rwCondition);
+  if (tanggalSelesaiCondition) andConditions.push(tanggalSelesaiCondition);
+  if (statusCondition) andConditions.push(statusCondition);
+
   const whereClause: Prisma.hasil_skriningWhereInput = {
-    ...dateCondition,
-    kategori_form_skrining: formCondition,
-    ...sasaranCondition,
-    ...searchCondition,
-    ...rwCondition,
-    ...tanggalSelesaiCondition,
+    AND: andConditions,
   };
 
-  // 6. Sorting deterministik (§2.6)
+  // 7. Sorting deterministik (§2.6)
   let orderBy: Prisma.hasil_skriningOrderByWithRelationInput[] = [
     { tanggal_kunjungan: "desc" },
     { id: "desc" },
@@ -2213,6 +2304,7 @@ export async function getRiwayatSkriningK2(
             tanggal_lahir: true,
             tanggal_meninggal: true,
             status_medis: true,
+            status_keaktifan_warga: true,
             rt_rw: true,
           },
         },
@@ -2236,48 +2328,28 @@ export async function getRiwayatSkriningK2(
     return { items: [], total, hasMore: false };
   }
 
-  // 7. Evaluasi Kewajiban Tahunan secara efisien
-  // Tentukan warga yang eligible untuk form tahunan (Ibu Hamil/Nifas/Menyusui sesuai aturan aktif)
+  // 8. Evaluasi Kewajiban Tahunan selaras penuh dengan cekKewajibanSkriningTahunanK2
+  // (hanya warga AKTIF, perempuan, status_medis aktif saat ini, dan rentang usia sesuai aturanAktif)
   const aturanAktifListK2 = await getAturanStatusUsiaAktif();
-  const ambangListK2 = getAmbangUsia(aturanAktifListK2);
-  const eligibleWargaIds: number[] = [];
+  const eligibleWargaIdSet = new Set<number>();
   for (const r of records) {
-    const rawSm = r.master_warga.status_medis as string | null;
-    const jk =
-      (r.master_warga.jenis_kelamin as string) === "PEREMPUAN" ||
-        (r.master_warga.jenis_kelamin as string) === "Perempuan"
-        ? "Perempuan"
-        : "Laki-laki";
-    if (jk !== "Perempuan") continue;
-
-    const isSm =
-      rawSm === "IBU_HAMIL" ||
-      rawSm === "Ibu Hamil" ||
-      rawSm === "IBU_NIFAS" ||
-      rawSm === "Ibu Nifas" ||
-      rawSm === "IBU_MENYUSUI" ||
-      rawSm === "Ibu Menyusui" ||
-      r.kategori_form_skrining === "Form Ibu Hamil" ||
-      r.kategori_form_skrining === "Form Ibu Nifas/Menyusui" ||
-      r.riwayat_pendaftaran.sasaran_saat_daftar.toLowerCase().includes("ibu");
-    if (isSm) {
-      const derived = hitungDerivedWarga(
-        r.master_warga.tanggal_lahir,
-        r.master_warga.tanggal_meninggal,
-        null,
-        "Perempuan",
-        aturanAktifListK2,
-      );
-      if (
-        derived.usia >= ambangListK2.dewasaMinTahun &&
-        derived.usia <= ambangListK2.statusMedisMaxTahun
-      ) {
-        eligibleWargaIds.push(r.master_warga.id);
-      }
+    const { eligible } = isWargaEligibleK2Annual(
+      {
+        status_keaktifan_warga: r.master_warga.status_keaktifan_warga as string,
+        jenis_kelamin: r.master_warga.jenis_kelamin as string,
+        status_medis: r.master_warga.status_medis as string | null,
+        tanggal_lahir: r.master_warga.tanggal_lahir,
+        tanggal_meninggal: r.master_warga.tanggal_meninggal,
+      },
+      aturanAktifListK2,
+    );
+    if (eligible) {
+      eligibleWargaIdSet.add(r.master_warga.id);
     }
   }
+  const eligibleWargaIds = Array.from(eligibleWargaIdSet);
 
-  // Query penyelesaian Form Kesehatan Jiwa pada tahun berjalan untuk warga eligible
+  // Query penyelesaian Form Kesehatan Jiwa pada tahun berjalan (WIB) untuk warga eligible
   const awalTahun = new Date(Date.UTC(currentYear, 0, 1));
   const awalTahunBerikutnya = new Date(Date.UTC(currentYear + 1, 0, 1));
 
@@ -2297,9 +2369,8 @@ export async function getRiwayatSkriningK2(
       : [];
 
   const completedWargaIdSet = new Set(completedKj.map((c) => c.warga_id));
-  const eligibleWargaIdSet = new Set(eligibleWargaIds);
 
-  // 8. Cek status antrean aktif di Meja Kluster 2 hari ini untuk aksi Skrining (§2.8)
+  // 9. Cek status antrean aktif di Meja Kluster 2 hari ini untuk aksi Skrining (§2.8)
   const riwayatPendaftaranIds = records.map((r) => r.riwayat_pendaftaran_id);
   const wargaIds = records.map((r) => r.master_warga.id);
   const activeQueues = await prisma.antrean.findMany({
@@ -2334,10 +2405,13 @@ export async function getRiwayatSkriningK2(
     }
   }
 
-  // 9. Susun item hasil
+  // 10. Susun item hasil
   const items: RiwayatSkriningK2Item[] = records.map((r) => {
+    const visitCal = getCalendarDateInJakarta(r.tanggal_kunjungan);
+    const isCurrentCalendarYear = visitCal.year === currentYear;
     const isEligible = eligibleWargaIdSet.has(r.master_warga.id);
-    const hasPendingAnnualScreening = isEligible && !completedWargaIdSet.has(r.master_warga.id);
+    const hasPendingAnnualScreening =
+      isCurrentCalendarYear && isEligible && !completedWargaIdSet.has(r.master_warga.id);
 
     const activeQ =
       activeQueueByRpMap.get(r.riwayat_pendaftaran_id) ??
@@ -2351,9 +2425,9 @@ export async function getRiwayatSkriningK2(
       }
       : null;
 
-    const vYear = r.tanggal_kunjungan.getUTCFullYear();
-    const vMonth = r.tanggal_kunjungan.getUTCMonth();
-    const isBulanLalu = vYear < currentYear || (vYear === currentYear && vMonth < currentMonth);
+    const isBulanLalu =
+      visitCal.year < currentYear ||
+      (visitCal.year === currentYear && visitCal.month < currentMonthOneBased);
 
     return {
       id: r.riwayat_pendaftaran.id,
@@ -2495,6 +2569,13 @@ export async function updateHasilSkriningK2(
       },
     });
 
+    // Validasi Otoritas Meja Kluster 2 (K2_PRIMARY_FORMS + Form Kesehatan Jiwa)
+    if (!CANONICAL_K2_FORMS.includes(existing.kategori_form_skrining as (typeof CANONICAL_K2_FORMS)[number])) {
+      throw new Error(
+        `Kategori form "${existing.kategori_form_skrining}" tidak berada dalam kewenangan Meja Kluster 2.`
+      );
+    }
+
     // §3.7 & _Global/03.md §17.2 — Pembatasan berdasarkan periode laporan dan aturan immutability:
     // Data atau atribut yang memengaruhi histori laporan pada periode yang telah berjalan
     // tidak boleh diubah apabila perubahan tersebut menyebabkan retrospeksi terhadap histori agregasi atau Data Register.
@@ -2566,6 +2647,9 @@ export async function updateHasilSkriningK2(
       const res = evaluasiKesimpulanRujukanIbuNifasMenyusui(mergedPayload);
       kesimpulanRujukan = res.kesimpulanRujukan;
       indikatorTbcPositif = res.indikatorTbcPositif;
+    } else if (existing.kategori_form_skrining === "Form Kesehatan Jiwa") {
+      const res = evaluasiKesimpulanRujukanKesehatanJiwa(mergedPayload);
+      kesimpulanRujukan = res.kesimpulanRujukan;
     }
 
     await tx.hasil_skrining.update({
@@ -2642,20 +2726,17 @@ export async function validasiAksiSkriningK2(
     },
   });
 
+  const aturanAktif = await getAturanStatusUsiaAktif();
   const rawSm = warga.status_medis as string | null;
-  const sm: StatusMedis | null =
-    rawSm === "IBU_HAMIL" || rawSm === "Ibu Hamil"
-      ? "Ibu Hamil"
-      : rawSm === "IBU_NIFAS" || rawSm === "Ibu Nifas"
-        ? "Ibu Nifas"
-        : rawSm === "IBU_MENYUSUI" || rawSm === "Ibu Menyusui"
-          ? "Ibu Menyusui"
-          : null;
-  const jk =
-    (warga.jenis_kelamin as string) === "PEREMPUAN" || (warga.jenis_kelamin as string) === "Perempuan"
-      ? "Perempuan"
-      : "Laki-laki";
-  const derived = hitungDerivedWarga(warga.tanggal_lahir, warga.tanggal_meninggal, sm, jk);
+  const sm = normalizeStatusMedisValue(rawSm);
+  const jk = normalizeJenisKelaminValue(warga.jenis_kelamin as string);
+  const derived = hitungDerivedWarga(
+    warga.tanggal_lahir,
+    warga.tanggal_meninggal,
+    sm,
+    jk,
+    aturanAktif,
+  );
 
   // 1. Evaluasi kewajiban tahunan backend (Source of truth hasil_skrining + eligibility)
   const kewajiban = await cekKewajibanSkriningTahunanK2(wargaId);
@@ -2715,12 +2796,16 @@ export async function validasiAksiSkriningK2(
     };
   }
 
-  const canOpenForm = kewajiban.hasPendingAnnualScreening && targetQueue !== null;
+  const isTargetQueueActive =
+    targetQueue !== null &&
+    (targetQueue.status === status_antrean.DIPANGGIL ||
+      targetQueue.status === status_antrean.SEDANG_DIPERIKSA);
+  const canOpenForm = kewajiban.hasPendingAnnualScreening && isTargetQueueActive;
 
   return {
     hasPendingAnnualScreening: kewajiban.hasPendingAnnualScreening,
     canOpenForm,
-    antreanId: targetQueue?.id ?? null,
+    antreanId: isTargetQueueActive ? targetQueue.id : null,
     nomorAntrean: targetQueue?.nomor_antrean ?? null,
     receiptNumber: targetQueue ? formatQueueNumber("KLUSTER_2", targetQueue.nomor_antrean) : null,
     statusAntrean: targetQueue?.status ?? null,
@@ -2768,13 +2853,14 @@ export interface RiwayatSkriningK3Item {
 }
 
 export interface RiwayatSkriningK3Filter {
-  tab: "riwayat-hari-ini" | "arsip-k3";
+  tab?: "riwayat-hari-ini" | "arsip-k3" | "gabungan";
   search?: string;
   sasaran?: string; // "ALL" | "Dewasa" | "Lansia"
   rw?: string;
   rt?: string;
   tanggalSelesai?: string; // YYYY-MM-DD
-  periode?: "MTD" | "YTD" | "SEMUA";
+  periode?: RiwayatPeriodeFilter;
+  status?: RiwayatStatusKlinisFilter;
   sort?: "baru-lama" | "lama-baru" | "A-Z" | "Z-A";
   limit?: number;
   page?: number;
@@ -2794,16 +2880,15 @@ export const CANONICAL_K3_FORMS = [
 ] as const;
 
 /**
- * Mengambil riwayat skrining Meja Kluster 3 berdasarkan tab dan filter.
+ * Mengambil riwayat skrining Meja Kluster 3 berdasarkan mode gabungan atau tab legacy dan filter.
  *
- * Kluster3_Riwayat_Skrining.md:
- *   - Tab 1: Riwayat Hari Ini (tanggal operasional saat ini).
- *   - Tab 2: Arsip K3 (tanggal sebelum hari operasional saat ini).
- *   - Sasaran: Dewasa, Lansia (§5.2).
- *   - Klasifikasi canonical K3: Form Dewasa/Lansia, Form Kesehatan Jiwa, Form SKILAS, Form AKS (§1.2, §4.1).
- *   - Form Dewasa/Lansia sebagai baris utama Card View, ditambah canonical standalone form (e.g. shared component KJ) (§1.2, §4.1).
- *   - Wilayah RW pada Riwayat Hari Ini mengikuti jadwal posyandu aktif tanpa input manual (§4.1, §17.3).
- *   - Evaluasi riwayat hasil_skrining tahun berjalan untuk hasPendingAnnualScreening (§7.2, §15.2).
+ * - Mode gabungan (default saat `tab` tidak dikirim / `"gabungan"`):
+ *   menggabungkan Riwayat Hari Ini + Arsip K3 dalam satu query dengan filter `periode`
+ *   (`HARI_INI` default | `MTD` | `YTD` | `SEMUA`), `tanggalSelesai` (prioritas di atas `periode`),
+ *   dan `status` (`ALL` | `RUJUK` | `TBC` | `NORMAL`).
+ * - Kompatibilitas mundur: `tab: "riwayat-hari-ini"` dan `tab: "arsip-k3"` tetap didukung penuh.
+ * - Baris `Form Kesehatan Jiwa` yang memiliki form utama K2 pada `riwayat_pendaftaran` yang sama
+ *   tidak ditampilkan sebagai kartu standalone di K3.
  */
 export async function getRiwayatSkriningK3(
   filter: RiwayatSkriningK3Filter
@@ -2817,22 +2902,25 @@ export async function getRiwayatSkriningK3(
   }
 
   const operationalDate = getOperationalDate();
-  const currentYear = operationalDate.getUTCFullYear();
-  const currentMonth = operationalDate.getUTCMonth();
+  const { year: currentYear, month: currentMonthOneBased } =
+    getCalendarDateInJakarta(operationalDate);
+  const currentMonth = currentMonthOneBased - 1;
   const startOfMonth = new Date(Date.UTC(currentYear, currentMonth, 1));
   const startOfYear = new Date(Date.UTC(currentYear, 0, 1));
   const limit = Math.max(1, Math.min(filter.limit ?? 16, 100));
   const page = Math.max(1, filter.page ?? 1);
   const skip = (page - 1) * limit;
+  const hasTanggalSelesai = Boolean(filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "");
 
-  // 1. Kondisi filter tanggal untuk tab (§4.1, §4.2)
-  let dateCondition: Prisma.hasil_skriningWhereInput;
+  // 1. Kondisi filter tanggal (§4.1, §4.2)
+  let dateCondition: Prisma.hasil_skriningWhereInput = {};
   if (filter.tab === "riwayat-hari-ini") {
     dateCondition = { tanggal_kunjungan: operationalDate };
-  } else {
-    // Tab arsip-k3: default MTD jika periode diatur MTD
-    if (filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "") {
+  } else if (filter.tab === "arsip-k3") {
+    if (hasTanggalSelesai) {
       dateCondition = { tanggal_kunjungan: { lt: operationalDate } };
+    } else if (filter.periode === "HARI_INI") {
+      dateCondition = { tanggal_kunjungan: operationalDate };
     } else if (filter.periode === "MTD") {
       dateCondition = { tanggal_kunjungan: { gte: startOfMonth, lt: operationalDate } };
     } else if (filter.periode === "YTD") {
@@ -2840,11 +2928,24 @@ export async function getRiwayatSkriningK3(
     } else {
       dateCondition = { tanggal_kunjungan: { lt: operationalDate } };
     }
+  } else {
+    // Mode gabungan: jika Tanggal Selesai diisi, prioritaskan Tanggal Selesai tanpa membatasi hari ini/arsip
+    if (hasTanggalSelesai) {
+      dateCondition = {};
+    } else if (filter.periode === "MTD") {
+      dateCondition = { tanggal_kunjungan: { gte: startOfMonth, lte: operationalDate } };
+    } else if (filter.periode === "YTD") {
+      dateCondition = { tanggal_kunjungan: { gte: startOfYear, lte: operationalDate } };
+    } else if (filter.periode === "SEMUA") {
+      dateCondition = {};
+    } else {
+      // Default mode gabungan: Hari Ini
+      dateCondition = { tanggal_kunjungan: operationalDate };
+    }
   }
 
   // 2. Kondisi filter kategori form K3 canonical (§1.2, §4.1, §14.1)
-  // Menampilkan form utama "Form Dewasa/Lansia" atau form canonical K3 standalone (seperti KJ shared component)
-  // dengan hierarki prioritas deterministik (Dewasa/Lansia > Kesehatan Jiwa > SKILAS > AKS) agar kartu 1:1 per kunjungan.
+  // Cegah kebocoran baris `Form Kesehatan Jiwa` yang berada satu riwayat_pendaftaran dengan form utama K2.
   const formCondition: Prisma.hasil_skriningWhereInput = {
     OR: [
       { kategori_form_skrining: "Form Dewasa/Lansia" },
@@ -2853,7 +2954,9 @@ export async function getRiwayatSkriningK3(
         riwayat_pendaftaran: {
           hasil_skrining: {
             none: {
-              kategori_form_skrining: "Form Dewasa/Lansia",
+              kategori_form_skrining: {
+                in: ["Form Dewasa/Lansia", ...K2_PRIMARY_FORMS],
+              },
             },
           },
         },
@@ -2882,7 +2985,7 @@ export async function getRiwayatSkriningK3(
   };
 
   // 3. Kondisi filter sasaran (Dewasa / Lansia) (§5.2)
-  let sasaranCondition: Prisma.hasil_skriningWhereInput = {};
+  let sasaranCondition: Prisma.hasil_skriningWhereInput | null = null;
   if (filter.sasaran === "Dewasa") {
     sasaranCondition = {
       riwayat_pendaftaran: {
@@ -2898,7 +3001,7 @@ export async function getRiwayatSkriningK3(
   }
 
   // 4. Kondisi filter search (startsWith case-insensitive untuk nama, partial search untuk nik atau no_kk) (§5.1, _Global/03.md §6.1)
-  let searchCondition: Prisma.hasil_skriningWhereInput = {};
+  let searchCondition: Prisma.hasil_skriningWhereInput | null = null;
   if (filter.search && filter.search.trim() !== "") {
     const q = filter.search.trim();
     const isPureDigits = /^\d+$/.test(q);
@@ -2945,10 +3048,10 @@ export async function getRiwayatSkriningK3(
     }
   }
 
-  // 6. Kondisi filter tanggal selesai (pada tab arsip-k3)
+  // 6. Kondisi filter tanggal selesai (prioritas atas periode pada mode gabungan maupun arsip-k3)
   let tanggalSelesaiCondition: Prisma.hasil_skriningWhereInput | null = null;
-  if (filter.tab === "arsip-k3" && filter.tanggalSelesai && filter.tanggalSelesai.trim() !== "") {
-    const parts = filter.tanggalSelesai.trim().split("-");
+  if (filter.tab !== "riwayat-hari-ini" && hasTanggalSelesai) {
+    const parts = filter.tanggalSelesai!.trim().split("-");
     if (parts.length === 3) {
       const y = Number(parts[0]);
       const m = Number(parts[1]);
@@ -2969,20 +3072,31 @@ export async function getRiwayatSkriningK3(
     }
   }
 
+  // 7. Kondisi filter status klinis
+  let statusCondition: Prisma.hasil_skriningWhereInput | null = null;
+  if (filter.status === "RUJUK") {
+    statusCondition = { kesimpulan_rujukan: true };
+  } else if (filter.status === "TBC") {
+    statusCondition = { indikator_tbc_positif: true };
+  } else if (filter.status === "NORMAL") {
+    statusCondition = { kesimpulan_rujukan: false, indikator_tbc_positif: false };
+  }
+
   const andConditions: Prisma.hasil_skriningWhereInput[] = [
     dateCondition,
     formCondition,
   ];
-  if (sasaranCondition.riwayat_pendaftaran) andConditions.push(sasaranCondition);
-  if (searchCondition.master_warga) andConditions.push(searchCondition);
+  if (sasaranCondition) andConditions.push(sasaranCondition);
+  if (searchCondition) andConditions.push(searchCondition);
   if (rwCondition) andConditions.push(rwCondition);
   if (tanggalSelesaiCondition) andConditions.push(tanggalSelesaiCondition);
+  if (statusCondition) andConditions.push(statusCondition);
 
   const whereClause: Prisma.hasil_skriningWhereInput = {
     AND: andConditions,
   };
 
-  // 7. Sorting deterministik
+  // 8. Sorting deterministik
   let orderBy: Prisma.hasil_skriningOrderByWithRelationInput[] = [
     { tanggal_kunjungan: "desc" },
     { id: "desc" },
@@ -3028,6 +3142,7 @@ export async function getRiwayatSkriningK3(
             tanggal_lahir: true,
             tanggal_meninggal: true,
             status_medis: true,
+            status_keaktifan_warga: true,
             rt_rw: true,
           },
         },
@@ -3051,7 +3166,7 @@ export async function getRiwayatSkriningK3(
     return { items: [], total, hasMore: false };
   }
 
-  // 8. Evaluasi Kewajiban Tahunan K3 untuk warga yang dimuat (§8, §14.3, §15.2)
+  // 9. Evaluasi Kewajiban Tahunan K3 untuk warga yang dimuat (§8, §14.3, §15.2)
   const wargaIds = Array.from(new Set(records.map((r) => r.master_warga.id)));
   const awalTahun = new Date(Date.UTC(currentYear, 0, 1));
   const awalTahunBerikutnya = new Date(Date.UTC(currentYear + 1, 0, 1));
@@ -3079,7 +3194,7 @@ export async function getRiwayatSkriningK3(
     completedMap.get(c.warga_id)!.add(c.kategori_form_skrining);
   }
 
-  // 9. Cek status antrean aktif di Meja Kluster 3 hari ini untuk aksi Skrining (§13.1, §13.2)
+  // 10. Cek status antrean aktif di Meja Kluster 3 hari ini untuk aksi Skrining (§13.1, §13.2)
   const riwayatPendaftaranIds = records.map((r) => r.riwayat_pendaftaran_id);
   const activeQueues = await prisma.antrean.findMany({
     where: {
@@ -3114,34 +3229,26 @@ export async function getRiwayatSkriningK3(
   }
 
   const aturanAktifListK3 = await getAturanStatusUsiaAktif();
-  const ambangListK3 = getAmbangUsia(aturanAktifListK3);
 
-  // 10. Susun item hasil
+  // 11. Susun item hasil
   const items: RiwayatSkriningK3Item[] = records.map((r) => {
-    const rawJk = r.master_warga.jenis_kelamin as string;
-    const jk =
-      rawJk === "PEREMPUAN" || rawJk === "Perempuan"
-        ? "Perempuan"
-        : "Laki-laki";
-    const derived = hitungDerivedWarga(
-      r.master_warga.tanggal_lahir,
-      r.master_warga.tanggal_meninggal,
-      null,
-      jk,
+    const visitCal = getCalendarDateInJakarta(r.tanggal_kunjungan);
+    const isCurrentCalendarYear = visitCal.year === currentYear;
+    const { forms: requiredForms, jenisKelamin: jk } = getK3RequiredAnnualForms(
+      {
+        status_keaktifan_warga: r.master_warga.status_keaktifan_warga as string,
+        jenis_kelamin: r.master_warga.jenis_kelamin as string,
+        status_medis: r.master_warga.status_medis as string | null,
+        tanggal_lahir: r.master_warga.tanggal_lahir,
+        tanggal_meninggal: r.master_warga.tanggal_meninggal,
+      },
       aturanAktifListK3,
     );
 
     const completedSet = completedMap.get(r.master_warga.id) ?? new Set<string>();
-
-    // Mapping kewajiban tahunan mengikuti ambang aktif:
-    // Dewasa: Form Kesehatan Jiwa (1x/tahun)
-    // Lansia: Form Kesehatan Jiwa, Form SKILAS, Form AKS (1x/tahun)
-    const requiredForms: string[] = ["Form Kesehatan Jiwa"];
-    if (derived.usia >= ambangListK3.lansiaMinTahun) {
-      requiredForms.push("Form SKILAS", "Form AKS");
-    }
-
-    const pendingForms = requiredForms.filter((f) => !completedSet.has(f));
+    const pendingForms = isCurrentCalendarYear
+      ? requiredForms.filter((f) => !completedSet.has(f))
+      : [];
     const hasPendingAnnualScreening = pendingForms.length > 0;
 
     const activeQ =
@@ -3156,9 +3263,9 @@ export async function getRiwayatSkriningK3(
       }
       : null;
 
-    const vYear = r.tanggal_kunjungan.getUTCFullYear();
-    const vMonth = r.tanggal_kunjungan.getUTCMonth();
-    const isBulanLalu = vYear < currentYear || (vYear === currentYear && vMonth < currentMonth);
+    const isBulanLalu =
+      visitCal.year < currentYear ||
+      (visitCal.year === currentYear && visitCal.month < currentMonthOneBased);
 
     return {
       id: r.riwayat_pendaftaran.id,
@@ -3239,12 +3346,15 @@ export async function validasiAksiSkriningK3(
     },
   });
 
-  const rawJk = warga.jenis_kelamin as string;
-  const jk =
-    rawJk === "PEREMPUAN" || rawJk === "Perempuan"
-      ? "Perempuan"
-      : "Laki-laki";
-  const derived = hitungDerivedWarga(warga.tanggal_lahir, warga.tanggal_meninggal, null, jk);
+  const aturanAktif = await getAturanStatusUsiaAktif();
+  const jk = normalizeJenisKelaminValue(warga.jenis_kelamin as string);
+  const derived = hitungDerivedWarga(
+    warga.tanggal_lahir,
+    warga.tanggal_meninggal,
+    null,
+    jk,
+    aturanAktif,
+  );
 
   // 1. Evaluasi kewajiban tahunan backend (Source of truth hasil_skrining + eligibility)
   const kewajiban = await cekKewajibanSkriningTahunanK3(wargaId);
@@ -3305,12 +3415,16 @@ export async function validasiAksiSkriningK3(
     };
   }
 
-  const canOpenForm = kewajiban.hasPendingAnnualScreening && targetQueue !== null;
+  const isTargetQueueActive =
+    targetQueue !== null &&
+    (targetQueue.status === status_antrean.DIPANGGIL ||
+      targetQueue.status === status_antrean.SEDANG_DIPERIKSA);
+  const canOpenForm = kewajiban.hasPendingAnnualScreening && isTargetQueueActive;
 
   return {
     hasPendingAnnualScreening: kewajiban.hasPendingAnnualScreening,
     canOpenForm,
-    antreanId: targetQueue?.id ?? null,
+    antreanId: isTargetQueueActive ? targetQueue.id : null,
     nomorAntrean: targetQueue?.nomor_antrean ?? null,
     receiptNumber: targetQueue ? formatQueueNumber("KLUSTER_3", targetQueue.nomor_antrean) : null,
     statusAntrean: targetQueue?.status ?? null,
@@ -3470,6 +3584,517 @@ export async function updateHasilSkriningK3(
     maxWait: 15000,
     timeout: 30000,
   });
+}
+
+// ─── Submenu Kewajiban Tahunan (Daftar Unik per Warga, Read-Only) ────────────
+
+export interface KewajibanTahunanItem {
+  wargaId: number;
+  riwayatPendaftaranId: number;
+  hasilSkriningId: number;
+  nama: string;
+  nik: string;
+  no_kk: string | null;
+  jenis_kelamin: string;
+  tanggal_lahir: string;
+  rt_rw: string;
+  sasaran_terkini: string;
+  tanggal_kunjungan_terakhir: string;
+  waktu_selesai_terakhir: string | null;
+  kategori_form_terakhir: string;
+  pendingForms: string[];
+  pendingForm: string | null;
+  activeQueue: {
+    id: string;
+    nomor_antrean: number;
+    receiptNumber: string;
+    status: string;
+  } | null;
+}
+
+export interface KewajibanTahunanFilter {
+  search?: string;
+  sasaran?: string;
+  rw?: string;
+  rt?: string;
+  form?: string; // khusus K3: "ALL" | "Form Kesehatan Jiwa" | "Form SKILAS" | "Form AKS" | "Kesehatan Jiwa" | "SKILAS" | "AKS"
+  sort?: "A-Z" | "Z-A" | "baru-lama" | "lama-baru";
+  limit?: number;
+  page?: number;
+}
+
+export interface KewajibanTahunanResponse {
+  items: KewajibanTahunanItem[];
+  total: number;
+  hasMore: boolean;
+  tahunBerjalan: number;
+}
+
+function buildWargaSearchCondition(search?: string): Prisma.master_wargaWhereInput | null {
+  if (!search || search.trim() === "") return null;
+  const q = search.trim();
+  const isPureDigits = /^\d+$/.test(q);
+  if (isPureDigits) {
+    return {
+      OR: [
+        { nik: { contains: q } },
+        { no_kk: { contains: q } },
+        { nama: { contains: q, mode: "insensitive" } },
+      ],
+    };
+  }
+  return {
+    OR: [
+      { nama: { startsWith: q, mode: "insensitive" } },
+      { nik: { contains: q } },
+      { no_kk: { contains: q } },
+    ],
+  };
+}
+
+function sortKewajibanTahunanItems(
+  items: KewajibanTahunanItem[],
+  sort?: KewajibanTahunanFilter["sort"],
+  search?: string,
+): KewajibanTahunanItem[] {
+  const isNameSearch = Boolean(search && /[a-zA-Z]/.test(search.trim()));
+  return [...items].sort((a, b) => {
+    if (sort === "Z-A") {
+      return b.nama.localeCompare(a.nama, "id", { sensitivity: "base" }) || b.wargaId - a.wargaId;
+    }
+    if (sort === "baru-lama" && !isNameSearch) {
+      const dateCmp = b.tanggal_kunjungan_terakhir.localeCompare(a.tanggal_kunjungan_terakhir);
+      return dateCmp !== 0 ? dateCmp : b.hasilSkriningId - a.hasilSkriningId;
+    }
+    if (sort === "lama-baru") {
+      const dateCmp = a.tanggal_kunjungan_terakhir.localeCompare(b.tanggal_kunjungan_terakhir);
+      return dateCmp !== 0 ? dateCmp : a.hasilSkriningId - b.hasilSkriningId;
+    }
+    // Default: A-Z
+    return a.nama.localeCompare(b.nama, "id", { sensitivity: "base" }) || a.wargaId - b.wargaId;
+  });
+}
+
+function normalizeK3PendingFormFilter(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toUpperCase() === "ALL") return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === "kesehatan jiwa" || lower === "form kesehatan jiwa") return "Form Kesehatan Jiwa";
+  if (lower === "skilas" || lower === "form skilas") return "Form SKILAS";
+  if (lower === "aks" || lower === "form aks") return "Form AKS";
+  return trimmed;
+}
+
+/**
+ * Mengambil daftar unik per warga (`master_warga.id`) yang pernah tercatat di Meja Kluster 2
+ * dan masih memiliki kewajiban Form Kesehatan Jiwa belum tuntas pada tahun kalender berjalan (WIB).
+ */
+export async function getDaftarKewajibanTahunanK2(
+  filter: KewajibanTahunanFilter = {},
+): Promise<KewajibanTahunanResponse> {
+  const operationalDate = getOperationalDate();
+  const currentYear = getCalendarDateInJakarta(operationalDate).year;
+  const awalTahun = new Date(Date.UTC(currentYear, 0, 1));
+  const awalTahunBerikutnya = new Date(Date.UTC(currentYear + 1, 0, 1));
+  const limit = Math.max(1, Math.min(filter.limit ?? 16, 100));
+  const page = Math.max(1, filter.page ?? 1);
+  const skip = (page - 1) * limit;
+
+  const andConditions: Prisma.master_wargaWhereInput[] = [
+    { status_keaktifan_warga: "AKTIF" },
+    { jenis_kelamin: "PEREMPUAN" },
+    { status_medis: { in: ["IBU_HAMIL", "IBU_NIFAS", "IBU_MENYUSUI"] } },
+    {
+      hasil_skrining: {
+        some: {
+          kategori_form_skrining: { in: [...K2_PRIMARY_FORMS] },
+        },
+      },
+    },
+    {
+      NOT: {
+        hasil_skrining: {
+          some: {
+            kategori_form_skrining: "Form Kesehatan Jiwa",
+            tanggal_kunjungan: {
+              gte: awalTahun,
+              lt: awalTahunBerikutnya,
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  const searchCond = buildWargaSearchCondition(filter.search);
+  if (searchCond) andConditions.push(searchCond);
+
+  if (filter.rw?.trim() || filter.rt?.trim()) {
+    const { buildExactRtRwFieldFilter } = await import("@/server/wilayah");
+    const wargaRtRw = buildExactRtRwFieldFilter("rt_rw", filter.rw, filter.rt);
+    if (wargaRtRw) {
+      andConditions.push(wargaRtRw as Prisma.master_wargaWhereInput);
+    }
+  }
+
+  const [aturanAktif, candidates] = await Promise.all([
+    getAturanStatusUsiaAktif(),
+    prisma.master_warga.findMany({
+      where: { AND: andConditions },
+      select: {
+        id: true,
+        nama: true,
+        nik: true,
+        no_kk: true,
+        jenis_kelamin: true,
+        tanggal_lahir: true,
+        tanggal_meninggal: true,
+        status_medis: true,
+        status_keaktifan_warga: true,
+        rt_rw: true,
+        hasil_skrining: {
+          where: {
+            kategori_form_skrining: { in: [...K2_PRIMARY_FORMS] },
+          },
+          orderBy: [{ tanggal_kunjungan: "desc" }, { id: "desc" }],
+          take: 1,
+          select: {
+            id: true,
+            riwayat_pendaftaran_id: true,
+            kategori_form_skrining: true,
+            tanggal_kunjungan: true,
+            riwayat_pendaftaran: {
+              select: {
+                waktu_selesai: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+
+  const sasaranFilter = filter.sasaran?.trim();
+  const filtered: KewajibanTahunanItem[] = [];
+
+  for (const w of candidates) {
+    const latest = w.hasil_skrining[0];
+    if (!latest) continue;
+
+    const { eligible, derived, jenisKelamin } = isWargaEligibleK2Annual(
+      {
+        status_keaktifan_warga: w.status_keaktifan_warga as string,
+        jenis_kelamin: w.jenis_kelamin as string,
+        status_medis: w.status_medis as string | null,
+        tanggal_lahir: w.tanggal_lahir,
+        tanggal_meninggal: w.tanggal_meninggal,
+      },
+      aturanAktif,
+    );
+    if (!eligible) continue;
+
+    if (sasaranFilter && sasaranFilter !== "ALL") {
+      if (sasaranFilter === "Ibu Nifas/Menyusui") {
+        if (derived.sasaran_individu !== "Ibu Nifas" && derived.sasaran_individu !== "Ibu Menyusui") {
+          continue;
+        }
+      } else if (derived.sasaran_individu.toLowerCase() !== sasaranFilter.toLowerCase()) {
+        continue;
+      }
+    }
+
+    filtered.push({
+      wargaId: w.id,
+      riwayatPendaftaranId: latest.riwayat_pendaftaran_id,
+      hasilSkriningId: latest.id,
+      nama: w.nama,
+      nik: w.nik,
+      no_kk: w.no_kk,
+      jenis_kelamin: jenisKelamin,
+      tanggal_lahir: w.tanggal_lahir.toISOString().slice(0, 10),
+      rt_rw: w.rt_rw,
+      sasaran_terkini: derived.sasaran_individu,
+      tanggal_kunjungan_terakhir: latest.tanggal_kunjungan.toISOString().slice(0, 10),
+      waktu_selesai_terakhir: latest.riwayat_pendaftaran.waktu_selesai
+        ? latest.riwayat_pendaftaran.waktu_selesai.toISOString()
+        : null,
+      kategori_form_terakhir: latest.kategori_form_skrining,
+      pendingForms: ["Form Kesehatan Jiwa"],
+      pendingForm: "Form Kesehatan Jiwa",
+      activeQueue: null,
+    });
+  }
+
+  const sorted = sortKewajibanTahunanItems(filtered, filter.sort, filter.search);
+  const total = sorted.length;
+  const pageItems = sorted.slice(skip, skip + limit);
+
+  if (pageItems.length > 0) {
+    const pageWargaIds = pageItems.map((item) => item.wargaId);
+    const activeQueues = await prisma.antrean.findMany({
+      where: {
+        kategori: "KLUSTER_2",
+        tanggal_operasional: operationalDate,
+        status: { in: [status_antrean.DIPANGGIL, status_antrean.SEDANG_DIPERIKSA] },
+        riwayat_pendaftaran: { warga_id: { in: pageWargaIds } },
+      },
+      select: {
+        id: true,
+        nomor_antrean: true,
+        status: true,
+        riwayat_pendaftaran: {
+          select: { warga_id: true },
+        },
+      },
+    });
+    const queueMap = new Map<number, (typeof activeQueues)[0]>();
+    for (const q of activeQueues) {
+      if (q.riwayat_pendaftaran?.warga_id) {
+        queueMap.set(q.riwayat_pendaftaran.warga_id, q);
+      }
+    }
+    for (const item of pageItems) {
+      const q = queueMap.get(item.wargaId);
+      if (q) {
+        item.activeQueue = {
+          id: q.id,
+          nomor_antrean: q.nomor_antrean,
+          receiptNumber: formatQueueNumber("KLUSTER_2", q.nomor_antrean),
+          status: q.status,
+        };
+      }
+    }
+  }
+
+  return {
+    items: pageItems,
+    total,
+    hasMore: skip + pageItems.length < total,
+    tahunBerjalan: currentYear,
+  };
+}
+
+/**
+ * Mengambil daftar unik per warga (`master_warga.id`) yang pernah tercatat di Meja Kluster 3
+ * dan masih memiliki kewajiban form tahunan belum tuntas (Kesehatan Jiwa / SKILAS / AKS)
+ * pada tahun kalender berjalan (WIB).
+ */
+export async function getDaftarKewajibanTahunanK3(
+  filter: KewajibanTahunanFilter = {},
+): Promise<KewajibanTahunanResponse> {
+  const operationalDate = getOperationalDate();
+  const currentYear = getCalendarDateInJakarta(operationalDate).year;
+  const awalTahun = new Date(Date.UTC(currentYear, 0, 1));
+  const awalTahunBerikutnya = new Date(Date.UTC(currentYear + 1, 0, 1));
+  const limit = Math.max(1, Math.min(filter.limit ?? 16, 100));
+  const page = Math.max(1, filter.page ?? 1);
+  const skip = (page - 1) * limit;
+
+  const k3RecordedFormFilter: Prisma.hasil_skriningWhereInput = {
+    OR: [
+      { kategori_form_skrining: "Form Dewasa/Lansia" },
+      { kategori_form_skrining: "Form SKILAS" },
+      { kategori_form_skrining: "Form AKS" },
+      {
+        kategori_form_skrining: "Form Kesehatan Jiwa",
+        riwayat_pendaftaran: {
+          hasil_skrining: {
+            none: {
+              kategori_form_skrining: { in: [...K2_PRIMARY_FORMS] },
+            },
+          },
+        },
+      },
+    ],
+  };
+
+  const andConditions: Prisma.master_wargaWhereInput[] = [
+    { status_keaktifan_warga: "AKTIF" },
+    {
+      hasil_skrining: {
+        some: k3RecordedFormFilter,
+      },
+    },
+  ];
+
+  const searchCond = buildWargaSearchCondition(filter.search);
+  if (searchCond) andConditions.push(searchCond);
+
+  if (filter.rw?.trim() || filter.rt?.trim()) {
+    const { buildExactRtRwFieldFilter } = await import("@/server/wilayah");
+    const wargaRtRw = buildExactRtRwFieldFilter("rt_rw", filter.rw, filter.rt);
+    if (wargaRtRw) {
+      andConditions.push(wargaRtRw as Prisma.master_wargaWhereInput);
+    }
+  }
+
+  const [aturanAktif, candidates] = await Promise.all([
+    getAturanStatusUsiaAktif(),
+    prisma.master_warga.findMany({
+      where: { AND: andConditions },
+      select: {
+        id: true,
+        nama: true,
+        nik: true,
+        no_kk: true,
+        jenis_kelamin: true,
+        tanggal_lahir: true,
+        tanggal_meninggal: true,
+        status_medis: true,
+        status_keaktifan_warga: true,
+        rt_rw: true,
+        hasil_skrining: {
+          where: k3RecordedFormFilter,
+          orderBy: [{ tanggal_kunjungan: "desc" }, { id: "desc" }],
+          take: 1,
+          select: {
+            id: true,
+            riwayat_pendaftaran_id: true,
+            kategori_form_skrining: true,
+            tanggal_kunjungan: true,
+            riwayat_pendaftaran: {
+              select: {
+                waktu_selesai: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+
+  if (candidates.length === 0) {
+    return { items: [], total: 0, hasMore: false, tahunBerjalan: currentYear };
+  }
+
+  const candidateIds = candidates.map((w) => w.id);
+  const completedRecords = await prisma.hasil_skrining.findMany({
+    where: {
+      warga_id: { in: candidateIds },
+      kategori_form_skrining: { in: ["Form Kesehatan Jiwa", "Form SKILAS", "Form AKS"] },
+      tanggal_kunjungan: {
+        gte: awalTahun,
+        lt: awalTahunBerikutnya,
+      },
+    },
+    select: {
+      warga_id: true,
+      kategori_form_skrining: true,
+    },
+  });
+
+  const completedMap = new Map<number, Set<string>>();
+  for (const r of completedRecords) {
+    if (!completedMap.has(r.warga_id)) {
+      completedMap.set(r.warga_id, new Set<string>());
+    }
+    completedMap.get(r.warga_id)!.add(r.kategori_form_skrining);
+  }
+
+  const sasaranFilter = filter.sasaran?.trim();
+  const normalizedFormFilter = normalizeK3PendingFormFilter(filter.form);
+  const filtered: KewajibanTahunanItem[] = [];
+
+  for (const w of candidates) {
+    const latest = w.hasil_skrining[0];
+    if (!latest) continue;
+
+    const { forms: requiredForms, derived, jenisKelamin } = getK3RequiredAnnualForms(
+      {
+        status_keaktifan_warga: w.status_keaktifan_warga as string,
+        jenis_kelamin: w.jenis_kelamin as string,
+        status_medis: w.status_medis as string | null,
+        tanggal_lahir: w.tanggal_lahir,
+        tanggal_meninggal: w.tanggal_meninggal,
+      },
+      aturanAktif,
+    );
+    if (requiredForms.length === 0) continue;
+
+    if (sasaranFilter && sasaranFilter !== "ALL") {
+      if (derived.sasaran_individu.toLowerCase() !== sasaranFilter.toLowerCase()) {
+        continue;
+      }
+    }
+
+    const completedSet = completedMap.get(w.id) ?? new Set<string>();
+    const pendingForms = requiredForms.filter((f) => !completedSet.has(f));
+    if (pendingForms.length === 0) continue;
+
+    if (normalizedFormFilter && !pendingForms.includes(normalizedFormFilter)) {
+      continue;
+    }
+
+    filtered.push({
+      wargaId: w.id,
+      riwayatPendaftaranId: latest.riwayat_pendaftaran_id,
+      hasilSkriningId: latest.id,
+      nama: w.nama,
+      nik: w.nik,
+      no_kk: w.no_kk,
+      jenis_kelamin: jenisKelamin,
+      tanggal_lahir: w.tanggal_lahir.toISOString().slice(0, 10),
+      rt_rw: w.rt_rw,
+      sasaran_terkini: derived.sasaran_individu,
+      tanggal_kunjungan_terakhir: latest.tanggal_kunjungan.toISOString().slice(0, 10),
+      waktu_selesai_terakhir: latest.riwayat_pendaftaran.waktu_selesai
+        ? latest.riwayat_pendaftaran.waktu_selesai.toISOString()
+        : null,
+      kategori_form_terakhir: latest.kategori_form_skrining,
+      pendingForms,
+      pendingForm: pendingForms[0] ?? null,
+      activeQueue: null,
+    });
+  }
+
+  const sorted = sortKewajibanTahunanItems(filtered, filter.sort, filter.search);
+  const total = sorted.length;
+  const pageItems = sorted.slice(skip, skip + limit);
+
+  if (pageItems.length > 0) {
+    const pageWargaIds = pageItems.map((item) => item.wargaId);
+    const activeQueues = await prisma.antrean.findMany({
+      where: {
+        kategori: "KLUSTER_3",
+        tanggal_operasional: operationalDate,
+        status: { in: [status_antrean.DIPANGGIL, status_antrean.SEDANG_DIPERIKSA] },
+        riwayat_pendaftaran: { warga_id: { in: pageWargaIds } },
+      },
+      select: {
+        id: true,
+        nomor_antrean: true,
+        status: true,
+        riwayat_pendaftaran: {
+          select: { warga_id: true },
+        },
+      },
+    });
+    const queueMap = new Map<number, (typeof activeQueues)[0]>();
+    for (const q of activeQueues) {
+      if (q.riwayat_pendaftaran?.warga_id) {
+        queueMap.set(q.riwayat_pendaftaran.warga_id, q);
+      }
+    }
+    for (const item of pageItems) {
+      const q = queueMap.get(item.wargaId);
+      if (q) {
+        item.activeQueue = {
+          id: q.id,
+          nomor_antrean: q.nomor_antrean,
+          receiptNumber: formatQueueNumber("KLUSTER_3", q.nomor_antrean),
+          status: q.status,
+        };
+      }
+    }
+  }
+
+  return {
+    items: pageItems,
+    total,
+    hasMore: skip + pageItems.length < total,
+    tahunBerjalan: currentYear,
+  };
 }
 
 

@@ -62,31 +62,32 @@ test("Perbaikan Visual Terisolasi Kartu Riwayat Skrining Kluster 3", async (t) =
     assert.ok(waktuIndex > tglIndex, "Waktu Selesai harus berada setelah Tgl Kunjungan");
   });
 
-  await t.test("3. Tata letak label status badge: Hilangkan Normal & Wajib Rujuk, serta tambahkan Dropdown Kewajiban Tahunan", () => {
-    // Label Normal dan Wajib Rujuk dihilangkan dari tampilan kartu depan
+  await t.test("3. Tata letak label status badge: Tampilkan Wajib Rujuk & TBC Positif ringkas, tanpa badge Normal, serta Dropdown Kewajiban Tahunan dinamis", () => {
+    // Badge klinis ringkas Wajib Rujuk & TBC Positif ditampilkan secara rapi sesuai kebutuhan terbaru
     assert.ok(
-      !k3Content.includes("Wajib Rujuk!"),
-      "Teks dan badge 'Wajib Rujuk!' harus dihilangkan dari kartu depan Kluster 3"
+      k3Content.includes("Wajib Rujuk") && k3Content.includes("TBC Positif"),
+      "Badge 'Wajib Rujuk' dan 'TBC Positif' harus ditampilkan ringkas pada kartu Kluster 3"
     );
     assert.ok(
-      !k2Content.includes("Wajib Rujuk\n") && !k2Content.includes(">Wajib Rujuk<") && !k2Content.includes('"Wajib Rujuk"'),
-      "Teks dan badge 'Wajib Rujuk' harus dihilangkan dari kartu depan Kluster 2"
+      k2Content.includes("Wajib Rujuk") && k2Content.includes("TBC Positif"),
+      "Badge 'Wajib Rujuk' dan 'TBC Positif' harus ditampilkan ringkas pada kartu Kluster 2"
     );
     assert.ok(
       !k3Content.includes(">Normal<"),
-      "Teks dan badge 'Normal' harus dihilangkan dari kartu depan Kluster 3"
+      "Teks dan badge 'Normal' tetap tidak ditampilkan di kartu depan Kluster 3"
     );
     assert.ok(
       !k2Content.includes(">Normal<"),
-      "Teks dan badge 'Normal' harus dihilangkan dari kartu depan Kluster 2"
+      "Teks dan badge 'Normal' tetap tidak ditampilkan di kartu depan Kluster 2"
     );
 
-    // Badge Kewajiban Tahunan dengan dropdown
+    // Badge Kewajiban Tahunan dengan dropdown dinamis
     assert.ok(k3Content.includes("Kewajiban Tahunan"), "Teks 'Kewajiban Tahunan' harus dipertahankan pada Kluster 3");
     assert.ok(k2Content.includes("Kewajiban Tahunan"), "Teks 'Kewajiban Tahunan' harus dipertahankan pada Kluster 2");
     assert.ok(k3Content.includes("ChevronDown"), "Ikon dropdown ChevronDown harus ada pada Kluster 3");
     assert.ok(k2Content.includes("ChevronDown"), "Ikon dropdown ChevronDown harus ada pada Kluster 2");
     assert.ok(k3Content.includes("getRingkasanSkriningK3"), "Kluster 3 harus memiliki helper pemetaan skrining tahunan dinamis");
+    assert.ok(k2Content.includes("getRingkasanSkriningK2"), "Kluster 2 harus memiliki helper pemetaan skrining tahunan dinamis");
   });
 
   await t.test("4. Konsistensi grid layout responsif kartu", () => {

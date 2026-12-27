@@ -1,13 +1,11 @@
-import { RiwayatSkriningKluster3Container } from "@/components/kluster-3/riwayat-skrining-container";
-import { MenuPage } from "@/components/menu-page";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default function ArsipK3Page() {
-  return (
-    <MenuPage title="Arsip K3">
-      <RiwayatSkriningKluster3Container activeTab="arsip-k3" hideTabBar />
-    </MenuPage>
-  );
+/**
+ * Redirect aman dari rute lama Arsip K3 ke Data Riwayat K3 dengan filter periode Bulan Ini (MTD).
+ */
+export default function ArsipK3RedirectPage() {
+  redirect("/meja-kluster-3/riwayat-skrining/data-riwayat?periode=MTD");
 }

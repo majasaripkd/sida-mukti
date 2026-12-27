@@ -4,8 +4,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 /**
- * Rute induk Riwayat Skrining Kluster 2 otomatis diarahkan ke submenu default "Riwayat Hari Ini".
+ * Rute induk Riwayat Skrining Kluster 2 otomatis diarahkan ke submenu default "Data Riwayat K2".
  */
 export default function RiwayatSkriningKluster2Page() {
-  redirect("/meja-kluster-2/riwayat-skrining/riwayat-hari-ini");
+  redirect("/meja-kluster-2/riwayat-skrining/data-riwayat");
 }

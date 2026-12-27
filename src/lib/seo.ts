@@ -143,11 +143,12 @@ function buildPostalAddress() {
 }
 
 /**
- * Membangun data terstruktur JSON-LD (MedicalClinic & GovernmentService) untuk
- * halaman beranda publik Posyandu Sida Mukti (SIPM).
+ * Membangun data terstruktur JSON-LD (WebSite, MedicalClinic & GovernmentService)
+ * untuk halaman beranda publik Posyandu Sida Mukti (SIPM).
  */
 export function buildPosyanduJsonLd(siteUrl: string) {
   const canonicalUrl = `${siteUrl}/`;
+  const websiteId = `${siteUrl}/#website`;
   const clinicId = `${siteUrl}/#medical-clinic`;
   const serviceId = `${siteUrl}/#government-service`;
   const postalAddress = buildPostalAddress();
@@ -155,6 +156,26 @@ export function buildPosyanduJsonLd(siteUrl: string) {
   return {
     "@context": "https://schema.org",
     "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": websiteId,
+        url: canonicalUrl,
+        name: SITE_NAME,
+        alternateName: [
+          "SIPM",
+          "SIPM Sidamukti",
+          "Sistem Informasi Posyandu Sida Mukti",
+          "Posyandu Sida Mukti",
+        ],
+        description: SEO_HOME_DESCRIPTION,
+        inLanguage: "id-ID",
+        publisher: {
+          "@id": clinicId,
+        },
+        about: {
+          "@id": clinicId,
+        },
+      },
       {
         "@type": "MedicalClinic",
         "@id": clinicId,

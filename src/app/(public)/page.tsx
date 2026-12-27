@@ -15,8 +15,8 @@ import {
   resolveSiteUrl,
 } from "@/lib/seo";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 0;
+export const revalidate = 60;
+export const preferredRegion = "sin1";
 
 export const metadata: Metadata = {
   title: {

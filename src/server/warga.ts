@@ -18,7 +18,9 @@
 
 import "server-only";
 
+import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
+import { clearBerandaStatsCache } from "@/server/beranda";
 import ExcelJS from "exceljs";
 import { generateNikSementara } from "@/lib/nik-sementara";
 import {
@@ -323,6 +325,12 @@ const filteredIdsCache = new Map<string, FilteredIdsCacheEntry>();
 export function invalidateSasaranCache(): void {
   sasaranCountCache.clear();
   filteredIdsCache.clear();
+  clearBerandaStatsCache();
+  try {
+    revalidatePath("/");
+  } catch (err) {
+    console.warn("revalidatePath skipped in current context:", err);
+  }
 }
 
 /**

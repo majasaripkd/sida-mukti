@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
+import { clearBerandaStatsCache } from "@/server/beranda";
 import {
   createJadwalPosyanduSchema,
   updateJadwalPosyanduSchema,
@@ -206,7 +207,8 @@ export async function createJadwalPosyandu(
     },
   });
 
-  // Revalidasi cache Next.js untuk halaman landing publik dan modul bidan
+  // Bersihkan cache in-memory beranda & revalidasi cache Next.js
+  clearBerandaStatsCache();
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
@@ -270,6 +272,7 @@ export async function updateJadwalPosyandu(
     },
   });
 
+  clearBerandaStatsCache();
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");
@@ -312,6 +315,7 @@ export async function deleteJadwalPosyandu(id: number): Promise<{ id: number }> 
     where: { id },
   });
 
+  clearBerandaStatsCache();
   try {
     revalidatePath("/");
     revalidatePath("/bidan/layanan");

@@ -114,9 +114,10 @@ test("Suite Pengujian Sinkronisasi Data Profil Bidan pada Landing Page (Saluran 
     assert.ok(landingContentCode.includes("sida_mukti_bidan_sync_ts"), "LandingContent harus mendengarkan storage key sida_mukti_bidan_sync_ts");
     assert.ok(landingContentCode.includes("/api/v1/landing/kontak"), "LandingContent harus memanggil /api/v1/landing/kontak");
 
-    // Verifikasi dynamic SSR di public page
-    assert.ok(publicPageCode.includes('export const dynamic = "force-dynamic"'), "Landing page harus disetel force-dynamic");
-    assert.ok(publicPageCode.includes("export const revalidate = 0"), "Landing page harus disetel revalidate = 0");
+    // Verifikasi konfigurasi ISR & region sin1 di public page
+    assert.ok(publicPageCode.includes("export const revalidate = 60"), "Landing page harus disetel ISR revalidate = 60");
+    assert.ok(publicPageCode.includes('export const preferredRegion = "sin1"'), "Landing page harus disetel preferredRegion = sin1");
+    assert.ok(!publicPageCode.includes("force-dynamic"), "Landing page tidak boleh lagi menggunakan force-dynamic");
   });
 
   await t.test("5. Nama Lengkap beserta Gelar Bidan Desa Tampil Utuh Tanpa Pemotongan Elipsis pada Mode Mobile", async () => {

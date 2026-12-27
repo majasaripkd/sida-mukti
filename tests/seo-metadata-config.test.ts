@@ -27,7 +27,7 @@ import {
   resolveSiteUrl,
 } from "../src/lib/seo";
 import robots from "../src/app/robots";
-import sitemap from "../src/app/sitemap";
+import sitemap, { dynamic as sitemapDynamic } from "../src/app/sitemap";
 
 const ROOT_DIR = path.resolve(process.cwd());
 
@@ -184,6 +184,17 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
   });
 
   await t.test("3. Konfigurasi sitemap.ts Mendaftarkan Beranda Publik dengan Prioritas 1.0", () => {
+    assert.equal(
+      sitemapDynamic,
+      "force-static",
+      "src/app/sitemap.ts wajib mengekspor dynamic = 'force-static' untuk prerender Edge CDN",
+    );
+    const sitemapSource = readWorkspaceFile("src/app/sitemap.ts");
+    assert.ok(
+      sitemapSource.includes('export const dynamic = "force-static"'),
+      "src/app/sitemap.ts wajib memuat deklarasi export const dynamic = \"force-static\"",
+    );
+
     withTemporaryEnv(
       {
         NEXT_PUBLIC_SITE_URL: "https://www.sipm-sidamukti.my.id",
@@ -303,13 +314,35 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
     assert.ok(fs.existsSync(path.join(ROOT_DIR, "public/icons/icon-512x512.png")));
     assert.ok(fs.existsSync(path.join(ROOT_DIR, "public/images/logo_posyandu.png")));
 
-    // Verifikasi JSON-LD MedicalClinic & GovernmentService
+    // Verifikasi JSON-LD WebSite, MedicalClinic & GovernmentService
     const jsonLd = buildPosyanduJsonLd("https://www.sipm-sidamukti.my.id");
     assert.equal(jsonLd["@context"], "https://schema.org");
-    assert.equal(jsonLd["@graph"].length, 2);
+    assert.equal(jsonLd["@graph"].length, 3);
+
+    const websiteNode = jsonLd["@graph"].find(
+      (node) => node["@type"] === "WebSite",
+    ) as Record<string, unknown> | undefined;
+    assert.ok(websiteNode, "JSON-LD wajib menyertakan entitas schema @type: 'WebSite'");
+    assert.equal(websiteNode["@id"], "https://www.sipm-sidamukti.my.id/#website");
+    assert.equal(websiteNode["url"], "https://www.sipm-sidamukti.my.id/");
+    assert.equal(websiteNode["name"], "SIPM Posyandu Sida Mukti");
+    assert.equal(websiteNode["inLanguage"], "id-ID");
+    assert.deepEqual(websiteNode["alternateName"], [
+      "SIPM",
+      "SIPM Sidamukti",
+      "Sistem Informasi Posyandu Sida Mukti",
+      "Posyandu Sida Mukti",
+    ]);
+    assert.deepEqual(websiteNode["publisher"], {
+      "@id": "https://www.sipm-sidamukti.my.id/#medical-clinic",
+    });
+    assert.deepEqual(websiteNode["about"], {
+      "@id": "https://www.sipm-sidamukti.my.id/#medical-clinic",
+    });
 
     const serialized = JSON.stringify(jsonLd);
     assert.ok(serialized.includes("https://www.sipm-sidamukti.my.id/"));
+    assert.ok(serialized.includes('"WebSite"'));
     assert.ok(serialized.includes('"MedicalClinic"'));
     assert.ok(serialized.includes('"GovernmentService"'));
     assert.ok(serialized.includes("Posyandu Sida Mukti (SIPM)"));
@@ -441,5 +474,34 @@ test("Optimasi SEO Website SIPM Posyandu Sida Mukti", async (t) => {
         `Teks kanonikal '${canonicalText}' pada landing-content.tsx harus tetap utuh`,
       );
     }
+  });
+
+  await t.test("8. Konfigurasi Region Vercel (sin1) & Preservasi Jadwal Crons", () => {
+    const vercelConfig = JSON.parse(readWorkspaceFile("vercel.json")) as {
+      regions?: string[];
+      buildCommand?: string;
+      crons?: Array<{ path: string; schedule: string }>;
+    };
+
+    assert.deepEqual(
+      vercelConfig.regions,
+      ["sin1"],
+      "vercel.json wajib menyetel regions ke ['sin1'] (Singapura)",
+    );
+    assert.equal(
+      vercelConfig.buildCommand,
+      'if [ "$VERCEL_ENV" = "production" ]; then npx prisma migrate deploy && npm run build; else npm run build; fi',
+      "buildCommand pada vercel.json harus tetap utuh tanpa perubahan",
+    );
+    assert.deepEqual(
+      vercelConfig.crons,
+      [
+        {
+          path: "/api/cron/queue-reset?action=all",
+          schedule: "0 17 * * *",
+        },
+      ],
+      "Jadwal crons pada vercel.json harus tetap utuh tanpa perubahan",
+    );
   });
 });

@@ -13,7 +13,9 @@
 
 import "server-only";
 
+import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
+import { clearBerandaStatsCache } from "@/server/beranda";
 import {
   fallbackExpiredActiveQueues,
   recoverMissedScheduledTransitions,
@@ -158,9 +160,19 @@ export async function cleanupJadwalPosyandu(): Promise<{
     DELETE FROM "jadwal_posyandu"
     WHERE ("tanggal" + "jam_tutup") < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')
   `;
+  const dihapus = Number(result);
+
+  if (dihapus > 0) {
+    clearBerandaStatsCache();
+    try {
+      revalidatePath("/");
+    } catch (err) {
+      console.warn("revalidatePath skipped in current context:", err);
+    }
+  }
 
   return {
-    dihapus: Number(result),
+    dihapus,
     waktuEksekusi
   };
 }

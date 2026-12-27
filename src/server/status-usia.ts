@@ -13,6 +13,7 @@
 
 import "server-only";
 
+import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import {
   getCalendarDateInJakarta,
@@ -1089,6 +1090,12 @@ export async function simpanAturanStatusUsia(
       clearBerandaStatsCache();
     } catch (err) {
       console.warn("[status-usia] Gagal invalidasi berandaStatsCache:", err);
+    }
+
+    try {
+      revalidatePath("/");
+    } catch (err) {
+      console.warn("[status-usia] Gagal revalidatePath beranda:", err);
     }
 
     await recordLogAktivitas({

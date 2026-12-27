@@ -235,4 +235,50 @@ test("Pendaftaran Operational Cards & Antrean Berikutnya — Render & Privacy Te
     assert.ok(markup.includes("Belum ada antrean menunggu"));
     assert.ok(markup.includes("—"));
   });
+
+  await t.test("5. Kombinasi status Audio 1 (isTvAudioEnabled) & master pada badge kartu audio", () => {
+    // Master ON, Audio 1 ON -> Aktif
+    const markupTvOn = renderToStaticMarkup(
+      React.createElement(PendaftaranOperationalCards, {
+        kluster2Operational: makeOperational(),
+        kluster3Operational: makeOperational(),
+        isAudioMasterEnabled: true,
+        isTvAudioEnabled: true,
+      })
+    );
+    assert.ok(markupTvOn.includes(">Aktif<"));
+    assert.ok(markupTvOn.includes("Audio 1 (Layar Publik) aktif"));
+
+    // Master ON, Audio 1 OFF (Audio 2 belum aktif / sebelum mount SSR) -> Nonaktif
+    const markupTvOff = renderToStaticMarkup(
+      React.createElement(PendaftaranOperationalCards, {
+        kluster2Operational: makeOperational(),
+        kluster3Operational: makeOperational(),
+        isAudioMasterEnabled: true,
+        isTvAudioEnabled: false,
+      })
+    );
+    assert.ok(markupTvOff.includes(">Nonaktif<"));
+    assert.ok(markupTvOff.includes("Audio 1 &amp; Audio 2 sedang nonaktif"));
+
+    // Master OFF, Audio 1 ON -> Nonaktif
+    const markupMasterOff = renderToStaticMarkup(
+      React.createElement(PendaftaranOperationalCards, {
+        kluster2Operational: makeOperational(),
+        kluster3Operational: makeOperational(),
+        isAudioMasterEnabled: false,
+        isTvAudioEnabled: true,
+      })
+    );
+    assert.ok(markupMasterOff.includes(">Nonaktif<"));
+
+    // Fallback tanpa props audio sama sekali -> Memuat
+    const markupLoading = renderToStaticMarkup(
+      React.createElement(PendaftaranOperationalCards, {
+        kluster2Operational: makeOperational(),
+        kluster3Operational: makeOperational(),
+      })
+    );
+    assert.ok(markupLoading.includes(">Memuat<"));
+  });
 });

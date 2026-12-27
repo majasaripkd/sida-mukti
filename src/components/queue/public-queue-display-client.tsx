@@ -30,7 +30,6 @@ import {
 import { getAudioManager } from "@/lib/audio-manager";
 import { useAudioOutput } from "@/hooks/use-audio-output";
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
-import { useTvAudio } from "@/hooks/use-tv-audio";
 import { QUEUE_HTTP_POLLING_POLICY, useVersionedPolling } from "./use-versioned-polling";
 import { fetchClient, readJsonSafely } from "@/lib/fetch-client";
 
@@ -174,8 +173,6 @@ export function getQueueStatusBadge(status?: QueueStatus | string | null): {
 }
 
 export function PublicQueueDisplayClient() {
-  // Kontrol audio TV lokal — sinkron terpusat dengan Konfigurasi Audio Meja Pendaftaran
-  const [isTvAudioEnabled, setIsTvAudioEnabled] = useTvAudio();
   const { isAutoplayBlocked } = useAudioOutput();
 
   const [credentials, setCredentials] = useState<DisplayCredentials | null>(null);
@@ -382,30 +379,25 @@ export function PublicQueueDisplayClient() {
 
   const snapshot = terminalState || explicitDisconnect ? null : polling.data;
 
+  // Sumber kebenaran audio Layar Publik mengikuti snapshot server lintas perangkat
   const isAudioMasterEnabled = snapshot?.isAudioMasterEnabled !== false;
+  const isTvAudioEnabled = snapshot?.isTvAudioEnabled !== false;
+  const isTvAudioAllowed = isAudioMasterEnabled && isTvAudioEnabled;
   const hasSnapshot = Boolean(snapshot);
-  const isAudioReady = hasSnapshot && isAudioMasterEnabled && isTvAudioEnabled;
+  const isAudioReady = hasSnapshot && isTvAudioAllowed;
   const showAutoplayUnlockPrompt = isAudioReady && isAutoplayBlocked;
 
-  // Aturan 1: Otomatis ikut nonaktifkan suara saat saklar induk global dimatikan.
-  // Saat saklar induk aktif kembali, suara TETAP nonaktif sampai diaktifkan manual oleh operator.
-  useEffect(() => {
-    if (!isAudioMasterEnabled && isTvAudioEnabled) {
-      setIsTvAudioEnabled(false);
-    }
-  }, [isAudioMasterEnabled, isTvAudioEnabled, setIsTvAudioEnabled]);
-
-  // Efek aktivasi AudioManager saat status Suara TV aktif
+  // Efek aktivasi AudioManager sesuai izin audio dari snapshot server
   useEffect(() => {
     const manager = getAudioManager();
     manager.init();
     if (isAudioReady) {
       manager.setAudioEnabled(true);
       void manager.unlockAudio(false);
-    } else if (!isTvAudioEnabled || !isAudioMasterEnabled) {
+    } else if (hasSnapshot && !isTvAudioAllowed) {
       manager.setAudioEnabled(false);
     }
-  }, [isAudioReady, isTvAudioEnabled, isAudioMasterEnabled]);
+  }, [isAudioReady, hasSnapshot, isTvAudioAllowed]);
 
   // Membuka pembatasan autoplay browser pada interaksi pengguna di layar TV
   useEffect(() => {
@@ -520,16 +512,20 @@ export function PublicQueueDisplayClient() {
               </div>
             )}
 
-            {/* Indikator Visual Saklar Induk Global Nonaktif (§1.E) */}
-            {!isAudioMasterEnabled && (
+            {/* Indikator Visual Audio Layar Publik Nonaktif */}
+            {hasSnapshot && !isTvAudioAllowed && (
               <div
                 id="public-display-audio-master-disabled-badge"
                 role="status"
-                title="Suara panggilan antrean dibisukan secara terpusat oleh Meja Pendaftaran"
+                title={
+                  !isAudioMasterEnabled
+                    ? "Suara panggilan antrean dibisukan secara terpusat oleh Meja Pendaftaran"
+                    : "Audio 1 (Layar Publik) sedang dinonaktifkan oleh Meja Pendaftaran"
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold shadow-2xs animate-in fade-in duration-200"
               >
                 <VolumeX size={14} className="text-amber-600 shrink-0" />
-                <span>Audio Sentral Nonaktif</span>
+                <span>{!isAudioMasterEnabled ? "Audio Sentral Nonaktif" : "Audio Layar Nonaktif"}</span>
               </div>
             )}
 
@@ -580,16 +576,22 @@ export function PublicQueueDisplayClient() {
           aria-label="Kontrol Tampilan Layar Publik"
           className="fixed top-3 right-3 sm:top-4 sm:right-6 z-50 flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-200"
         >
-          {/* Indikator Audio Sentral Nonaktif (Mode Fullscreen/Collapsed §1.E) */}
-          {!isAudioMasterEnabled && (
+          {/* Indikator Audio Layar Publik Nonaktif (Mode Fullscreen/Collapsed) */}
+          {hasSnapshot && !isTvAudioAllowed && (
             <div
               id="public-display-audio-master-disabled-badge-collapsed"
               role="status"
-              title="Suara dibisukan terpusat oleh Meja Pendaftaran"
+              title={
+                !isAudioMasterEnabled
+                  ? "Suara dibisukan terpusat oleh Meja Pendaftaran"
+                  : "Audio 1 (Layar Publik) sedang dinonaktifkan oleh Meja Pendaftaran"
+              }
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300 bg-amber-50/95 text-amber-800 text-[11px] font-semibold shadow-sm backdrop-blur-xs animate-in fade-in duration-200"
             >
               <VolumeX size={12} className="text-amber-600 shrink-0" />
-              <span className="hidden sm:inline">Audio Sentral Nonaktif</span>
+              <span className="hidden sm:inline">
+                {!isAudioMasterEnabled ? "Audio Sentral Nonaktif" : "Audio Layar Nonaktif"}
+              </span>
             </div>
           )}
 

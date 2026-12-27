@@ -56,6 +56,7 @@ export interface QueueSynchronizationSnapshot {
   latestCall?: QueueCallSignal | null;
   recentCalls?: QueueCallSignal[];
   isAudioMasterEnabled?: boolean;
+  isTvAudioEnabled?: boolean;
 }
 
 /**

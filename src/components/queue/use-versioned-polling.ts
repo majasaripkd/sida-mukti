@@ -240,8 +240,11 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
           const currentAudioMaster = (dataRef.current as { isAudioMasterEnabled?: boolean } | null)?.isAudioMasterEnabled;
           const nextAudioMaster = (snapshot as { isAudioMasterEnabled?: boolean }).isAudioMasterEnabled;
           const isAudioMasterChanged = nextAudioMaster !== undefined && currentAudioMaster !== nextAudioMaster;
+          const currentTvAudio = (dataRef.current as { isTvAudioEnabled?: boolean } | null)?.isTvAudioEnabled;
+          const nextTvAudio = (snapshot as { isTvAudioEnabled?: boolean }).isTvAudioEnabled;
+          const isTvAudioChanged = nextTvAudio !== undefined && currentTvAudio !== nextTvAudio;
 
-          if (isVersionNewer || isAudioMasterChanged) {
+          if (isVersionNewer || isAudioMasterChanged || isTvAudioChanged) {
             appliedVersionRef.current = snapshot.version;
             setData(snapshot);
             dataRef.current = snapshot;

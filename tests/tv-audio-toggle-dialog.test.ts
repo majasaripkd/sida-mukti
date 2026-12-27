@@ -36,7 +36,7 @@ class MockStorage {
   }
 }
 
-test("Pemindahan Tombol Audio TV ('Aktifkan Suara' / 'Suara Aktif') ke Pop-up Konfigurasi Audio Test Suite", async (t) => {
+test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik) Test Suite", async (t) => {
   const origWindow = (globalThis as any).window;
 
   t.beforeEach(() => {
@@ -55,28 +55,15 @@ test("Pemindahan Tombol Audio TV ('Aktifkan Suara' / 'Suara Aktif') ke Pop-up Ko
     (globalThis as any).window = origWindow;
   });
 
-  await t.test("1. useTvAudio & setTvAudioEnabled — Persistensi dan sinkronisasi storage", () => {
+  await t.test("1. setTvAudioEnabled — Persistensi dan sinkronisasi storage untuk cache lokal Audio 1", () => {
     const win = (globalThis as any).window;
     assert.strictEqual(
       win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
       null,
-      "Storage awal harus null (default false)",
+      "Storage awal boleh kosong sebelum inisialisasi/sinkronisasi server",
     );
 
-    // Aktifkan Suara TV
-    setTvAudioEnabled(true);
-    assert.strictEqual(
-      win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
-      "true",
-      "sessionStorage harus terisi 'true' setelah diaktifkan",
-    );
-    assert.strictEqual(
-      win.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
-      "true",
-      "localStorage harus terisi 'true' untuk sinkronisasi antar-tab Layar Publik",
-    );
-
-    // Nonaktifkan Suara TV
+    // Nonaktifkan Audio 1 (Layar Publik)
     setTvAudioEnabled(false);
     assert.strictEqual(
       win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
@@ -88,141 +75,166 @@ test("Pemindahan Tombol Audio TV ('Aktifkan Suara' / 'Suara Aktif') ke Pop-up Ko
       "false",
       "localStorage harus terisi 'false'",
     );
+
+    // Aktifkan kembali Audio 1 (Layar Publik)
+    setTvAudioEnabled(true);
+    assert.strictEqual(
+      win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "sessionStorage harus terisi 'true' setelah diaktifkan",
+    );
+    assert.strictEqual(
+      win.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "localStorage harus terisi 'true' untuk sinkronisasi antar-tab",
+    );
   });
 
-  await t.test("2. AudioConfigDialog — Layout baru: Sakelar Audio 1 (Layar Publik) diletakkan tepat di bawah Aktifkan Suara", () => {
+  await t.test("2. AudioConfigDialog — Hanya menampilkan 2 saklar utama (tanpa '#audio-toggle-btn' / 'Aktifkan Suara')", () => {
     const dialogCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
       "utf-8"
     );
 
-    // 2.1 Verifikasi import useTvAudio
+    // 2.1 Saklar ketiga lama wajib sudah dihapus
+    assert.ok(
+      !dialogCode.includes('id="audio-toggle-btn"'),
+      "Saklar ketiga '#audio-toggle-btn' wajib telah dihapus dari AudioConfigDialog",
+    );
+    assert.ok(
+      !dialogCode.includes("Aktifkan Suara"),
+      "Label saklar ketiga 'Aktifkan Suara' tidak boleh lagi tampil di AudioConfigDialog",
+    );
+
+    // 2.2 Verifikasi kedua saklar utama tetap menggunakan role="switch"
     assert.ok(
       dialogCode.includes("useTvAudio"),
       "AudioConfigDialog wajib mengimpor dan menggunakan useTvAudio",
     );
-
-    // 2.2 Verifikasi tombol id 'public-display-audio-toggle' berada di dalam dialog
     assert.ok(
       dialogCode.includes('id="public-display-audio-toggle"'),
-      "Wajib memuat tombol dengan id 'public-display-audio-toggle' di dalam dialog",
+      "Wajib memuat tombol dengan id 'public-display-audio-toggle'",
     );
-
-    // 2.3 Verifikasi tombol menggunakan komponen toggle switch (role="switch") selaras
     assert.ok(
-      dialogCode.includes('id="public-display-audio-toggle"\n                type="button"\n                role="switch"'),
-      "Tombol wajib berupa sakelar switch toggle dengan role='switch'",
+      dialogCode.includes('id="public-display-audio-toggle"\n            type="button"\n            role="switch"'),
+      "Saklar Audio 1 wajib berupa role='switch'",
+    );
+    assert.ok(
+      dialogCode.includes('id="btn-desk-audio-toggle"'),
+      "Wajib memuat tombol dengan id 'btn-desk-audio-toggle'",
     );
 
-    // 2.4 Verifikasi urutan penempatan layout dalam JSX:
-    // Aktifkan Suara -> Audio 1 (Layar Publik) -> Audio 2 (Meja Pendaftaran)
-    const posMaster = dialogCode.indexOf(">Aktifkan Suara<");
+    // 2.3 Urutan: Audio 1 (Layar Publik) -> Audio 2 (Meja Pendaftaran)
     const posTvAudio = dialogCode.indexOf("Audio 1 (Layar Publik)\n");
     const posDeskAudio = dialogCode.indexOf("Audio 2 (Meja Pendaftaran)\n");
-
-    assert.ok(posMaster !== -1, "Wajib ada '>Aktifkan Suara<'");
     assert.ok(posTvAudio !== -1, "Wajib ada opsi 'Audio 1 (Layar Publik)'");
     assert.ok(posDeskAudio !== -1, "Wajib ada opsi 'Audio 2 (Meja Pendaftaran)'");
-
-    assert.ok(
-      posMaster < posTvAudio,
-      "Baris Audio 1 (Layar Publik) wajib diletakkan DI BAWAH baris opsi Aktifkan Suara",
-    );
     assert.ok(
       posTvAudio < posDeskAudio,
       "Baris Audio 1 (Layar Publik) wajib diletakkan DI ATAS baris Audio 2 (Meja Pendaftaran)",
     );
+
+    // 2.4 Kontrol Uji Suara menyebut speaker perangkat lokal ini
+    assert.ok(
+      dialogCode.includes("speaker perangkat lokal ini"),
+      "Keterangan Uji Suara wajib menjelaskan nada uji diputar pada speaker perangkat lokal ini",
+    );
   });
 
-  await t.test("3. AudioConfigDialog — Redaksi Panduan Operasional & Pengaturan Speaker telah diperbarui", () => {
+  await t.test("3. AudioConfigDialog — Panduan Operasional hanya menjelaskan 2 saklar", () => {
     const dialogCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
       "utf-8"
     );
 
-    // Verifikasi redaksi lama sudah TIDAK ada
     assert.ok(
       !dialogCode.includes("pada bilah atas Layar Publik"),
-      "Redaksi Poin 3 tidak boleh lagi mengarahkan ke 'pada bilah atas Layar Publik'",
+      "Redaksi tidak boleh mengarahkan ke 'pada bilah atas Layar Publik'",
     );
     assert.ok(
       !dialogCode.includes("di bilah atas Layar Publik"),
-      "Redaksi Poin 4 tidak boleh lagi merujuk ke 'di bilah atas Layar Publik'",
+      "Redaksi tidak boleh merujuk ke 'di bilah atas Layar Publik'",
     );
-
-    // Verifikasi redaksi baru merujuk ke halaman menu Operasional → Audio
     assert.ok(
       !dialogCode.includes("dialog Audio ini"),
-      "Panduan tidak boleh lagi merujuk ke 'dialog Audio ini'",
+      "Panduan tidak boleh merujuk ke 'dialog Audio ini'",
     );
     assert.ok(
       dialogCode.includes("Operasional → Audio"),
-      "Panduan wajib menjelaskan aktivasi melalui halaman Operasional → Audio",
+      "Panduan wajib menjelaskan aktivasi melalui menu Operasional → Audio",
     );
     assert.ok(
       dialogCode.includes("Audio 1 (Layar Publik)"),
-      "Panduan wajib menyebutkan baris opsi Audio 1 (Layar Publik)",
+      "Panduan wajib menyebutkan Audio 1 (Layar Publik)",
+    );
+    assert.ok(
+      dialogCode.includes("Audio 2 (Meja Pendaftaran)"),
+      "Panduan wajib menyebutkan Audio 2 (Meja Pendaftaran)",
     );
   });
 
-  await t.test("4. PublicQueueDisplayClient — Bilah atas Layar Publik bersih dari tombol audio lama", () => {
+  await t.test("4. PublicQueueDisplayClient — Mengikuti snapshot server, bukan localStorage TV lokal", () => {
     const publicDisplayCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/public-queue-display-client.tsx"),
       "utf-8"
     );
 
-    // Pastikan tombol audio lama tidak ada di Layar Publik
     assert.ok(
       !publicDisplayCode.includes('id="public-display-audio-toggle"'),
-      "Tombol id 'public-display-audio-toggle' tidak boleh ada di Layar Publik",
+      "Tombol audio tidak boleh ada di Layar Publik",
     );
     assert.ok(
       !publicDisplayCode.includes('id="public-display-audio-toggle-collapsed"'),
-      "Tombol id 'public-display-audio-toggle-collapsed' tidak boleh ada di bilah ciut Layar Publik",
+      "Tombol audio tidak boleh ada di bilah ciut Layar Publik",
     );
-
-    // Pastikan Layar Publik mengimpor useTvAudio untuk mendengarkan status audio terpusat
     assert.ok(
-      publicDisplayCode.includes("useTvAudio"),
-      "PublicQueueDisplayClient wajib menggunakan useTvAudio",
+      !publicDisplayCode.includes("useTvAudio"),
+      "PublicQueueDisplayClient tidak boleh bergantung pada localStorage/useTvAudio lokal",
+    );
+    assert.ok(
+      publicDisplayCode.includes("snapshot?.isTvAudioEnabled !== false"),
+      "PublicQueueDisplayClient wajib mengikuti snapshot?.isTvAudioEnabled dari server",
+    );
+    assert.ok(
+      publicDisplayCode.includes("snapshot?.isAudioMasterEnabled !== false"),
+      "PublicQueueDisplayClient wajib ikut memeriksa snapshot?.isAudioMasterEnabled dari server",
+    );
+    assert.ok(
+      publicDisplayCode.includes("public-display-autoplay-unlock-button"),
+      "Mekanisme tombol 'Izinkan Suara' wajib tetap dipertahankan",
     );
   });
 
-  await t.test("5. Aturan Independensi & Kepatuhan Saklar Master", () => {
+  await t.test("5. Independensi Audio 2 & Perlindungan isRemoteSync pada alur baru", () => {
     const win = (globalThis as any).window;
 
-    // Awal: Master aktif, aktifkan Audio Meja & Suara TV
-    setMasterAudioLocalState(true);
+    // Set kondisi: Audio 1 mati (false), Audio 2 aktif (true) — mode cadangan
+    setTvAudioEnabled(false);
     setDeskAudioEnabled(true);
-    setTvAudioEnabled(true);
-
+    assert.strictEqual(win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY), "false");
     assert.strictEqual(win.sessionStorage.getItem(DESK_AUDIO_STORAGE_KEY), "true");
-    assert.strictEqual(win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY), "true");
 
-    // ATURAN 1 (A): Matikan master -> kedua sub-kontrol wajib mati bersamaan
-    setMasterAudioLocalState(false);
+    // Remote sync master=false TIDAK boleh mematikan preferensi lokal Audio 1 / Audio 2 secara sepihak
+    setMasterAudioLocalState(false, { isRemoteSync: true });
     assert.strictEqual(
       win.sessionStorage.getItem(DESK_AUDIO_STORAGE_KEY),
-      "false",
-      "Audio Meja wajib otomatis mati saat saklar induk nonaktif",
+      "true",
+      "Remote sync master=false tidak boleh menghapus preferensi lokal Audio 2",
     );
+
+    // Mengaktifkan/mematikan Audio 2 tidak boleh mengubah Audio 1
+    setDeskAudioEnabled(false);
+    assert.strictEqual(win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY), "false");
+    setDeskAudioEnabled(true);
     assert.strictEqual(
       win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
       "false",
-      "Suara TV wajib otomatis nonaktif saat saklar induk nonaktif",
+      "Mengaktifkan Audio 2 tidak boleh menyalakan Audio 1",
     );
 
-    // ATURAN 1 (B): Aktifkan master kembali -> kedua sub-kontrol TETAP false (tidak aktif serentak)
+    // Kembalikan ke default aman
+    setDeskAudioEnabled(false);
+    setTvAudioEnabled(true);
     setMasterAudioLocalState(true);
-    assert.strictEqual(
-      win.sessionStorage.getItem(DESK_AUDIO_STORAGE_KEY),
-      "false",
-      "Audio Meja tetap false sampai diaktifkan manual oleh operator",
-    );
-    assert.strictEqual(
-      win.sessionStorage.getItem(TV_AUDIO_STORAGE_KEY),
-      "false",
-      "Suara TV tetap false sampai diaktifkan manual oleh operator",
-    );
   });
 });

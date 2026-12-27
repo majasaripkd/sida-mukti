@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 
-import { getGlobalAudioMasterState, setGlobalAudioMasterState } from "@/server/queue";
+import {
+  getGlobalAudioMasterState,
+  getGlobalTvAudioState,
+  setGlobalAudioMasterState,
+  setGlobalTvAudioState,
+} from "@/server/queue";
 import { requireAuthenticatedModule } from "../../_authorization";
 
 export const dynamic = "force-dynamic";
@@ -14,12 +19,16 @@ export async function GET() {
     return authorization;
   }
 
-  const enabled = await getGlobalAudioMasterState();
+  const [enabled, isTvAudioEnabled] = await Promise.all([
+    getGlobalAudioMasterState(),
+    getGlobalTvAudioState(),
+  ]);
 
   return NextResponse.json(
     {
       enabled,
       isAudioMasterEnabled: enabled,
+      isTvAudioEnabled,
     },
     {
       headers: { "Cache-Control": "no-store, max-age=0" },
@@ -34,9 +43,9 @@ export async function POST(request: Request) {
     return authorization;
   }
 
-  let body: Record<string, unknown>;
+  let rawBody: unknown;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    rawBody = await request.json();
   } catch {
     return NextResponse.json(
       { error: "Format request body tidak valid" },
@@ -44,27 +53,90 @@ export async function POST(request: Request) {
     );
   }
 
-  const candidate =
-    typeof body?.enabled === "boolean"
-      ? body.enabled
-      : typeof body?.isAudioMasterEnabled === "boolean"
-        ? body.isAudioMasterEnabled
-        : null;
-
-  if (candidate === null) {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return NextResponse.json(
-      { error: "Parameter 'enabled' atau 'isAudioMasterEnabled' wajib berupa boolean" },
+      { error: "Format request body wajib berupa objek JSON" },
       { status: 400 },
     );
   }
 
-  const result = await setGlobalAudioMasterState(candidate);
+  const body = rawBody as Record<string, unknown>;
+  const hasEnabled = Object.prototype.hasOwnProperty.call(body, "enabled") && body.enabled !== undefined;
+  const hasMaster =
+    Object.prototype.hasOwnProperty.call(body, "isAudioMasterEnabled") &&
+    body.isAudioMasterEnabled !== undefined;
+  const hasTv =
+    Object.prototype.hasOwnProperty.call(body, "isTvAudioEnabled") &&
+    body.isTvAudioEnabled !== undefined;
+
+  if (hasEnabled && typeof body.enabled !== "boolean") {
+    return NextResponse.json(
+      { error: "Parameter 'enabled' wajib berupa boolean" },
+      { status: 400 },
+    );
+  }
+
+  if (hasMaster && typeof body.isAudioMasterEnabled !== "boolean") {
+    return NextResponse.json(
+      { error: "Parameter 'isAudioMasterEnabled' wajib berupa boolean" },
+      { status: 400 },
+    );
+  }
+
+  if (hasTv && typeof body.isTvAudioEnabled !== "boolean") {
+    return NextResponse.json(
+      { error: "Parameter 'isTvAudioEnabled' wajib berupa boolean" },
+      { status: 400 },
+    );
+  }
+
+  if (
+    hasEnabled &&
+    hasMaster &&
+    body.enabled !== body.isAudioMasterEnabled
+  ) {
+    return NextResponse.json(
+      { error: "Parameter 'enabled' dan 'isAudioMasterEnabled' tidak konsisten" },
+      { status: 400 },
+    );
+  }
+
+  const masterCandidate = hasEnabled
+    ? (body.enabled as boolean)
+    : hasMaster
+      ? (body.isAudioMasterEnabled as boolean)
+      : null;
+  const tvCandidate = hasTv ? (body.isTvAudioEnabled as boolean) : null;
+
+  if (masterCandidate === null && tvCandidate === null) {
+    return NextResponse.json(
+      {
+        error:
+          "Minimal satu parameter ('enabled', 'isAudioMasterEnabled', atau 'isTvAudioEnabled') wajib berupa boolean",
+      },
+      { status: 400 },
+    );
+  }
+
+  if (masterCandidate !== null) {
+    await setGlobalAudioMasterState(masterCandidate);
+  }
+
+  if (tvCandidate !== null) {
+    await setGlobalTvAudioState(tvCandidate);
+  }
+
+  const [resultMaster, resultTv] = await Promise.all([
+    getGlobalAudioMasterState(),
+    getGlobalTvAudioState(),
+  ]);
 
   return NextResponse.json(
     {
       success: true,
-      enabled: result,
-      isAudioMasterEnabled: result,
+      enabled: resultMaster,
+      isAudioMasterEnabled: resultMaster,
+      isTvAudioEnabled: resultTv,
     },
     {
       headers: { "Cache-Control": "no-store, max-age=0" },

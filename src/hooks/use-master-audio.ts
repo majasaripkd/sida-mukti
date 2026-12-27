@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { setDeskAudioEnabled } from '@/hooks/use-desk-audio';
 import { setTvAudioEnabled } from '@/hooks/use-tv-audio';
 import { getAudioManager } from '@/lib/audio-manager';
@@ -60,14 +60,13 @@ if (typeof window !== 'undefined') {
     if (e.key === MASTER_AUDIO_STORAGE_KEY && e.newValue !== null) {
       const next = e.newValue === 'true';
       cachedMasterState = next;
+      isInitialized = true;
       if (!next) {
-        setDeskAudioEnabled(false);
-        setTvAudioEnabled(false);
-      }
-      try {
-        getAudioManager().setAudioEnabled(next);
-      } catch {
-        // Abaikan jika audioManager belum siap
+        try {
+          getAudioManager().setAudioEnabled(false);
+        } catch {
+          // Abaikan jika audioManager belum siap
+        }
       }
       emitMasterChange();
     }
@@ -79,11 +78,12 @@ if (typeof window !== 'undefined') {
  * ke seluruh subscriber dan tab peramban.
  *
  * Parameter `options.isRemoteSync` digunakan saat update dipicu oleh background sync
- * (polling atau snapshot) agar respon tertunda/usang tidak menimpa aksi toggle pengguna.
+ * (polling atau snapshot) agar respon tertunda/usang tidak menimpa aksi toggle pengguna
+ * dan tidak mematikan preferensi lokal Audio 1 / Audio 2 secara sepihak pada alur baru.
  */
 export function setMasterAudioLocalState(
   enabled: boolean,
-  options?: { isRemoteSync?: boolean }
+  options?: { isRemoteSync?: boolean; skipChildReset?: boolean }
 ): void {
   if (options?.isRemoteSync) {
     // Abaikan sinkronisasi latar belakang jika ada mutasi pengguna yang sedang berlangsung
@@ -94,14 +94,23 @@ export function setMasterAudioLocalState(
   }
 
   cachedMasterState = enabled;
-  if (!enabled) {
+  isInitialized = true;
+  if (!enabled && !options?.isRemoteSync && !options?.skipChildReset) {
     setDeskAudioEnabled(false);
     setTvAudioEnabled(false);
   }
-  try {
-    getAudioManager().setAudioEnabled(enabled);
-  } catch {
-    // Abaikan jika audioManager belum siap
+  if (!enabled) {
+    try {
+      getAudioManager().setAudioEnabled(false);
+    } catch {
+      // Abaikan jika audioManager belum siap
+    }
+  } else if (!options?.isRemoteSync) {
+    try {
+      getAudioManager().setAudioEnabled(true);
+    } catch {
+      // Abaikan jika audioManager belum siap
+    }
   }
   try {
     if (typeof window !== 'undefined') {
@@ -113,6 +122,66 @@ export function setMasterAudioLocalState(
   emitMasterChange();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(MASTER_AUDIO_EVENT, { detail: enabled }));
+  }
+}
+
+/**
+ * Helper aman untuk memastikan state legacy "global-audio-master" bernilai true
+ * saat Audio 2 (Meja Pendaftaran) diaktifkan pada kondisi legacy (master masih false),
+ * TANPA mengubah "global-tv-audio" (sehingga Layar Publik / TV tetap hening bila Audio 1 nonaktif).
+ */
+export async function ensureMasterAudioEnabledForDesk(): Promise<boolean> {
+  if (getMasterAudioSnapshot()) {
+    return true;
+  }
+  if (isMutatingGlobal) {
+    return false;
+  }
+
+  isMutatingGlobal = true;
+  lastMutationTime = Date.now();
+
+  if (activeRefreshController) {
+    activeRefreshController.abort();
+    activeRefreshController = null;
+  }
+
+  const previousState = getMasterAudioSnapshot();
+  setMasterAudioLocalState(true, { skipChildReset: true });
+
+  try {
+    const response = await fetch('/api/queue/audio-master-switch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        enabled: true,
+        isAudioMasterEnabled: true,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error('Gagal mengaktifkan izin audio master.');
+    }
+
+    const data = await response.json();
+    const confirmed =
+      typeof data?.isAudioMasterEnabled === 'boolean'
+        ? data.isAudioMasterEnabled
+        : typeof data?.enabled === 'boolean'
+          ? data.enabled
+          : true;
+    setMasterAudioLocalState(confirmed, { skipChildReset: true });
+    lastMutationTime = Date.now();
+    return confirmed;
+  } catch {
+    setMasterAudioLocalState(previousState, { skipChildReset: true });
+    lastMutationTime = Date.now();
+    return false;
+  } finally {
+    isMutatingGlobal = false;
   }
 }
 
@@ -191,19 +260,13 @@ export function useMasterAudio() {
     setMasterError(null);
     setIsUpdatingMaster(true);
 
-    // Aturan 1: Jika saklar induk dimatikan, otomatis matikan Audio Meja & Suara TV
-    if (!nextState) {
-      setDeskAudioEnabled(false);
-      setTvAudioEnabled(false);
-    }
-    // Catatan: Jika nextState === true, TIDAK mengaktifkan Audio Meja / Suara TV secara otomatis
-
     try {
       const response = await fetch('/api/queue/audio-master-switch', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
+        credentials: 'same-origin',
         body: JSON.stringify({
           enabled: nextState,
           isAudioMasterEnabled: nextState,
@@ -226,10 +289,6 @@ export function useMasterAudio() {
     } catch {
       // Revert jika request gagal
       setMasterAudioLocalState(previousState);
-      if (!previousState) {
-        setDeskAudioEnabled(false);
-        setTvAudioEnabled(false);
-      }
       setMasterError('Gagal mengubah saklar audio master. Periksa koneksi ke server.');
       lastMutationTime = Date.now();
     } finally {
@@ -241,6 +300,7 @@ export function useMasterAudio() {
   return {
     isMasterAudioEnabled,
     toggleMasterAudio,
+    ensureMasterAudioEnabledForDesk,
     isUpdatingMaster,
     masterError,
     refreshMasterAudio,

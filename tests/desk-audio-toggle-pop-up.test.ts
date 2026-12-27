@@ -69,7 +69,7 @@ test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite"
     );
   });
 
-  await t.test("2. AudioConfigDialog — Memuat kontrol 'Audio 2 (Meja Pendaftaran)' dengan switch toggle selaras", () => {
+  await t.test("2. AudioConfigDialog — Memuat tepat 2 saklar utama (tanpa saklar ketiga 'Aktifkan Suara')", () => {
     const dialogCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
       "utf-8"
@@ -81,17 +81,25 @@ test("Pemindahan Kontrol Audio Meja ke Pop-up Card Konfigurasi Audio Test Suite"
       "Pop-up card wajib memuat judul 'Audio'",
     );
 
-    // Verifikasi kontrol 'Aktifkan Suara' tetap ada
+    // Verifikasi saklar ketiga lama 'Aktifkan Suara' / '#audio-toggle-btn' sudah dihapus
     assert.ok(
-      dialogCode.includes("Aktifkan Suara"),
-      "Kontrol Aktifkan Suara harus tetap ada",
+      !dialogCode.includes('id="audio-toggle-btn"'),
+      "Saklar ketiga '#audio-toggle-btn' wajib telah dihapus",
     );
     assert.ok(
-      dialogCode.includes('id="audio-toggle-btn"'),
-      "Wajib memuat toggle id 'audio-toggle-btn'",
+      !dialogCode.includes("Aktifkan Suara"),
+      "Teks saklar ketiga 'Aktifkan Suara' tidak boleh lagi tampil",
     );
 
-    // Verifikasi kontrol 'Audio 2 (Meja Pendaftaran)' ada di dalam pop-up card
+    // Verifikasi kedua kontrol utama (Audio 1 & Audio 2) ada di dalam pop-up card
+    assert.ok(
+      dialogCode.includes("Audio 1 (Layar Publik)"),
+      "Kontrol 'Audio 1 (Layar Publik)' wajib berada di dalam pop-up card",
+    );
+    assert.ok(
+      dialogCode.includes('id="public-display-audio-toggle"'),
+      "Wajib memuat tombol toggle dengan id 'public-display-audio-toggle'",
+    );
     assert.ok(
       dialogCode.includes("Audio 2 (Meja Pendaftaran)"),
       "Kontrol 'Audio 2 (Meja Pendaftaran)' wajib berada di dalam pop-up card",

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -16,11 +16,13 @@ import {
 import type { KlusterOperationalSummary, KlusterRwSummaryItem } from "@/types/queue";
 import { CountUpNumber } from "@/components/ui/count-up-number";
 import { revealStyle, skeletonStaggerStyle } from "@/components/ui/stagger";
+import { useDeskAudio } from "@/hooks/use-desk-audio";
 
 export interface PendaftaranOperationalCardsProps {
   kluster2Operational?: KlusterOperationalSummary;
   kluster3Operational?: KlusterOperationalSummary;
   isAudioMasterEnabled?: boolean;
+  isTvAudioEnabled?: boolean;
   isLoading?: boolean;
 }
 
@@ -102,8 +104,46 @@ export function PendaftaranOperationalCards({
   kluster2Operational,
   kluster3Operational,
   isAudioMasterEnabled,
+  isTvAudioEnabled,
   isLoading = false,
 }: Readonly<PendaftaranOperationalCardsProps>) {
+  const [mounted, setMounted] = useState(false);
+  const [deskAudioEnabled] = useDeskAudio();
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const localDeskAudio = mounted ? deskAudioEnabled : false;
+  const hasTvAudioProp = typeof isTvAudioEnabled === "boolean";
+  let effectiveAudioStatus: boolean | undefined;
+  if (isAudioMasterEnabled === false) {
+    effectiveAudioStatus = false;
+  } else if (hasTvAudioProp) {
+    effectiveAudioStatus = isTvAudioEnabled || localDeskAudio;
+  } else if (typeof isAudioMasterEnabled === "boolean") {
+    // Fallback kompatibilitas bila prop isTvAudioEnabled belum dikirim
+    effectiveAudioStatus = isAudioMasterEnabled;
+  } else {
+    effectiveAudioStatus = undefined;
+  }
+
+  let audioStatusDescription = "Menunggu sinkronisasi status audio";
+  if (isAudioMasterEnabled === false) {
+    audioStatusDescription = "Panggilan suara sedang dinonaktifkan";
+  } else if (hasTvAudioProp) {
+    if (isTvAudioEnabled && localDeskAudio) {
+      audioStatusDescription = "Audio 1 (Layar Publik) & Audio 2 (Meja) aktif";
+    } else if (isTvAudioEnabled) {
+      audioStatusDescription = "Audio 1 (Layar Publik) aktif";
+    } else if (localDeskAudio) {
+      audioStatusDescription = "Audio 2 (Meja Pendaftaran) aktif lokal";
+    } else {
+      audioStatusDescription = "Audio 1 & Audio 2 sedang nonaktif";
+    }
+  } else if (isAudioMasterEnabled === true) {
+    audioStatusDescription = "Panggilan suara aktif untuk antrean";
+  }
   const k2Dist = kluster2Operational?.distribusiStatus;
   const k3Dist = kluster3Operational?.distribusiStatus;
 
@@ -441,7 +481,7 @@ export function PendaftaranOperationalCards({
         <div>
           <div className="mb-4 flex items-center gap-2.5 border-b border-border/60 pb-3.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
-              {isAudioMasterEnabled === false ? (
+              {effectiveAudioStatus === false ? (
                 <VolumeX className="h-5 w-5 stroke-[1.75]" aria-hidden="true" />
               ) : (
                 <Volume2 className="h-5 w-5 stroke-[1.75]" aria-hidden="true" />
@@ -452,30 +492,26 @@ export function PendaftaranOperationalCards({
                 Status Audio &amp; Pintasan Operasional
               </h3>
               <p className="text-xs text-muted-foreground">
-                Status audio panggilan master dan akses cepat menu perangkat
+                Status aktif Audio 1 &amp; Audio 2 serta akses cepat menu perangkat
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
             <div className="flex items-center gap-2.5">
-              {isAudioMasterEnabled === true ? (
+              {effectiveAudioStatus === true ? (
                 <Volume2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 stroke-[1.75]" aria-hidden="true" />
-              ) : isAudioMasterEnabled === false ? (
+              ) : effectiveAudioStatus === false ? (
                 <VolumeX className="h-5 w-5 text-rose-600 dark:text-rose-400 stroke-[1.75]" aria-hidden="true" />
               ) : (
                 <Volume2 className="h-5 w-5 text-muted-foreground stroke-[1.75]" aria-hidden="true" />
               )}
               <div>
                 <p className="text-xs font-bold text-foreground sm:text-sm">
-                  Audio Panggilan Master
+                  Audio Panggilan Antrean
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {isAudioMasterEnabled === true
-                    ? "Panggilan suara aktif untuk antrean"
-                    : isAudioMasterEnabled === false
-                      ? "Panggilan suara sedang dinonaktifkan"
-                      : "Menunggu sinkronisasi status audio"}
+                  {audioStatusDescription}
                 </p>
               </div>
             </div>
@@ -483,16 +519,16 @@ export function PendaftaranOperationalCards({
             <span
               id="badge-audio-master-status"
               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
-                isAudioMasterEnabled === true
+                effectiveAudioStatus === true
                   ? "bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
-                  : isAudioMasterEnabled === false
+                  : effectiveAudioStatus === false
                     ? "bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800"
                     : "bg-muted text-muted-foreground border border-border"
               }`}
             >
-              {isAudioMasterEnabled === true
+              {effectiveAudioStatus === true
                 ? "Aktif"
-                : isAudioMasterEnabled === false
+                : effectiveAudioStatus === false
                   ? "Nonaktif"
                   : "Memuat"}
             </span>

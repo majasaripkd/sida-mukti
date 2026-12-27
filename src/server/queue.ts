@@ -65,6 +65,7 @@ import {
 
 const SYNCHRONIZATION_STATE_ID = "operational-queue";
 export const GLOBAL_AUDIO_MASTER_STATE_ID = "global-audio-master";
+export const GLOBAL_TV_AUDIO_STATE_ID = "global-tv-audio";
 const JAKARTA_TIME_ZONE = "Asia/Jakarta";
 const MAX_TRANSACTION_RETRIES = 3;
 
@@ -484,13 +485,17 @@ export async function getQueueSynchronizationSnapshotInTransaction(
   const operationalDate = getOperationalDate();
   await ensureOperationalDay(tx, operationalDate);
 
-  const [state, audioMasterState, queues] = await Promise.all([
+  const [state, audioMasterState, tvAudioState, queues] = await Promise.all([
     tx.status_sinkronisasi_antrean.findUnique({
       where: { id: SYNCHRONIZATION_STATE_ID },
       select: { versi: true },
     }),
     tx.status_sinkronisasi_antrean.findUnique({
       where: { id: GLOBAL_AUDIO_MASTER_STATE_ID },
+      select: { versi: true },
+    }),
+    tx.status_sinkronisasi_antrean.findUnique({
+      where: { id: GLOBAL_TV_AUDIO_STATE_ID },
       select: { versi: true },
     }),
     tx.antrean.findMany({
@@ -560,6 +565,7 @@ export async function getQueueSynchronizationSnapshotInTransaction(
     generatedAt: new Date().toISOString(),
     version: state?.versi.toString() ?? "0",
     isAudioMasterEnabled: audioMasterState ? audioMasterState.versi !== BigInt(0) : true,
+    isTvAudioEnabled: tvAudioState ? tvAudioState.versi !== BigInt(0) : true,
   };
 }
 
@@ -595,6 +601,74 @@ export async function setGlobalAudioMasterState(enabled: boolean): Promise<boole
       versi,
     },
   });
+  return enabled;
+}
+
+/**
+ * Mengambil status global Audio 1 (Layar Publik / TV ruang tunggu).
+ * Default true jika record belum ada di database.
+ */
+export async function getGlobalTvAudioState(tx?: QueueTransaction): Promise<boolean> {
+  const client = tx ?? prisma;
+  const state = await client.status_sinkronisasi_antrean.findUnique({
+    where: { id: GLOBAL_TV_AUDIO_STATE_ID },
+    select: { versi: true },
+  });
+  if (!state) {
+    return true;
+  }
+  return state.versi !== BigInt(0);
+}
+
+/**
+ * Mengatur status global Audio 1 (Layar Publik / TV ruang tunggu).
+ * versi: 1n = Aktif, 0n = Nonaktif.
+ *
+ * Penanganan state legacy "global-audio-master":
+ * - Saat mengaktifkan Audio 1 (true), sekaligus memastikan "global-audio-master" bernilai 1n (true)
+ *   agar sistem tidak terkunci permanen oleh state lama yang sempat false.
+ * - Saat menonaktifkan Audio 1 (false), hanya mengubah "global-tv-audio" menjadi 0n dan TIDAK
+ *   mematikan "global-audio-master", agar Audio 2 (Meja Pendaftaran) di laptop tetap dapat digunakan.
+ */
+export async function setGlobalTvAudioState(enabled: boolean): Promise<boolean> {
+  const versi = enabled ? BigInt(1) : BigInt(0);
+
+  if (enabled) {
+    await prisma.$transaction([
+      prisma.status_sinkronisasi_antrean.upsert({
+        where: { id: GLOBAL_TV_AUDIO_STATE_ID },
+        create: {
+          id: GLOBAL_TV_AUDIO_STATE_ID,
+          versi,
+        },
+        update: {
+          versi,
+        },
+      }),
+      prisma.status_sinkronisasi_antrean.upsert({
+        where: { id: GLOBAL_AUDIO_MASTER_STATE_ID },
+        create: {
+          id: GLOBAL_AUDIO_MASTER_STATE_ID,
+          versi: BigInt(1),
+        },
+        update: {
+          versi: BigInt(1),
+        },
+      }),
+    ]);
+  } else {
+    await prisma.status_sinkronisasi_antrean.upsert({
+      where: { id: GLOBAL_TV_AUDIO_STATE_ID },
+      create: {
+        id: GLOBAL_TV_AUDIO_STATE_ID,
+        versi,
+      },
+      update: {
+        versi,
+      },
+    });
+  }
+
   return enabled;
 }
 

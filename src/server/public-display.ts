@@ -537,7 +537,7 @@ export async function getPublicDisplayQueueSnapshot(input: {
     }
 
     // Mengambil snapshot antrean dan sinyal panggilan terbaru dalam satu transaksi
-    // baca RepeatableRead agar version, isAudioMasterEnabled, dan recentCalls selalu konsisten satu versi
+    // baca RepeatableRead agar version, isAudioMasterEnabled, isTvAudioEnabled, dan recentCalls selalu konsisten satu versi
     const categories = getCategoriesForScope(candidate.scope);
     const operationalDate = getOperationalDate();
 
@@ -577,13 +577,16 @@ export async function getPublicDisplayQueueSnapshot(input: {
 
     const { snapshot, recentCalls } = readResult!;
     const isAudioMasterEnabled = snapshot.isAudioMasterEnabled !== false;
+    const isTvAudioEnabled = snapshot.isTvAudioEnabled !== false;
+    const isTvAudioAllowed = isAudioMasterEnabled && isTvAudioEnabled;
     const latestCall = recentCalls[0] ?? null;
 
     return {
       ...snapshot,
       isAudioMasterEnabled,
-      latestCall: isAudioMasterEnabled ? latestCall : null,
-      recentCalls: isAudioMasterEnabled ? recentCalls : [],
+      isTvAudioEnabled,
+      latestCall: isTvAudioAllowed ? latestCall : null,
+      recentCalls: isTvAudioAllowed ? recentCalls : [],
     };
   }
 
@@ -643,13 +646,16 @@ export async function getPublicDisplayQueueSnapshot(input: {
       ]);
 
       const isAudioMasterEnabled = snapshot.isAudioMasterEnabled !== false;
+      const isTvAudioEnabled = snapshot.isTvAudioEnabled !== false;
+      const isTvAudioAllowed = isAudioMasterEnabled && isTvAudioEnabled;
       const latestCall = recentCalls[0] ?? null;
 
       return {
         ...snapshot,
         isAudioMasterEnabled,
-        latestCall: isAudioMasterEnabled ? latestCall : null,
-        recentCalls: isAudioMasterEnabled ? recentCalls : [],
+        isTvAudioEnabled,
+        latestCall: isTvAudioAllowed ? latestCall : null,
+        recentCalls: isTvAudioAllowed ? recentCalls : [],
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000, maxWait: 15000 }

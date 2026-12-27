@@ -7,9 +7,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   setMasterAudioLocalState,
+  ensureMasterAudioEnabledForDesk,
   useMasterAudio,
   MASTER_AUDIO_STORAGE_KEY,
 } from "../src/hooks/use-master-audio";
+import {
+  setTvAudioEnabled,
+  useTvAudio,
+  TV_AUDIO_STORAGE_KEY,
+} from "../src/hooks/use-tv-audio";
 
 class MockStorage {
   private store: Record<string, string> = {};
@@ -38,6 +44,16 @@ function captureHook(): ReturnType<typeof useMasterAudio> {
     return null;
   }
   renderToStaticMarkup(React.createElement(TestHookComponent));
+  return captured!;
+}
+
+function captureTvHook(): ReturnType<typeof useTvAudio> {
+  let captured: ReturnType<typeof useTvAudio> | null = null;
+  function TestTvHookComponent() {
+    captured = useTvAudio();
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(TestTvHookComponent));
   return captured!;
 }
 
@@ -240,6 +256,160 @@ test("Master Audio Toggle Anti-Bounce & Race Condition Protection Test Suite", a
       (globalThis as any).window.localStorage.getItem(MASTER_AUDIO_STORAGE_KEY),
       "false",
       "Tetap false setelah mutasi selesai",
+    );
+  });
+
+  await t.test("5. Audio 1 (useTvAudio) Anti-Bounce, Abort GET usang, dan Settling Guard", async () => {
+    setTvAudioEnabled(false);
+
+    let getAborted = false;
+    let postBody: Record<string, unknown> | null = null;
+    (globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        postBody = JSON.parse(String(init.body ?? "{}"));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            enabled: true,
+            isAudioMasterEnabled: true,
+            isTvAudioEnabled: true,
+          }),
+        };
+      }
+      if (init?.signal) {
+        init.signal.addEventListener("abort", () => {
+          getAborted = true;
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (init?.signal?.aborted) {
+        throw new Error("Aborted");
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          enabled: true,
+          isAudioMasterEnabled: true,
+          isTvAudioEnabled: false,
+        }),
+      };
+    };
+
+    const tvHook = captureTvHook();
+    const refreshPromise = tvHook.refreshTvAudio();
+    const togglePromise = tvHook.toggleTvAudio(true);
+
+    // Optimistic UI langsung menjadi true
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "Optimistic UI Audio 1 wajib langsung true",
+    );
+
+    // Stale remote sync tidak boleh memantulkan kembali ke false
+    setTvAudioEnabled(false, { isRemoteSync: true });
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "Audio 1 tidak boleh memantul kembali ke false selama mutasi",
+    );
+
+    const result = await togglePromise;
+    await refreshPromise;
+
+    assert.strictEqual(getAborted, true, "GET refreshTvAudio usang wajib dibatalkan saat toggle Audio 1");
+    assert.deepStrictEqual(postBody, { isTvAudioEnabled: true });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.isTvAudioEnabled, true);
+    assert.strictEqual(result.isAudioMasterEnabled, true);
+
+    // Settling window setelah POST selesai
+    setTvAudioEnabled(false, { isRemoteSync: true });
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "Audio 1 tetap true selama jendela settling 2500ms",
+    );
+  });
+
+  await t.test("6. Audio 1 (useTvAudio) rollback otomatis saat request POST gagal", async () => {
+    setTvAudioEnabled(true);
+
+    (globalThis as any).fetch = async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: "Server error" }),
+    });
+
+    const tvHook = captureTvHook();
+    const result = await tvHook.toggleTvAudio(false);
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.isTvAudioEnabled, true);
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "State Audio 1 wajib rollback ke true ketika POST gagal",
+    );
+  });
+
+  await t.test("7. ensureMasterAudioEnabledForDesk hanya mengaktifkan master tanpa mengubah Audio 1 (TV)", async () => {
+    setMasterAudioLocalState(false, { skipChildReset: true });
+    setTvAudioEnabled(false);
+
+    let capturedBody: Record<string, unknown> | null = null;
+    (globalThis as any).fetch = async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          enabled: true,
+          isAudioMasterEnabled: true,
+          isTvAudioEnabled: false,
+        }),
+      };
+    };
+
+    const ok = await ensureMasterAudioEnabledForDesk();
+    assert.strictEqual(ok, true);
+    assert.deepStrictEqual(capturedBody, { enabled: true, isAudioMasterEnabled: true });
+    assert.strictEqual(
+      Object.prototype.hasOwnProperty.call(capturedBody, "isTvAudioEnabled"),
+      false,
+      "Helper tidak boleh mengirimkan field isTvAudioEnabled ke server",
+    );
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(MASTER_AUDIO_STORAGE_KEY),
+      "true",
+    );
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "false",
+      "Audio 1 (TV) wajib tetap false saat helper master untuk Audio 2 dipanggil",
+    );
+
+    // Uji rollback saat gagal tidak menyentuh Audio 1
+    setMasterAudioLocalState(false, { skipChildReset: true });
+    setTvAudioEnabled(true);
+    (globalThis as any).fetch = async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    });
+
+    const failedOk = await ensureMasterAudioEnabledForDesk();
+    assert.strictEqual(failedOk, false);
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(MASTER_AUDIO_STORAGE_KEY),
+      "false",
+    );
+    assert.strictEqual(
+      (globalThis as any).window.localStorage.getItem(TV_AUDIO_STORAGE_KEY),
+      "true",
+      "Rollback ensureMasterAudioEnabledForDesk tidak boleh mematikan Audio 1",
     );
   });
 });

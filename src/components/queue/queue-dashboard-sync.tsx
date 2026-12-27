@@ -12,6 +12,7 @@ import { PendaftaranOperationalCards } from "@/components/pendaftaran/pendaftara
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
+import { setTvAudioEnabled } from "@/hooks/use-tv-audio";
 import { useVersionedPolling } from "./use-versioned-polling";
 import { usePendaftaranSync } from "@/components/pendaftaran/pendaftaran-sync-provider";
 import { fetchClient } from "@/lib/fetch-client";
@@ -52,6 +53,12 @@ export function QueueDashboardSync() {
       setMasterAudioLocalState(data.isAudioMasterEnabled, { isRemoteSync: true });
     }
   }, [contextPolling, data?.isAudioMasterEnabled]);
+
+  useEffect(() => {
+    if (!contextPolling && typeof data?.isTvAudioEnabled === "boolean") {
+      setTvAudioEnabled(data.isTvAudioEnabled, { isRemoteSync: true });
+    }
+  }, [contextPolling, data?.isTvAudioEnabled]);
 
   const isAudioMasterAllowed = data?.isAudioMasterEnabled !== false;
   const isFallbackAudioReady =
@@ -107,6 +114,7 @@ export function QueueDashboardSync() {
           kluster2Operational={data?.kluster2Operational}
           kluster3Operational={data?.kluster3Operational}
           isAudioMasterEnabled={data?.isAudioMasterEnabled}
+          isTvAudioEnabled={data?.isTvAudioEnabled}
           isLoading={!data && isLoading}
         />
       </div>

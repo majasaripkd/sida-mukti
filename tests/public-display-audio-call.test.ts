@@ -1515,4 +1515,225 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
       dom.window.close();
     }
   });
+
+  await t.test("13. Audio 1 (global-tv-audio): Persistensi DB, API Validation, Proteksi Ganda Backend, dan Legacy Master State", async () => {
+    const { default: prisma } = await import("../src/lib/prisma");
+    const {
+      GLOBAL_AUDIO_MASTER_STATE_ID,
+      GLOBAL_TV_AUDIO_STATE_ID,
+      getGlobalAudioMasterState,
+      getGlobalTvAudioState,
+      setGlobalAudioMasterState,
+      setGlobalTvAudioState,
+      getOperationalDate,
+      advanceSynchronizationVersion,
+      getQueueDashboardSynchronizationSnapshot,
+    } = await import("../src/server/queue");
+    const { createPublicDisplayPairing, getPublicDisplayQueueSnapshot } =
+      await import("../src/server/public-display");
+    const { GET, POST } = await import("../src/app/api/queue/audio-master-switch/route");
+    const {
+      kategori_pelayanan_skrining,
+      jenis_event_antrean,
+      jenis_kelamin,
+      status_antrean,
+      status_keluarga,
+      status_pernikahan,
+    } = await import("@prisma/client");
+
+    const opDate = getOperationalDate();
+    const testNik = `999902${Date.now().toString().slice(-10)}`;
+    const createdPairingIds: string[] = [];
+    let createdWargaId: number | null = null;
+    let createdAntreanId: string | null = null;
+    let createdRegId: number | null = null;
+
+    try {
+      // 1. Default global-tv-audio adalah true jika record belum ada di DB
+      await prisma.status_sinkronisasi_antrean.deleteMany({
+        where: { id: { in: [GLOBAL_TV_AUDIO_STATE_ID, GLOBAL_AUDIO_MASTER_STATE_ID] } },
+      });
+      assert.strictEqual(await getGlobalTvAudioState(), true, "Default global-tv-audio harus true");
+      assert.strictEqual(await getGlobalAudioMasterState(), true, "Default global-audio-master harus true");
+
+      // 2. Matikan Audio 1 -> hanya global-tv-audio = 0n, global-audio-master tetap true
+      await setGlobalAudioMasterState(true);
+      await setGlobalTvAudioState(false);
+
+      const tvRecordOff = await prisma.status_sinkronisasi_antrean.findUnique({
+        where: { id: GLOBAL_TV_AUDIO_STATE_ID },
+      });
+      assert.strictEqual(tvRecordOff?.versi, BigInt(0), "Kolom versi global-tv-audio harus 0n saat nonaktif");
+      assert.strictEqual(await getGlobalAudioMasterState(), true, "Mematikan Audio 1 tidak boleh mematikan global-audio-master");
+
+      // 3. Simulasi legacy state: master=false, tv=false -> aktifkan Audio 1 via API -> keduanya jadi true
+      await setGlobalAudioMasterState(false);
+      const resTurnOnTv = await POST(
+        new Request("http://localhost/api/queue/audio-master-switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isTvAudioEnabled: true }),
+        }),
+      );
+      assert.strictEqual(resTurnOnTv.status, 200);
+      const jsonTurnOnTv = await resTurnOnTv.json();
+      assert.strictEqual(jsonTurnOnTv.isTvAudioEnabled, true);
+      assert.strictEqual(jsonTurnOnTv.isAudioMasterEnabled, true, "Mengaktifkan Audio 1 wajib memastikan master=true");
+      assert.strictEqual(jsonTurnOnTv.enabled, true);
+
+      // 4. Matikan Audio 1 via API -> hanya TV mati, master tetap true
+      const resTurnOffTv = await POST(
+        new Request("http://localhost/api/queue/audio-master-switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isTvAudioEnabled: false }),
+        }),
+      );
+      assert.strictEqual(resTurnOffTv.status, 200);
+      const jsonTurnOffTv = await resTurnOffTv.json();
+      assert.strictEqual(jsonTurnOffTv.isTvAudioEnabled, false);
+      assert.strictEqual(jsonTurnOffTv.isAudioMasterEnabled, true);
+
+      // 5. Aktivasi master saja untuk Audio 2 di kondisi legacy TIDAK boleh menyalakan Audio 1
+      await setGlobalAudioMasterState(false);
+      const resMasterOnly = await POST(
+        new Request("http://localhost/api/queue/audio-master-switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: true, isAudioMasterEnabled: true }),
+        }),
+      );
+      assert.strictEqual(resMasterOnly.status, 200);
+      const jsonMasterOnly = await resMasterOnly.json();
+      assert.strictEqual(jsonMasterOnly.isAudioMasterEnabled, true);
+      assert.strictEqual(jsonMasterOnly.isTvAudioEnabled, false, "Menyalakan master untuk Audio 2 tidak boleh menyalakan Audio 1");
+
+      // 6. GET mengembalikan ketiga field
+      const resGet = await GET();
+      assert.strictEqual(resGet.status, 200);
+      const jsonGet = await resGet.json();
+      assert.strictEqual(jsonGet.enabled, true);
+      assert.strictEqual(jsonGet.isAudioMasterEnabled, true);
+      assert.strictEqual(jsonGet.isTvAudioEnabled, false);
+
+      // 7. Validasi ketat HTTP 400
+      for (const badBody of [
+        { isTvAudioEnabled: "true" },
+        { isTvAudioEnabled: 1 },
+        { enabled: true, isAudioMasterEnabled: false },
+        {},
+      ]) {
+        const badRes = await POST(
+          new Request("http://localhost/api/queue/audio-master-switch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(badBody),
+          }),
+        );
+        assert.strictEqual(badRes.status, 400, `Payload tidak valid wajib ditolak HTTP 400: ${JSON.stringify(badBody)}`);
+      }
+
+      // 8. Proteksi ganda backend pada getPublicDisplayQueueSnapshot saat Audio 1 OFF walau master ON
+      const warga = await prisma.master_warga.create({
+        data: {
+          nik: testNik,
+          nama: "Warga Test Audio 1 Off",
+          jenis_kelamin: jenis_kelamin.LAKI_LAKI,
+          tanggal_lahir: new Date("1990-01-10"),
+          no_kk: testNik,
+          rt_rw: "02/01",
+          status_keluarga: status_keluarga.KEPALA_KELUARGA,
+          status_pernikahan: status_pernikahan.KAWIN,
+        },
+      });
+      createdWargaId = warga.id;
+
+      const reg = await prisma.riwayat_pendaftaran.create({
+        data: {
+          warga_id: warga.id,
+          rt_rw_saat_daftar: "02/01",
+          nomor_antrean: "B-998",
+          sasaran_saat_daftar: "Dewasa",
+          status_antrean: status_antrean.DIPANGGIL,
+          tanggal_pendaftaran: opDate,
+        },
+      });
+      createdRegId = reg.id;
+
+      const antrean = await prisma.antrean.create({
+        data: {
+          riwayat_pendaftaran_id: reg.id,
+          nomor_antrean: 998,
+          kategori: kategori_pelayanan_skrining.KLUSTER_3,
+          status: status_antrean.DIPANGGIL,
+          tanggal_operasional: opDate,
+          dipanggil_pada: new Date(),
+        },
+      });
+      createdAntreanId = antrean.id;
+
+      await prisma.$transaction(async (tx) => {
+        return advanceSynchronizationVersion(tx, opDate, {
+          category: kategori_pelayanan_skrining.KLUSTER_3,
+          queueId: antrean.id,
+          type: jenis_event_antrean.DIPANGGIL,
+        });
+      });
+
+      const pairing = await createPublicDisplayPairing("KLUSTER_2_AND_3");
+      createdPairingIds.push(pairing.displayId);
+
+      // Audio 1 OFF, Master ON -> TV hening (latestCall: null, recentCalls: []), visual tetap tampil
+      await setGlobalAudioMasterState(true);
+      await setGlobalTvAudioState(false);
+
+      const snapshotTvMuted = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+      assert.strictEqual(snapshotTvMuted.isAudioMasterEnabled, true);
+      assert.strictEqual(snapshotTvMuted.isTvAudioEnabled, false);
+      assert.strictEqual(snapshotTvMuted.latestCall, null, "latestCall wajib null saat Audio 1 OFF");
+      assert.deepStrictEqual(snapshotTvMuted.recentCalls, [], "recentCalls wajib kosong saat Audio 1 OFF");
+      assert.strictEqual(
+        snapshotTvMuted.categories.find((c) => c.category === "KLUSTER_3")?.activeQueueNumber,
+        998,
+        "Data visual Layar Publik tetap tampil normal meski Audio 1 OFF",
+      );
+
+      // Dashboard snapshot meneruskan isTvAudioEnabled = false
+      const dashSnap = await getQueueDashboardSynchronizationSnapshot();
+      assert.strictEqual(dashSnap.isAudioMasterEnabled, true);
+      assert.strictEqual(dashSnap.isTvAudioEnabled, false);
+
+      // Audio 1 ON kembali -> sinyal panggilan muncul kembali di TV
+      await setGlobalTvAudioState(true);
+      const snapshotTvActive = await getPublicDisplayQueueSnapshot({
+        displayId: pairing.displayId,
+        credential: pairing.credential,
+      });
+      assert.strictEqual(snapshotTvActive.isTvAudioEnabled, true);
+      assert.strictEqual(snapshotTvActive.latestCall?.queueNumber, 998);
+      assert.ok((snapshotTvActive.recentCalls?.length ?? 0) > 0);
+    } finally {
+      if (createdPairingIds.length > 0) {
+        await prisma.sesi_public_display.deleteMany({ where: { id: { in: createdPairingIds } } });
+        await prisma.public_display.deleteMany({ where: { display_id: { in: createdPairingIds } } });
+      }
+      if (createdAntreanId) {
+        await prisma.event_sinkronisasi_antrean.deleteMany({ where: { antrean_id: createdAntreanId } });
+        await prisma.antrean.deleteMany({ where: { id: createdAntreanId } });
+      }
+      if (createdRegId) {
+        await prisma.riwayat_pendaftaran.deleteMany({ where: { id: createdRegId } });
+      }
+      if (createdWargaId) {
+        await prisma.master_warga.deleteMany({ where: { id: createdWargaId } });
+      }
+      await prisma.status_sinkronisasi_antrean.deleteMany({
+        where: { id: { in: [GLOBAL_TV_AUDIO_STATE_ID] } },
+      });
+      await setGlobalAudioMasterState(true);
+    }
+  });
 });

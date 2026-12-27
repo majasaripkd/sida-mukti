@@ -17,6 +17,7 @@ import { useVersionedPolling, type VersionedPollingState } from "@/components/qu
 import { useQueueAudioSync } from "@/hooks/use-queue-audio-sync";
 import { useDeskAudio } from "@/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "@/hooks/use-master-audio";
+import { setTvAudioEnabled } from "@/hooks/use-tv-audio";
 import { getAudioManager } from "@/lib/audio-manager";
 import { fetchClient, safeAbortController } from "@/lib/fetch-client";
 
@@ -117,6 +118,12 @@ export function PendaftaranSyncProvider({ children }: Readonly<{ children: React
       setMasterAudioLocalState(data.isAudioMasterEnabled, { isRemoteSync: true });
     }
   }, [data?.isAudioMasterEnabled]);
+
+  useEffect(() => {
+    if (typeof data?.isTvAudioEnabled === "boolean") {
+      setTvAudioEnabled(data.isTvAudioEnabled, { isRemoteSync: true });
+    }
+  }, [data?.isTvAudioEnabled]);
 
   const isAudioMasterAllowed = data?.isAudioMasterEnabled !== false;
   const isAudioReady = Boolean(data) && isDeskAudioEnabled && isAudioMasterAllowed;

@@ -570,7 +570,7 @@ export function BluetoothPrinterPanel({
               Koneksi Printer Bluetooth
             </h2>
             <p className="text-xs text-muted-foreground">
-              Koneksi nirkabel Bluetooth untuk cetak struk antrean
+              Hubungkan printer thermal Bluetooth secara nirkabel untuk mencetak struk antrean warga
             </p>
           </div>
         </div>
@@ -587,15 +587,15 @@ export function BluetoothPrinterPanel({
     <>
       {/* Header Modal */}
       <div className="flex items-center gap-3 border-b pb-4 shrink-0">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
           <Printer size={22} />
         </div>
-        <div>
+        <div className="min-w-0">
           <h2 id="bluetooth-printer-title" className="text-base font-bold text-foreground">
             Printer Portabel
           </h2>
           <p className="text-xs text-muted-foreground">
-            Koneksi nirkabel Bluetooth untuk cetak struk antrean
+            Hubungkan printer thermal Bluetooth secara nirkabel untuk mencetak struk antrean warga
           </p>
         </div>
       </div>

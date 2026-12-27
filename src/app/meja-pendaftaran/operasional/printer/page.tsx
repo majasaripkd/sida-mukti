@@ -8,13 +8,7 @@ export const revalidate = 0;
 export default function OperasionalPrinterPage() {
   return (
     <MenuPage title="Printer Portabel">
-      <p
-        className="op-reveal -mt-4 text-sm text-muted-foreground"
-        style={revealStyle(OP_REVEAL_DELAY.header)}
-      >
-        Hubungkan printer thermal Bluetooth untuk mencetak struk antrean warga.
-      </p>
-      <div className="op-reveal" style={revealStyle(OP_REVEAL_DELAY.content)}>
+      <div className="op-reveal" style={revealStyle(OP_REVEAL_DELAY.header)}>
         <BluetoothPrinterPanel variant="page" />
       </div>
     </MenuPage>

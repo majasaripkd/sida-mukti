@@ -1039,7 +1039,7 @@ export function PublicDisplayPanel({
               Pairing Layar Publik (TV / Proyektor)
             </h2>
             <p className="text-xs text-muted-foreground">
-              Sambungkan layar antrean ruang tunggu melalui Wi-Fi atau kabel HDMI
+              Kelola sesi pairing layar TV atau proyektor ruang tunggu melalui Wi-Fi atau kabel HDMI
             </p>
           </div>
         </div>

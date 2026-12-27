@@ -8,13 +8,7 @@ export const revalidate = 0;
 export default function OperasionalAudioPage() {
   return (
     <MenuPage title="Audio">
-      <p
-        className="op-reveal -mt-4 text-sm text-muted-foreground"
-        style={revealStyle(OP_REVEAL_DELAY.header)}
-      >
-        Atur suara panggilan antrean, audio layar publik, dan perangkat speaker.
-      </p>
-      <div className="op-reveal" style={revealStyle(OP_REVEAL_DELAY.content)}>
+      <div className="op-reveal" style={revealStyle(OP_REVEAL_DELAY.header)}>
         <AudioConfigPanel variant="page" />
       </div>
     </MenuPage>

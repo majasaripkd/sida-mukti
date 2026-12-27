@@ -578,7 +578,7 @@ export function AudioConfigPanel({
               Pengaturan Audio Panggilan
             </h2>
             <p className="text-xs text-muted-foreground">
-              Saklar suara antrean, layar publik, speaker meja, dan perangkat Bluetooth
+              Atur suara panggilan antrean, layar publik, speaker meja, dan perangkat Bluetooth
             </p>
           </div>
         </div>

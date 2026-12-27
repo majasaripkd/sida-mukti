@@ -1024,9 +1024,14 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
       if (createdWargaId) {
         await prisma.master_warga.deleteMany({ where: { id: createdWargaId } });
       }
-      await prisma.counter_nomor_antrean.deleteMany({
+      const remainingAllocs = await prisma.alokasi_nomor_antrean.count({
         where: { tanggal_operasional: opDate },
-      }).catch(() => {});
+      });
+      if (remainingAllocs === 0) {
+        await prisma.counter_nomor_antrean.deleteMany({
+          where: { tanggal_operasional: opDate },
+        }).catch(() => {});
+      }
       await setGlobalAudioMasterState(true);
     }
   });
@@ -1139,11 +1144,14 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
       dom.window.localStorage.setItem("sipm:tv-audio-enabled", "true");
       dom.window.sessionStorage.setItem("sipm:tv-audio-enabled", "true");
 
-      globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const seenAutoplayHeaders: Array<string | null> = [];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
         if (!url.includes("/api/v1/public-display/snapshot")) {
           return new Response(null, { status: 404 });
         }
+        const headers = new Headers(init?.headers);
+        seenAutoplayHeaders.push(headers.get("x-public-display-autoplay-blocked"));
         return new Response(
           JSON.stringify({
             categories: [
@@ -1171,18 +1179,26 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
 
       await act(async () => {
         root!.render(React.createElement(PublicQueueDisplayClient));
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 60));
       });
 
       const unlockBtn = dom.window.document.getElementById("public-display-autoplay-unlock-button");
-      assert.ok(unlockBtn, "Tombol aktivasi 'Izinkan Suara' wajib tampil saat audio aktif tetapi diblokir autoplay");
-      assert.ok(unlockBtn.textContent?.includes("Izinkan Suara"));
+      assert.ok(unlockBtn, "Tombol aktivasi 'Ketuk untuk Suara TV' wajib tampil saat audio aktif tetapi diblokir autoplay");
+      assert.ok(unlockBtn.textContent?.includes("Ketuk untuk Suara TV"));
+      const noticeBanner = dom.window.document.getElementById("public-display-autoplay-notice");
+      assert.ok(noticeBanner, "Pita keterangan singkat non-blocking wajib tampil saat autoplay diblokir");
+      assert.ok(noticeBanner.textContent?.includes("Audio 1 sudah aktif"));
+      assert.ok(
+        seenAutoplayHeaders.includes("true"),
+        "Layar Publik wajib melapor header x-public-display-autoplay-blocked: 'true' setelah pengecekan awal terblokir",
+      );
 
       // 3. Simulasikan interaksi keydown dari pengguna untuk membuka kunci autoplay
       shouldBlockAutoplay = false;
+      const countBeforeUnlock = seenAutoplayHeaders.length;
       await act(async () => {
         dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise((r) => setTimeout(r, 60));
       });
 
       assert.strictEqual(
@@ -1193,7 +1209,16 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
       assert.strictEqual(
         dom.window.document.getElementById("public-display-autoplay-unlock-button"),
         null,
-        "Tombol 'Izinkan Suara' wajib menghilang otomatis setelah izin suara aktif",
+        "Tombol 'Ketuk untuk Suara TV' wajib menghilang otomatis setelah izin suara aktif",
+      );
+      assert.strictEqual(
+        dom.window.document.getElementById("public-display-autoplay-notice"),
+        null,
+        "Pita keterangan autoplay wajib menghilang otomatis setelah izin suara aktif",
+      );
+      assert.ok(
+        seenAutoplayHeaders.slice(countBeforeUnlock).includes("false"),
+        "Layar Publik wajib segera memicu refresh dan melapor 'false' saat blokir autoplay terbuka",
       );
     } finally {
       if (root) {
@@ -1734,6 +1759,198 @@ test("Pengalihan Audio Pemanggilan Antrean ke Layar Publik & Pencegahan Echo di 
         where: { id: { in: [GLOBAL_TV_AUDIO_STATE_ID] } },
       });
       await setGlobalAudioMasterState(true);
+    }
+  });
+
+  await t.test("14. Header x-public-display-autoplay-blocked: Validasi HTTP 400, Throttle Hemat Tulis, Agregasi Multi-TV, Stale > 90s, & Reset Disconnect/Revoke", async () => {
+    const { default: prisma } = await import("../src/lib/prisma");
+    const {
+      createPublicDisplayPairing,
+      disconnectPublicDisplay,
+      revokePublicDisplay,
+    } = await import("../src/server/public-display");
+    const {
+      getPublicDisplayAudioStatusSummary,
+      getQueueDashboardSynchronizationSnapshot,
+    } = await import("../src/server/queue");
+    const { GET: getPublicDisplaySnapshotRoute } =
+      await import("../src/app/api/v1/public-display/snapshot/route");
+
+    const createdDisplayIds: string[] = [];
+
+    const makeSnapshotRequest = (
+      displayId: string,
+      credential: string,
+      autoplayHeader?: string,
+    ) => {
+      const headers: Record<string, string> = {
+        "x-public-display-id": displayId,
+        "x-public-display-credential": credential,
+      };
+      if (autoplayHeader !== undefined) {
+        headers["x-public-display-autoplay-blocked"] = autoplayHeader;
+      }
+      return new Request("http://localhost/api/v1/public-display/snapshot", {
+        method: "GET",
+        headers,
+      });
+    };
+
+    try {
+      const baseline = await getPublicDisplayAudioStatusSummary();
+
+      const tvReady = await createPublicDisplayPairing("KLUSTER_2_AND_3", "TV Ready Test");
+      const tvBlocked = await createPublicDisplayPairing("KLUSTER_2", "TV Blocked Test");
+      const tvUnknown = await createPublicDisplayPairing("KLUSTER_3", "TV Unknown Test");
+      const tvStale = await createPublicDisplayPairing("KLUSTER_2", "TV Stale Test");
+      createdDisplayIds.push(
+        tvReady.displayId,
+        tvBlocked.displayId,
+        tvUnknown.displayId,
+        tvStale.displayId,
+      );
+
+      // 1. Validasi ketat HTTP 400 untuk header tidak valid
+      // Catatan: spesifikasi Fetch Headers memangkas spasi di awal/akhir secara otomatis ("   " -> ""),
+      // sehingga uji mencakup nilai tidak kosong yang bukan "true" atau "false".
+      for (const invalidVal of ["maybe", "1", "0", "yes", "TRUE", "FALSE"]) {
+        const badRes = await getPublicDisplaySnapshotRoute(
+          makeSnapshotRequest(tvReady.displayId, tvReady.credential, invalidVal),
+        );
+        assert.strictEqual(
+          badRes.status,
+          400,
+          `Header x-public-display-autoplay-blocked='${invalidVal}' wajib ditolak HTTP 400`,
+        );
+      }
+
+      // 2. Klien lama tanpa header tidak menimpa status menjadi boolean (tetap null / unknown)
+      const resUnknown = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvUnknown.displayId, tvUnknown.credential),
+      );
+      assert.strictEqual(resUnknown.status, 200);
+      const dbUnknown = await prisma.public_display.findUnique({
+        where: { display_id: tvUnknown.displayId },
+      });
+      assert.strictEqual(dbUnknown?.audio_autoplay_blocked, null);
+      assert.strictEqual(dbUnknown?.audio_status_reported_at, null);
+
+      // 3. Header "true" saat initial connect langsung tersimpan
+      const resBlocked1 = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential, "true"),
+      );
+      assert.strictEqual(resBlocked1.status, 200);
+      const dbBlocked1 = await prisma.public_display.findUnique({
+        where: { display_id: tvBlocked.displayId },
+      });
+      assert.strictEqual(dbBlocked1?.audio_autoplay_blocked, true);
+      assert.ok(dbBlocked1?.audio_status_reported_at instanceof Date);
+      const firstReportedAt = dbBlocked1!.audio_status_reported_at!.getTime();
+
+      // 4. Mengirim nilai sama ("true") < 30 detik tidak memicu tulis DB ulang (hemat tulis Neon)
+      await new Promise((r) => setTimeout(r, 25));
+      const resBlockedSame = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential, "true"),
+      );
+      assert.strictEqual(resBlockedSame.status, 200);
+      const dbBlockedSame = await prisma.public_display.findUnique({
+        where: { display_id: tvBlocked.displayId },
+      });
+      assert.strictEqual(
+        dbBlockedSame?.audio_status_reported_at?.getTime(),
+        firstReportedAt,
+        "Nilai autoplay yang sama dalam jeda < 30 detik tidak boleh menulis ulang audio_status_reported_at",
+      );
+
+      // 5. Kompatibilitas mundur: request tanpa header & dengan header kosong "" tidak menimpa nilai tersimpan
+      const resBlockedNoHeader = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential),
+      );
+      assert.strictEqual(resBlockedNoHeader.status, 200);
+      const resBlockedEmptyHeader = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential, ""),
+      );
+      assert.strictEqual(resBlockedEmptyHeader.status, 200);
+      const dbBlockedAfterCompat = await prisma.public_display.findUnique({
+        where: { display_id: tvBlocked.displayId },
+      });
+      assert.strictEqual(dbBlockedAfterCompat?.audio_autoplay_blocked, true);
+      assert.strictEqual(dbBlockedAfterCompat?.audio_status_reported_at?.getTime(), firstReportedAt);
+
+      // 6. Perubahan nilai true -> false langsung disimpan seketika walau < 30 detik
+      await new Promise((r) => setTimeout(r, 25));
+      const resReady = await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential, "false"),
+      );
+      assert.strictEqual(resReady.status, 200);
+      const dbNowReady = await prisma.public_display.findUnique({
+        where: { display_id: tvBlocked.displayId },
+      });
+      assert.strictEqual(dbNowReady?.audio_autoplay_blocked, false);
+      assert.ok(
+        (dbNowReady?.audio_status_reported_at?.getTime() ?? 0) > firstReportedAt,
+        "Perubahan status autoplay wajib langsung memperbarui DB dan timestamp",
+      );
+
+      // Siapkan 1 TV ready (tvReady), 1 TV blocked (tvBlocked dikembalikan ke true), 1 TV unknown (tvUnknown),
+      // dan 1 TV stale (tvStale dengan last_seen_at > 90 detik lalu meski audio_autoplay_blocked = true)
+      await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvReady.displayId, tvReady.credential, "false"),
+      );
+      await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvBlocked.displayId, tvBlocked.credential, "true"),
+      );
+      await getPublicDisplaySnapshotRoute(
+        makeSnapshotRequest(tvStale.displayId, tvStale.credential, "true"),
+      );
+      await prisma.public_display.updateMany({
+        where: { display_id: tvStale.displayId },
+        data: { last_seen_at: new Date(Date.now() - 120_000) },
+      });
+
+      // 7. Agregasi multi-TV melalui getQueueDashboardSynchronizationSnapshot mengabaikan TV stale > 90 detik
+      const dashSnapshot = await getQueueDashboardSynchronizationSnapshot();
+      assert.ok(dashSnapshot.publicDisplayAudioStatus, "Snapshot dashboard wajib memuat publicDisplayAudioStatus");
+      const summary = dashSnapshot.publicDisplayAudioStatus!;
+      assert.strictEqual(summary.connectedCount - baseline.connectedCount, 3);
+      assert.strictEqual(summary.readyCount - baseline.readyCount, 1);
+      assert.strictEqual(summary.blockedCount - baseline.blockedCount, 1);
+      assert.strictEqual(summary.unknownCount - baseline.unknownCount, 1);
+      assert.ok(!Number.isNaN(Date.parse(summary.checkedAt)), "checkedAt harus timestamp ISO valid");
+
+      // 8. disconnectPublicDisplay mereset kedua kolom ke null
+      await disconnectPublicDisplay(tvBlocked.displayId);
+      const dbAfterDisconnect = await prisma.public_display.findUnique({
+        where: { display_id: tvBlocked.displayId },
+      });
+      assert.strictEqual(dbAfterDisconnect?.audio_autoplay_blocked, null);
+      assert.strictEqual(dbAfterDisconnect?.audio_status_reported_at, null);
+
+      const summaryAfterDisconnect = await getPublicDisplayAudioStatusSummary();
+      assert.strictEqual(summaryAfterDisconnect.connectedCount - baseline.connectedCount, 2);
+      assert.strictEqual(summaryAfterDisconnect.blockedCount - baseline.blockedCount, 0);
+
+      // 9. revokePublicDisplay mereset kedua kolom ke null
+      await revokePublicDisplay(tvReady.displayId);
+      const dbAfterRevoke = await prisma.public_display.findUnique({
+        where: { display_id: tvReady.displayId },
+      });
+      assert.strictEqual(dbAfterRevoke?.audio_autoplay_blocked, null);
+      assert.strictEqual(dbAfterRevoke?.audio_status_reported_at, null);
+
+      const summaryAfterRevoke = await getPublicDisplayAudioStatusSummary();
+      assert.strictEqual(summaryAfterRevoke.connectedCount - baseline.connectedCount, 1);
+      assert.strictEqual(summaryAfterRevoke.readyCount - baseline.readyCount, 0);
+      assert.strictEqual(summaryAfterRevoke.unknownCount - baseline.unknownCount, 1);
+    } finally {
+      if (createdDisplayIds.length > 0) {
+        await prisma.sesi_public_display.deleteMany({
+          where: { id: { in: createdDisplayIds } },
+        });
+        await prisma.public_display.deleteMany({
+          where: { display_id: { in: createdDisplayIds } },
+        });
+      }
     }
   });
 });

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { displayCredentialSchema, displayIdSchema } from "@/lib/validations/schema";
+import { displayCredentialSchema, displayIdSchema, z } from "@/lib/validations/schema";
 import {
   getPublicDisplayQueueSnapshot,
   PublicDisplayAuthorizationError
 } from "@/server/public-display";
+
+const autoplayBlockedHeaderSchema = z.enum(["true", "false"]);
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -40,10 +42,31 @@ export async function GET(request: Request) {
     return invalidSessionResponse("INVALID_DISPLAY_CREDENTIAL");
   }
 
+  const rawAutoplayBlocked = request.headers.get("x-public-display-autoplay-blocked");
+  let autoplayBlocked: boolean | undefined;
+
+  if (rawAutoplayBlocked !== null && rawAutoplayBlocked !== "") {
+    const parsedAutoplayBlocked = autoplayBlockedHeaderSchema.safeParse(rawAutoplayBlocked);
+    if (!parsedAutoplayBlocked.success) {
+      return NextResponse.json(
+        {
+          code: "INVALID_AUTOPLAY_STATUS_HEADER",
+          message: "Header x-public-display-autoplay-blocked harus bernilai 'true' atau 'false'."
+        },
+        {
+          status: 400,
+          headers: { "Cache-Control": "no-store, max-age=0" }
+        }
+      );
+    }
+    autoplayBlocked = parsedAutoplayBlocked.data === "true";
+  }
+
   try {
     const snapshot = await getPublicDisplayQueueSnapshot({
       credential: parsedCredential.data,
-      displayId: parsedId.data
+      displayId: parsedId.data,
+      autoplayBlocked
     });
 
     return NextResponse.json(snapshot, {

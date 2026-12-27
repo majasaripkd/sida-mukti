@@ -254,6 +254,14 @@ export interface KlusterTigaInsights {
   };
 }
 
+export interface PublicDisplayAudioStatusSummary {
+  connectedCount: number;
+  readyCount: number;
+  blockedCount: number;
+  unknownCount: number;
+  checkedAt: string;
+}
+
 export interface QueueDashboardSynchronizationSnapshot extends QueueSynchronizationSnapshot {
   latestCall: QueueCallSignal | null;
   statCards?: QueueOperationalStatCards;
@@ -264,6 +272,7 @@ export interface QueueDashboardSynchronizationSnapshot extends QueueSynchronizat
   kluster3Operational?: KlusterOperationalSummary;
   kluster2Insights?: KlusterDuaInsights;
   kluster3Insights?: KlusterTigaInsights;
+  publicDisplayAudioStatus?: PublicDisplayAudioStatusSummary;
 }
 
 export interface PublicDisplayPairing {

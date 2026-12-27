@@ -296,6 +296,8 @@ export async function disconnectPublicDisplay(displayId: string): Promise<void> 
     where: { display_id: displayId },
     data: {
       status_display: status_izin_display.TIDAK_AKTIF,
+      audio_autoplay_blocked: null,
+      audio_status_reported_at: null,
       updated_at: new Date()
     }
   });
@@ -356,6 +358,8 @@ export async function revokePublicDisplay(displayId: string): Promise<void> {
       status_display: status_izin_display.TIDAK_AKTIF,
       session_token_hash: null,
       session_paired_at: null,
+      audio_autoplay_blocked: null,
+      audio_status_reported_at: null,
       updated_at: new Date()
     }
   });
@@ -444,6 +448,7 @@ export async function getRecentCallSignalsForScope(
 export async function getPublicDisplayQueueSnapshot(input: {
   credential: string;
   displayId: string;
+  autoplayBlocked?: boolean;
 }): Promise<QueueSynchronizationSnapshot> {
   // 1. Validasi awal status izin pada tabel canonical public_display (§11.4, §11.7.1, §11.12)
   const displayRecord = await prisma.public_display.findUnique({
@@ -519,20 +524,36 @@ export async function getPublicDisplayQueueSnapshot(input: {
       });
     }
 
-    // 4. Throttle pencatatan last_seen_at (tiap 30-60 detik) tanpa transaksi serializable berat
+    // 4. Throttle pencatatan last_seen_at (tiap 30 detik) dan simpan status autoplay secara hemat tulis:
+    // tulis langsung jika nilai autoplay berubah / belum pernah tercatat, atau ikut pembaruan last_seen_at 30 detik.
+    const hasAutoplayReport = typeof input.autoplayBlocked === "boolean";
     const lastSeenTime = Math.max(
       lastSeenThrottleMap.get(candidate.id) ?? 0,
       displayRecord?.last_seen_at?.getTime() ?? 0
     );
     const nowMs = Date.now();
+    const shouldRefreshLastSeen = nowMs - lastSeenTime >= LAST_SEEN_THROTTLE_MS;
+    const shouldWriteAutoplayStatus =
+      hasAutoplayReport &&
+      (displayRecord?.audio_autoplay_blocked !== input.autoplayBlocked ||
+        displayRecord?.audio_status_reported_at === null ||
+        displayRecord?.audio_status_reported_at === undefined);
 
-    if (nowMs - lastSeenTime >= LAST_SEEN_THROTTLE_MS) {
+    if (shouldRefreshLastSeen || shouldWriteAutoplayStatus) {
+      const nowDate = new Date(nowMs);
+      const updateData: Prisma.public_displayUpdateManyMutationInput = {
+        last_seen_at: nowDate
+      };
+
+      if (hasAutoplayReport) {
+        updateData.audio_autoplay_blocked = input.autoplayBlocked;
+        updateData.audio_status_reported_at = nowDate;
+      }
+
       lastSeenThrottleMap.set(candidate.id, nowMs);
       await prisma.public_display.updateMany({
         where: { display_id: candidate.id },
-        data: {
-          last_seen_at: new Date(nowMs)
-        }
+        data: updateData
       });
     }
 
@@ -632,7 +653,13 @@ export async function getPublicDisplayQueueSnapshot(input: {
           session_paired_at: pairedAt,
           session_token_hash: sessionTokenHash,
           last_seen_at: pairedAt,
-          updated_at: pairedAt
+          updated_at: pairedAt,
+          ...(typeof input.autoplayBlocked === "boolean"
+            ? {
+                audio_autoplay_blocked: input.autoplayBlocked,
+                audio_status_reported_at: pairedAt
+              }
+            : {})
         }
       });
 

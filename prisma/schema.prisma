@@ -529,6 +529,11 @@ model public_display {
   //         BUKAN sumber kebenaran state antrean.
   last_seen_at DateTime?
 
+  // Status izin autoplay browser yang dilaporkan perangkat TV (aditif/nullable).
+  // NULL = belum melapor / sesi diputus / dicabut.
+  audio_autoplay_blocked   Boolean?
+  audio_status_reported_at DateTime?
+
   // §11.10 — Waktu terakhir konfigurasi display diperbarui.
   updated_at DateTime? @updatedAt
 

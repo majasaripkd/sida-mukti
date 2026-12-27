@@ -5,6 +5,8 @@ import {
   jenis_event_antrean,
   kategori_pelayanan_skrining,
   status_antrean,
+  status_display,
+  status_izin_display,
   status_medis,
   tugas_kader,
 } from "@prisma/client";
@@ -52,6 +54,7 @@ import {
   type KlusterTigaInsights,
   type KlusterTigaStatCards,
   type KlusterWaitingPreview,
+  type PublicDisplayAudioStatusSummary,
   type QueueCategory,
   type QueueCallSignal,
   type QueueChangeType,
@@ -66,6 +69,8 @@ import {
 const SYNCHRONIZATION_STATE_ID = "operational-queue";
 export const GLOBAL_AUDIO_MASTER_STATE_ID = "global-audio-master";
 export const GLOBAL_TV_AUDIO_STATE_ID = "global-tv-audio";
+const PUBLIC_DISPLAY_FRESHNESS_MS = 90_000;
+const PUBLIC_DISPLAY_SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
 const JAKARTA_TIME_ZONE = "Asia/Jakarta";
 const MAX_TRANSACTION_RETRIES = 3;
 
@@ -1310,6 +1315,70 @@ function buildKlusterTigaInsights(
   };
 }
 
+export async function getPublicDisplayAudioStatusSummary(
+  client: QueueDbClient = prisma,
+  now = new Date(),
+): Promise<PublicDisplayAudioStatusSummary> {
+  const freshCutoff = new Date(now.getTime() - PUBLIC_DISPLAY_FRESHNESS_MS);
+  const sessionCutoff = new Date(now.getTime() - PUBLIC_DISPLAY_SESSION_DURATION_MS);
+
+  const connectedSessions = await client.sesi_public_display.findMany({
+    where: {
+      status: status_display.CONNECTED,
+      dicabut_pada: null,
+      OR: [{ berakhir_pada: null }, { berakhir_pada: { gt: now } }],
+    },
+    select: { id: true },
+  });
+
+  if (connectedSessions.length === 0) {
+    return {
+      connectedCount: 0,
+      readyCount: 0,
+      blockedCount: 0,
+      unknownCount: 0,
+      checkedAt: now.toISOString(),
+    };
+  }
+
+  const activeDisplays = await client.public_display.findMany({
+    where: {
+      display_id: { in: connectedSessions.map((session) => session.id) },
+      status_display: status_izin_display.AKTIF,
+      last_seen_at: { gte: freshCutoff },
+      OR: [
+        { session_paired_at: null },
+        { session_paired_at: { gt: sessionCutoff } },
+      ],
+    },
+    select: {
+      audio_autoplay_blocked: true,
+    },
+  });
+
+  let readyCount = 0;
+  let blockedCount = 0;
+  let unknownCount = 0;
+
+  for (const display of activeDisplays) {
+    if (display.audio_autoplay_blocked === false) {
+      readyCount += 1;
+    } else if (display.audio_autoplay_blocked === true) {
+      blockedCount += 1;
+    } else {
+      unknownCount += 1;
+    }
+  }
+
+  return {
+    connectedCount: activeDisplays.length,
+    readyCount,
+    blockedCount,
+    unknownCount,
+    checkedAt: now.toISOString(),
+  };
+}
+
 export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueDashboardSynchronizationSnapshot> {
   const snapshot = await getQueueSynchronizationSnapshotInTransaction(prisma);
   const operationalDate = getOperationalDate();
@@ -1332,6 +1401,7 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     hasilSkriningK3,
     todayQueues,
     aturanAktif,
+    publicDisplayAudioStatus,
   ] = await Promise.all([
     prisma.event_sinkronisasi_antrean.findMany({
       where: {
@@ -1476,6 +1546,7 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
       },
     }),
     getAturanStatusUsiaAktif(),
+    getPublicDisplayAudioStatusSummary(prisma),
   ]);
 
   const statCards: QueueOperationalStatCards = {
@@ -1636,6 +1707,7 @@ export async function getQueueDashboardSynchronizationSnapshot(): Promise<QueueD
     kluster3Operational,
     kluster2Insights,
     kluster3Insights,
+    publicDisplayAudioStatus,
   };
 }
 

@@ -201,7 +201,27 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
     );
     assert.ok(
       publicDisplayCode.includes("public-display-autoplay-unlock-button"),
-      "Mekanisme tombol 'Izinkan Suara' wajib tetap dipertahankan",
+      "Mekanisme tombol 'Ketuk untuk Suara TV' wajib tetap dipertahankan",
+    );
+    assert.ok(
+      publicDisplayCode.includes("Ketuk untuk Suara TV"),
+      "Label tombol izin browser wajib diganti menjadi 'Ketuk untuk Suara TV'",
+    );
+    assert.ok(
+      !publicDisplayCode.includes("<span>Izinkan Suara</span>"),
+      "Label lama 'Izinkan Suara' tidak boleh lagi digunakan di PublicQueueDisplayClient",
+    );
+    assert.ok(
+      publicDisplayCode.includes('id="public-display-autoplay-notice"'),
+      "Pita keterangan singkat non-blocking wajib ada di PublicQueueDisplayClient",
+    );
+    assert.ok(
+      !publicDisplayCode.includes('<span className="hidden sm:inline">Izinkan Suara</span>'),
+      "Mode collapsed tidak boleh menyembunyikan teks tombol izin suara browser",
+    );
+    assert.ok(
+      publicDisplayCode.includes("x-public-display-autoplay-blocked"),
+      "PublicQueueDisplayClient wajib mengirim header x-public-display-autoplay-blocked",
     );
   });
 
@@ -236,5 +256,67 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
     setDeskAudioEnabled(false);
     setTvAudioEnabled(true);
     setMasterAudioLocalState(true);
+  });
+
+  await t.test("6. Status Nyata TV di bawah Audio 1, Panduan Izin Permanen, & Deteksi Perubahan Polling", () => {
+    const dialogCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
+      "utf-8"
+    );
+    const pollingCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/use-versioned-polling.ts"),
+      "utf-8"
+    );
+
+    assert.ok(
+      dialogCode.includes("usePendaftaranSync"),
+      "AudioConfigPanel wajib membaca publicDisplayAudioStatus secara opsional via usePendaftaranSync()",
+    );
+    assert.ok(
+      dialogCode.includes('id="public-display-audio-real-status"'),
+      "Wajib menampilkan status nyata TV tepat di bawah saklar Audio 1",
+    );
+    assert.ok(
+      dialogCode.includes("Aktif — Belum ada Layar Publik (TV) yang terhubung."),
+      "Wajib memuat teks status saat belum ada TV terhubung",
+    );
+    assert.ok(
+      dialogCode.includes("TV terhubung, tetapi menunggu sentuhan 1x di layar TV agar suara keluar."),
+      "Wajib memuat teks status saat 1 TV menunggu sentuhan",
+    );
+    assert.ok(
+      dialogCode.includes("TV menunggu sentuhan 1x di layar TV agar suara keluar."),
+      "Wajib memuat teks status multi-TV menunggu sentuhan",
+    );
+    assert.ok(
+      dialogCode.includes("TV terhubung & izin suara browser aktif (siap berbunyi)."),
+      "Wajib memuat teks status saat 1 TV siap berbunyi",
+    );
+    assert.ok(
+      dialogCode.includes("TV terhubung & siap berbunyi."),
+      "Wajib memuat teks status multi-TV siap berbunyi",
+    );
+    assert.ok(
+      dialogCode.includes("TV terhubung — memeriksa izin suara browser TV…"),
+      "Wajib memuat teks status saat izin suara TV sedang diperiksa",
+    );
+    assert.ok(
+      dialogCode.includes("Site settings / Setelan situs") &&
+        dialogCode.includes("Sound / Suara") &&
+        dialogCode.includes("Allow / Izinkan"),
+      "Panduan Operasional wajib memuat langkah izin permanen Site Settings -> Sound -> Allow",
+    );
+    assert.ok(
+      dialogCode.includes("Ketuk untuk Suara TV") && !dialogCode.includes("Izinkan Suara"),
+      "Panduan Operasional wajib konsisten memakai istilah 'Ketuk untuk Suara TV'",
+    );
+    assert.ok(
+      pollingCode.includes("publicDisplayAudioStatus") &&
+        pollingCode.includes("connectedCount") &&
+        pollingCode.includes("readyCount") &&
+        pollingCode.includes("blockedCount") &&
+        pollingCode.includes("unknownCount"),
+      "use-versioned-polling.ts wajib ikut memantau perubahan publicDisplayAudioStatus",
+    );
   });
 });

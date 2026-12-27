@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type PublicDisplayAudioStatusSummary } from "@/types/queue";
 import {
   getFriendlyErrorMessage,
   isAbortError,
@@ -243,8 +244,25 @@ export function useVersionedPolling<T extends VersionedSnapshot>({
           const currentTvAudio = (dataRef.current as { isTvAudioEnabled?: boolean } | null)?.isTvAudioEnabled;
           const nextTvAudio = (snapshot as { isTvAudioEnabled?: boolean }).isTvAudioEnabled;
           const isTvAudioChanged = nextTvAudio !== undefined && currentTvAudio !== nextTvAudio;
+          const currentDisplayAudio = (
+            dataRef.current as { publicDisplayAudioStatus?: PublicDisplayAudioStatusSummary } | null
+          )?.publicDisplayAudioStatus;
+          const nextDisplayAudio = (
+            snapshot as { publicDisplayAudioStatus?: PublicDisplayAudioStatusSummary }
+          ).publicDisplayAudioStatus;
+          const isPublicDisplayAudioStatusChanged =
+            nextDisplayAudio !== undefined &&
+            (currentDisplayAudio?.connectedCount !== nextDisplayAudio.connectedCount ||
+              currentDisplayAudio?.readyCount !== nextDisplayAudio.readyCount ||
+              currentDisplayAudio?.blockedCount !== nextDisplayAudio.blockedCount ||
+              currentDisplayAudio?.unknownCount !== nextDisplayAudio.unknownCount);
 
-          if (isVersionNewer || isAudioMasterChanged || isTvAudioChanged) {
+          if (
+            isVersionNewer ||
+            isAudioMasterChanged ||
+            isTvAudioChanged ||
+            isPublicDisplayAudioStatusChanged
+          ) {
             appliedVersionRef.current = snapshot.version;
             setData(snapshot);
             dataRef.current = snapshot;

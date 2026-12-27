@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   Tv,
@@ -177,6 +177,13 @@ export function PublicQueueDisplayClient() {
 
   const [credentials, setCredentials] = useState<DisplayCredentials | null>(null);
   const [hasReadCredentials, setHasReadCredentials] = useState(false);
+  const [hasCheckedAutoplay, setHasCheckedAutoplay] = useState(false);
+  const hasCheckedAutoplayRef = useRef(false);
+  const isAutoplayBlockedRef = useRef(isAutoplayBlocked);
+  const lastReportedAutoplayRef = useRef<boolean | null>(null);
+  const lastReportedDisplayIdRef = useRef<string | null>(null);
+  isAutoplayBlockedRef.current = isAutoplayBlocked;
+  hasCheckedAutoplayRef.current = hasCheckedAutoplay;
   const [terminalReason, setTerminalReason] = useState<
     Exclude<DisplaySessionErrorCode, "DISPLAY_DISCONNECTED"> | null
   >(null);
@@ -280,15 +287,20 @@ export function PublicQueueDisplayClient() {
         throw new DisplaySessionError("INVALID_DISPLAY_CREDENTIAL");
       }
 
+      const headers: Record<string, string> = {
+        "x-public-display-credential": credentials.credential,
+        "x-public-display-id": credentials.displayId
+      };
+      if (hasCheckedAutoplayRef.current) {
+        headers["x-public-display-autoplay-blocked"] = String(isAutoplayBlockedRef.current);
+      }
+
       const response = await fetchClient("/api/v1/public-display/snapshot", {
         cache: "no-store",
         retries: 0,
         timeoutMs: QUEUE_HTTP_POLLING_POLICY.maximumAcceptableDelayMs,
         errorContext: "PublicQueueDisplay.snapshot",
-        headers: {
-          "x-public-display-credential": credentials.credential,
-          "x-public-display-id": credentials.displayId
-        },
+        headers,
         signal
       });
       const body = (await readJsonSafely<{ code?: string }>(response));
@@ -389,15 +401,60 @@ export function PublicQueueDisplayClient() {
 
   // Efek aktivasi AudioManager sesuai izin audio dari snapshot server
   useEffect(() => {
+    let cancelled = false;
     const manager = getAudioManager();
     manager.init();
     if (isAudioReady) {
       manager.setAudioEnabled(true);
-      void manager.unlockAudio(false);
+      void manager.unlockAudio(false).finally(() => {
+        if (!cancelled) {
+          isAutoplayBlockedRef.current = manager.getState().isAutoplayBlocked;
+          hasCheckedAutoplayRef.current = true;
+          setHasCheckedAutoplay(true);
+        }
+      });
     } else if (hasSnapshot && !isTvAudioAllowed) {
       manager.setAudioEnabled(false);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [isAudioReady, hasSnapshot, isTvAudioAllowed]);
+
+  const refreshPolling = polling.refresh;
+
+  // Laporkan perubahan status blokir autoplay ke server 1x secara terkendali (tanpa polling loop)
+  useEffect(() => {
+    if (!credentials) {
+      lastReportedAutoplayRef.current = null;
+      lastReportedDisplayIdRef.current = null;
+      return;
+    }
+
+    if (terminalState !== null || !hasCheckedAutoplay || !isAudioReady) {
+      return;
+    }
+
+    if (lastReportedDisplayIdRef.current !== credentials.displayId) {
+      lastReportedDisplayIdRef.current = credentials.displayId;
+      lastReportedAutoplayRef.current = null;
+    }
+
+    if (lastReportedAutoplayRef.current === isAutoplayBlocked) {
+      return;
+    }
+
+    lastReportedAutoplayRef.current = isAutoplayBlocked;
+    isAutoplayBlockedRef.current = isAutoplayBlocked;
+    refreshPolling();
+  }, [
+    credentials,
+    terminalState,
+    hasCheckedAutoplay,
+    isAudioReady,
+    isAutoplayBlocked,
+    refreshPolling
+  ]);
 
   // Membuka pembatasan autoplay browser pada interaksi pengguna di layar TV
   useEffect(() => {
@@ -423,6 +480,9 @@ export function PublicQueueDisplayClient() {
     manager.init();
     manager.setAudioEnabled(true);
     await manager.unlockAudio(true);
+    isAutoplayBlockedRef.current = manager.getState().isAutoplayBlocked;
+    hasCheckedAutoplayRef.current = true;
+    setHasCheckedAutoplay(true);
   }, []);
 
   // Sinkronisasi audio panggilan antrean terarah ke perangkat Layar Publik (§1.E)
@@ -535,12 +595,12 @@ export function PublicQueueDisplayClient() {
                 id="public-display-autoplay-unlock-button"
                 type="button"
                 onClick={() => void handleActivateBrowserAudio()}
-                title="Browser memblokir pemutaran suara otomatis. Klik untuk mengizinkan suara panggilan antrean pada tab ini."
-                aria-label="Izinkan Suara Browser"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold shadow-2xs transition-colors cursor-pointer animate-in fade-in duration-200"
+                title="Audio 1 sudah aktif. Sentuh layar / klik / tekan OK atau Enter sekali agar browser TV mengizinkan suara panggilan."
+                aria-label="Ketuk untuk Suara TV — Audio 1 sudah aktif, sentuh layar sekali agar browser TV mengizinkan suara panggilan"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold shadow-2xs transition-colors cursor-pointer animate-in fade-in duration-200 whitespace-nowrap"
               >
                 <Volume2 size={14} className="text-amber-700 shrink-0" />
-                <span>Izinkan Suara</span>
+                <span>Ketuk untuk Suara TV</span>
               </button>
             )}
 
@@ -574,7 +634,7 @@ export function PublicQueueDisplayClient() {
       {isHeaderCollapsed && (
         <aside
           aria-label="Kontrol Tampilan Layar Publik"
-          className="fixed top-3 right-3 sm:top-4 sm:right-6 z-50 flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-200"
+          className="fixed top-3 right-3 sm:top-4 sm:right-6 z-50 flex flex-wrap items-center justify-end gap-2 max-w-[calc(100vw-1.5rem)] animate-in fade-in slide-in-from-top-2 duration-200"
         >
           {/* Indikator Audio Layar Publik Nonaktif (Mode Fullscreen/Collapsed) */}
           {hasSnapshot && !isTvAudioAllowed && (
@@ -601,12 +661,12 @@ export function PublicQueueDisplayClient() {
               id="public-display-autoplay-unlock-button-collapsed"
               type="button"
               onClick={() => void handleActivateBrowserAudio()}
-              title="Browser memblokir pemutaran suara otomatis. Klik untuk mengizinkan suara panggilan antrean pada tab ini."
-              aria-label="Izinkan Suara Browser"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300 bg-amber-50/95 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold shadow-sm backdrop-blur-xs transition-colors cursor-pointer animate-in fade-in duration-200"
+              title="Audio 1 sudah aktif. Sentuh layar / klik / tekan OK atau Enter sekali agar browser TV mengizinkan suara panggilan."
+              aria-label="Ketuk untuk Suara TV — Audio 1 sudah aktif, sentuh layar sekali agar browser TV mengizinkan suara panggilan"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-300 bg-amber-50/95 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold shadow-sm backdrop-blur-xs transition-colors cursor-pointer animate-in fade-in duration-200 whitespace-nowrap"
             >
-              <Volume2 size={12} className="text-amber-700 shrink-0" />
-              <span className="hidden sm:inline">Izinkan Suara</span>
+              <Volume2 size={13} className="text-amber-700 shrink-0" />
+              <span>Ketuk untuk Suara TV</span>
             </button>
           )}
 
@@ -633,6 +693,22 @@ export function PublicQueueDisplayClient() {
             <ChevronDown size={16} className="text-emerald-600" />
           </button>
         </aside>
+      )}
+
+      {/* Pita Keterangan Singkat Non-Blocking Saat Browser TV Belum Mengizinkan Suara */}
+      {showAutoplayUnlockPrompt && (
+        <div
+          id="public-display-autoplay-notice"
+          role="status"
+          className={`mx-auto w-full max-w-4xl flex items-center justify-center gap-2 rounded-2xl border border-amber-300/90 bg-amber-50/95 px-4 py-2 text-center text-xs sm:text-sm text-amber-900 shadow-2xs animate-in fade-in duration-200 ${isHeaderCollapsed ? "mt-11 sm:mt-12" : "mt-3 sm:mt-4"
+            }`}
+        >
+          <Volume2 size={15} className="text-amber-700 shrink-0" aria-hidden="true" />
+          <p className="leading-snug">
+            <strong className="font-bold">Audio 1 sudah aktif.</strong>{" "}
+            Sentuh layar, klik, atau tekan OK/Enter sekali agar browser TV mengizinkan suara panggilan.
+          </p>
+        </div>
       )}
 
       {/* AREA UTAMA KARTU RINCIAN ANTREAN */}

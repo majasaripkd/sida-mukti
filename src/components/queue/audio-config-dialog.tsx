@@ -10,6 +10,7 @@ import {
   RotateCw,
   Unplug,
   AlertCircle,
+  CheckCircle2,
   Info,
   ChevronDown,
   HelpCircle,
@@ -27,6 +28,7 @@ import {
   useMasterAudio,
 } from '@/hooks/use-master-audio';
 import { useTvAudio } from '@/hooks/use-tv-audio';
+import { usePendaftaranSync } from '@/components/pendaftaran/pendaftaran-sync-provider';
 import { type QueueCallSignal } from '@/types/queue';
 import { cn } from '@/lib/utils';
 
@@ -78,6 +80,9 @@ export function AudioConfigPanel({
     refreshTvAudio,
   } = useTvAudio();
 
+  const pendaftaranSync = usePendaftaranSync();
+  const publicDisplayAudioStatus = pendaftaranSync?.data?.publicDisplayAudioStatus;
+
   const [deskAudioEnabled, setDeskAudioEnabled] = useDeskAudio();
   const [isEnablingMasterForDesk, setIsEnablingMasterForDesk] = useState(false);
   const [deskAudioError, setDeskAudioError] = useState<string | null>(null);
@@ -97,6 +102,42 @@ export function AudioConfigPanel({
   const effectiveTvAudio = isMasterAudioEnabled && isTvAudioEnabled;
   const effectiveDeskAudio = isMasterAudioEnabled && deskAudioEnabled;
   const isAnyAudioActive = effectiveTvAudio || effectiveDeskAudio;
+
+  const tvRealStatusBadge = (() => {
+    if (!effectiveTvAudio || !publicDisplayAudioStatus || publicDisplayAudioStatus.connectedCount === 0) {
+      return null;
+    }
+
+    const { connectedCount, readyCount, blockedCount } = publicDisplayAudioStatus;
+
+    if (blockedCount > 0) {
+      return {
+        tone: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300',
+        icon: <AlertCircle size={12} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />,
+        text:
+          blockedCount === 1 && connectedCount === 1
+            ? 'TV terhubung, tetapi menunggu sentuhan 1x di layar TV agar suara keluar.'
+            : `${blockedCount} dari ${connectedCount} TV menunggu sentuhan 1x di layar TV agar suara keluar.`,
+      };
+    }
+
+    if (readyCount === connectedCount) {
+      return {
+        tone: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300',
+        icon: <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />,
+        text:
+          connectedCount === 1
+            ? 'TV terhubung & izin suara browser aktif (siap berbunyi).'
+            : `${connectedCount} TV terhubung & siap berbunyi.`,
+      };
+    }
+
+    return {
+      tone: 'border-border bg-background/80 text-muted-foreground',
+      icon: <Info size={12} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />,
+      text: 'TV terhubung — memeriksa izin suara browser TV…',
+    };
+  })();
 
   const handleToggleTvAudio = async () => {
     const nextState = !effectiveTvAudio;
@@ -192,11 +233,26 @@ export function AudioConfigPanel({
             </p>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
               {effectiveTvAudio
-                ? 'Aktif — Suara panggilan diputar pada TV / Layar Publik (sinkron lintas perangkat).'
+                ? publicDisplayAudioStatus?.connectedCount === 0
+                  ? 'Aktif — Belum ada Layar Publik (TV) yang terhubung.'
+                  : 'Aktif — Suara panggilan diputar pada TV / Layar Publik (sinkron lintas perangkat).'
                 : !isMasterAudioEnabled && isTvAudioEnabled
                   ? 'Nonaktif — Klik saklar untuk mengaktifkan kembali suara TV ruang tunggu.'
                   : 'Nonaktif — Layar Publik (TV ruang tunggu) dalam keadaan hening.'}
             </p>
+            {tvRealStatusBadge && (
+              <div
+                id="public-display-audio-real-status"
+                role="status"
+                className={cn(
+                  'mt-1.5 inline-flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium leading-snug',
+                  tvRealStatusBadge.tone,
+                )}
+              >
+                {tvRealStatusBadge.icon}
+                <span>{tvRealStatusBadge.text}</span>
+              </div>
+            )}
             {tvAudioError && (
               <p className="text-xs text-destructive pt-1 flex items-center gap-1" role="alert">
                 <AlertCircle size={12} className="shrink-0" aria-hidden="true" />
@@ -441,7 +497,10 @@ export function AudioConfigPanel({
                     Hidupkan <strong className="font-semibold text-foreground">Smart TV / Layar Publik</strong> di ruang tunggu aula dan sambungkan ke speaker aktif aula (menggunakan kabel colokan audio AUX/HDMI atau sambungan Bluetooth TV).
                   </li>
                   <li>
-                    Pastikan halaman <strong className="font-semibold text-foreground">Layar Publik (TV Antrean)</strong> sudah terbuka di layar TV. Jika muncul tombol <strong className="font-semibold text-foreground">&quot;Izinkan Suara&quot;</strong> di layar TV, klik tombol tersebut satu kali agar suara dapat berbunyi otomatis.
+                    Pastikan halaman <strong className="font-semibold text-foreground">Layar Publik (TV Antrean)</strong> sudah terbuka di layar TV. Jika muncul pengingat <strong className="font-semibold text-foreground">&quot;Ketuk untuk Suara TV&quot;</strong> meskipun saklar <strong className="font-semibold text-foreground">Audio 1</strong> sudah hijau, itu disebabkan aturan keamanan bawaan browser TV yang meminta 1x sentuhan setiap kali halaman baru dibuka atau di-<em>refresh</em>. Cukup sentuh layar, klik, atau tekan tombol OK/Enter sekali.
+                  </li>
+                  <li>
+                    <strong className="font-semibold text-foreground">Agar tidak perlu diklik setiap pagi:</strong> setel izin suara permanen <strong className="font-semibold text-foreground">1 kali saja</strong> di browser TV atau komputer melalui ikon setelan situs / gembok di samping alamat situs → <strong className="font-semibold text-foreground">Site settings / Setelan situs</strong> → <strong className="font-semibold text-foreground">Sound / Suara</strong> → pilih <strong className="font-semibold text-foreground">Allow / Izinkan</strong>.
                   </li>
                 </ul>
               </div>
@@ -485,7 +544,7 @@ export function AudioConfigPanel({
                     Tekan tombol <strong className="font-semibold text-foreground">&quot;Uji Suara&quot;</strong> di halaman <strong className="font-semibold text-foreground">Operasional → Audio</strong> ini untuk memastikan volume speaker <strong className="font-semibold text-foreground">perangkat lokal ini</strong> (laptop meja kader) dan membuka izin suara browser.
                   </li>
                   <li>
-                    Untuk memastikan suara TV ruang tunggu, atur volume fisik TV atau speaker aula serta pastikan tidak ada tombol <strong className="font-semibold text-foreground">&quot;Izinkan Suara&quot;</strong> yang belum diklik di layar TV.
+                    Untuk memastikan suara TV ruang tunggu, atur volume fisik TV atau speaker aula serta pastikan tidak ada pengingat <strong className="font-semibold text-foreground">&quot;Ketuk untuk Suara TV&quot;</strong> yang belum diklik di layar TV.
                   </li>
                 </ul>
               </div>
@@ -545,7 +604,7 @@ export function AudioConfigPanel({
                 </div>
                 <ul className="list-disc list-outside pl-5 space-y-1 text-muted-foreground text-[11px] leading-relaxed">
                   <li>
-                    <strong className="font-semibold text-foreground">Suara antrean tidak terdengar di aula:</strong> Pastikan saklar <strong className="font-semibold text-foreground">&quot;Audio 1 (Layar Publik)&quot;</strong> sudah berwarna HIJAU, periksa apakah tombol <strong className="font-semibold text-foreground">&quot;Izinkan Suara&quot;</strong> muncul di layar TV, serta cek volume fisik TV atau colokan kabel ke speaker aula.
+                    <strong className="font-semibold text-foreground">Suara antrean tidak terdengar di aula:</strong> Pastikan saklar <strong className="font-semibold text-foreground">&quot;Audio 1 (Layar Publik)&quot;</strong> sudah berwarna HIJAU, periksa keterangan status TV di bawahnya (bila tertulis menunggu sentuhan 1x, sentuh layar TV atau tekan tombol <strong className="font-semibold text-foreground">&quot;Ketuk untuk Suara TV&quot;</strong>), serta cek volume fisik TV atau colokan kabel ke speaker aula. Jika pengingat sering muncul ulang saat halaman di-<em>refresh</em>, atur izin permanen di browser TV (<strong className="font-semibold text-foreground">Site settings → Sound → Allow</strong>).
                   </li>
                   <li>
                     <strong className="font-semibold text-foreground">Suara terdengar dobel atau memantul (bergema):</strong> Pastikan saklar <strong className="font-semibold text-foreground">&quot;Audio 2 (Meja Pendaftaran)&quot;</strong> dalam kondisi MATI (abu-abu).

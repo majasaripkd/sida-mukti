@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 (globalThis as any).React = React;
+import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   TV_AUDIO_STORAGE_KEY,
@@ -15,6 +16,7 @@ import {
   setDeskAudioEnabled,
 } from "../src/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "../src/hooks/use-master-audio";
+import { AudioConfigPanel } from "../src/components/queue/audio-config-dialog";
 
 class MockStorage {
   private store: Record<string, string> = {};
@@ -317,6 +319,119 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
         pollingCode.includes("blockedCount") &&
         pollingCode.includes("unknownCount"),
       "use-versioned-polling.ts wajib ikut memantau perubahan publicDisplayAudioStatus",
+    );
+  });
+
+  await t.test("7. Kartu Bluetooth & Panduan Operasional — Ruang lingkup lokal, alasan nonaktif, status output & umpan balik, pengingat Audio 2", () => {
+    const dialogCode = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
+      "utf-8",
+    );
+
+    // 7.1 Judul & penjelasan ruang lingkup lokal Bluetooth
+    assert.ok(
+      dialogCode.includes("Bluetooth (Speaker Lokal / Cadangan)") &&
+        dialogCode.includes('id="bluetooth-toggle-btn"'),
+      "Kartu Bluetooth wajib menampilkan judul yang diperjelas dan menjaga ID #bluetooth-toggle-btn",
+    );
+    assert.ok(
+      dialogCode.includes("perangkat/browser ini saja") &&
+        dialogCode.includes("Smart TV / Layar Publik") &&
+        dialogCode.includes("Printer Portabel") &&
+        dialogCode.includes("disimpan lokal di browser ini"),
+      "Deskripsi Bluetooth wajib menjelaskan ruang lingkup lokal dan membedakannya dari TV serta Printer Portabel",
+    );
+
+    // 7.2 Kotak status saat saklar mati tidak membingungkan
+    assert.ok(
+      dialogCode.includes("if (!bluetoothToggle)") &&
+        dialogCode.includes("Saklar Bluetooth sedang nonaktif."),
+      "Saat saklar Bluetooth mati, status wajib tampil netral dan meminta saklar dinyalakan terlebih dahulu",
+    );
+
+    // 7.3 Alasan tombol nonaktif & kondisi bluetoothAvailable === false
+    assert.ok(
+      dialogCode.includes("bluetoothAvailable === false") &&
+        dialogCode.includes("isBluetoothSelectDisabled") &&
+        dialogCode.includes("bluetoothDisabledReason"),
+      "Tombol pilih Bluetooth wajib ikut nonaktif saat bluetoothAvailable === false dan menampilkan alasan dinamis di dalam kartu",
+    );
+    assert.ok(
+      dialogCode.includes("Google Chrome atau Microsoft Edge desktop") &&
+        dialogCode.includes("HTTPS") &&
+        dialogCode.includes("termasuk kabel, USB, atau HDMI"),
+      "Kartu Bluetooth wajib memuat catatan keterbatasan browser/HTTPS serta kemungkinan output non-Bluetooth",
+    );
+
+    // 7.4 Tampilan activeOutputLabel, isCustomOutputActive, dan feedback aksesibel
+    assert.ok(
+      dialogCode.includes("activeOutputLabel") &&
+        dialogCode.includes("isCustomOutputActive") &&
+        dialogCode.includes("feedbackText") &&
+        dialogCode.includes('role="status"') &&
+        dialogCode.includes('aria-live="polite"'),
+      "AudioConfigPanel wajib menampilkan activeOutputLabel, status isCustomOutputActive, dan feedback aksesibel",
+    );
+
+    // 7.5 Pengingat saat Bluetooth aktif tetapi Audio 2 masih nonaktif
+    assert.ok(
+      dialogCode.includes("showDeskAudio && bluetoothToggle && !effectiveDeskAudio") &&
+        dialogCode.includes("Audio 2 (Meja Pendaftaran) masih nonaktif") &&
+        dialogCode.includes("Audio 1 (Layar Publik)"),
+      "Wajib menampilkan pengingat kuning saat Bluetooth aktif tetapi Audio 2 masih nonaktif",
+    );
+
+    // 7.6 Label tombol pemutus output berbahasa Indonesia sambil menjaga ID & title
+    assert.ok(
+      dialogCode.includes('id="btn-disconnect-output"') &&
+        dialogCode.includes('title="Kembalikan output ke sistem default"') &&
+        dialogCode.includes("Putuskan Output") &&
+        !dialogCode.includes("Disconnect Output"),
+      "Tombol pemutus output wajib memakai label Bahasa Indonesia dengan tetap menjaga ID dan title lama",
+    );
+
+    // 7.7 Konsolidasi catatan Bluetooth di Panduan Operasional
+    assert.ok(
+      dialogCode.includes("pairing") &&
+        dialogCode.includes("Operasional → Printer Portabel") &&
+        dialogCode.includes("kabel audio fisik (AUX/HDMI)") &&
+        dialogCode.includes("delay"),
+      "Panduan Operasional wajib mengonsolidasikan langkah pairing, pembedaan 3 Bluetooth, dan saran kabel fisik",
+    );
+
+    // 7.8 Verifikasi larangan string usang / terlarang
+    assert.ok(
+      !dialogCode.includes("Izinkan Suara") &&
+        !dialogCode.includes("Aktifkan Suara") &&
+        !dialogCode.includes('id="audio-toggle-btn"'),
+      "AudioConfigPanel tidak boleh mengandung frasa terlarang atau ID saklar lama",
+    );
+
+    // 7.9 Render SSR awal (saklar Bluetooth mati): status netral tampil, tidak menampilkan 'Bluetooth tersedia pada sistem.'
+    const markup = renderToStaticMarkup(
+      React.createElement(AudioConfigPanel, { variant: "page" }),
+    );
+    assert.ok(
+      markup.includes("Bluetooth (Speaker Lokal / Cadangan)"),
+      "SSR harus merender judul kartu Bluetooth yang diperjelas",
+    );
+    assert.ok(
+      markup.includes("Saklar Bluetooth sedang nonaktif.") &&
+        !markup.includes("Bluetooth tersedia pada sistem."),
+      "SSR awal saat saklar Bluetooth mati tidak boleh menampilkan kotak 'Bluetooth tersedia pada sistem.'",
+    );
+    assert.ok(
+      markup.includes("Output sistem default") &&
+        markup.includes("Bawaan sistem"),
+      "SSR awal wajib menampilkan label output default sistem",
+    );
+    assert.ok(
+      markup.includes("Nyalakan saklar Bluetooth terlebih dahulu untuk memilih perangkat output lokal."),
+      "SSR awal wajib menampilkan teks alasan tombol pilih Bluetooth nonaktif secara langsung",
+    );
+    assert.ok(
+      markup.includes('id="btn-pilih-bluetooth"') && markup.includes('disabled=""'),
+      "SSR awal wajib menonaktifkan tombol pilih Bluetooth saat saklar mati",
     );
   });
 });

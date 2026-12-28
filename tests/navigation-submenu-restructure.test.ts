@@ -180,8 +180,10 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     const pages: Array<[string, string[]]> = [
       ["src/app/bidan/master-warga/warga-belum-skrining/page.tsx", ["WargaBelumSkriningContainer"]],
       ["src/app/bidan/master-warga/data-warga/page.tsx", ["MasterWargaContainer", 'title="Data Warga"']],
-      ["src/app/bidan/master-warga/status-medis/page.tsx", ["StatusMedisContainer", 'title="Status Medis"', "listStatusMedisWargaPaginated"]],
-      ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Sasaran"', "getJumlahSasaranIndividu"]],
+      ["src/app/bidan/master-warga/status-medis/page.tsx", ["StatusMedisContainer", 'title="Status Ibu"', "listStatusMedisWargaPaginated"]],
+      ["src/app/bidan/master-warga/wilayah/page.tsx", ["WilayahContainer", 'title="Wilayah RT/RW"']],
+      ["src/app/bidan/master-warga/status-usia/page.tsx", ["StatusUsiaContainer", 'title="Aturan Status Usia"', "getStatusUsiaOverview"]],
+      ["src/app/bidan/master-warga/sasaran/page.tsx", ["SasaranContainer", 'title="Rekap Sasaran"', "getJumlahSasaranIndividu"]],
       ["src/app/meja-kluster-2/riwayat-skrining/data-riwayat/page.tsx", ['title="Data Riwayat K2"', "initialPeriode={initialPeriode}", "hideTabBar"]],
       ["src/app/meja-kluster-2/riwayat-skrining/kewajiban-tahunan/page.tsx", ['title="Kewajiban Tahunan"', "KewajibanTahunanKluster2Container"]],
       ["src/app/bidan/master-warga/laporan/page.tsx", ["LaporanContainer", 'title="Laporan"', "force-dynamic", "revalidate = 0"]],
@@ -228,6 +230,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
 
     // Master Warga: 4 submenu, default Data Warga
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/data-warga"'));
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/wilayah"'));
     assert.ok(
       !bidanLayout.includes("alwaysNavigateToDefault: true"),
       "Master Warga tidak boleh lagi memakai alwaysNavigateToDefault: true agar accordion dapat dibuka/tutup normal"
@@ -238,24 +241,27 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     );
     assert.ok(
       bidanLayout.indexOf('label: "Data Warga"') <
-        bidanLayout.indexOf('label: "Status Usia"') &&
-        bidanLayout.indexOf('label: "Status Usia"') <
-          bidanLayout.indexOf('label: "Status Medis"') &&
-        bidanLayout.indexOf('label: "Status Medis"') <
-          bidanLayout.indexOf('label: "Sasaran"'),
-      "Urutan submenu Master Warga wajib Data Warga -> Status Usia -> Status Medis -> Sasaran"
+        bidanLayout.indexOf('label: "Status Ibu"') &&
+        bidanLayout.indexOf('label: "Status Ibu"') <
+          bidanLayout.indexOf('label: "Wilayah RT/RW"') &&
+        bidanLayout.indexOf('label: "Wilayah RT/RW"') <
+          bidanLayout.indexOf('label: "Aturan Status Usia"'),
+      "Urutan submenu Master Warga wajib Data Warga -> Status Ibu -> Wilayah RT/RW -> Aturan Status Usia"
     );
 
-    // Pelaporan: 3 submenu, default Warga Belum Skrining
+    // Pelaporan: 4 submenu, default Warga Belum Skrining
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/warga-belum-skrining"'));
+    assert.ok(bidanLayout.includes('href: "/bidan/master-warga/sasaran"'));
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/hasil-skrining"'));
     assert.ok(bidanLayout.includes('href: "/bidan/master-warga/laporan"'));
     assert.ok(
       bidanLayout.indexOf('label: "Warga Belum Skrining"') <
-        bidanLayout.indexOf('label: "Hasil Skrining"') &&
+        bidanLayout.indexOf('label: "Rekap Sasaran"') &&
+        bidanLayout.indexOf('label: "Rekap Sasaran"') <
+          bidanLayout.indexOf('label: "Hasil Skrining"') &&
         bidanLayout.indexOf('label: "Hasil Skrining"') <
           bidanLayout.indexOf('label: "Laporan"'),
-      "Urutan submenu Pelaporan wajib Warga Belum Skrining -> Hasil Skrining -> Laporan"
+      "Urutan submenu Pelaporan wajib Warga Belum Skrining -> Rekap Sasaran -> Hasil Skrining -> Laporan"
     );
 
     // Kader: 3 submenu, menu akun/sistem dipisahkan ke Avatar Bidan
@@ -275,7 +281,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(!bidanLayout.includes('href: "/bidan/user/log-aktivitas"'), "Log Aktivitas wajib dipindahkan dari sidebar ke menu Avatar");
 
     assert.ok(
-      bidanLayout.includes('description: "Kelola seluruh data warga dan impor data"'),
+      bidanLayout.includes('description: "Input manual, impor Excel, dan kelola biodata seluruh warga"'),
       "Deskripsi submenu Data Warga wajib diperbarui tanpa menyebut laporan"
     );
     assert.ok(
@@ -436,6 +442,7 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
 
     const areaPengelolaan = readRepoFile("src/components/bidan/master-warga/area-pengelolaan.tsx");
     assert.ok(!areaPengelolaan.includes('id="laporan-btn"'), "Tombol Laporan wajib dihilangkan dari AreaPengelolaan");
+    assert.ok(!areaPengelolaan.includes('id="kelola-wilayah-btn"'), "Tombol Kelola RT/RW wajib dihilangkan dari AreaPengelolaan karena dipindah ke submenu Wilayah RT/RW");
     assert.ok(areaPengelolaan.includes('id="tambah-warga-btn"'), "Tombol Tambah Warga wajib tetap ada di AreaPengelolaan");
     assert.ok(areaPengelolaan.includes('id="import-warga-btn"'), "Tombol Import Warga wajib tetap ada di AreaPengelolaan");
     assert.ok(areaPengelolaan.includes("grid-cols-2 xl:flex"), "Grid tombol aksi Data Warga wajib menyesuaikan untuk 2 tombol");

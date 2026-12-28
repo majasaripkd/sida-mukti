@@ -20,7 +20,7 @@ export default async function SasaranPage() {
 
   return (
     <SasaranContainer
-      title="Sasaran"
+      title="Rekap Sasaran"
       initialSasaran={initialSasaran}
       initialWargaResult={initialWargaResult}
       initialAturanStatusUsia={initialAturanStatusUsia}

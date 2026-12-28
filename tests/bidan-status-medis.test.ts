@@ -572,17 +572,21 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
   await t.test("5. Kontrak statis keamanan, UI modal, penghapusan teks lama, dan sinkronisasi Meja Pendaftaran", () => {
     const bidanLayout = readRepoFile("src/app/bidan/layout.tsx");
     assert.ok(
-      bidanLayout.indexOf('label: "Warga Belum Skrining"') <
-        bidanLayout.indexOf('label: "Data Warga"') &&
-        bidanLayout.indexOf('label: "Data Warga"') <
-          bidanLayout.indexOf('label: "Status Medis"') &&
-        bidanLayout.indexOf('label: "Status Medis"') <
-          bidanLayout.indexOf('label: "Sasaran"') &&
-        bidanLayout.indexOf('label: "Sasaran"') <
+      bidanLayout.indexOf('label: "Data Warga"') <
+        bidanLayout.indexOf('label: "Status Ibu"') &&
+        bidanLayout.indexOf('label: "Status Ibu"') <
+          bidanLayout.indexOf('label: "Wilayah RT/RW"') &&
+        bidanLayout.indexOf('label: "Wilayah RT/RW"') <
+          bidanLayout.indexOf('label: "Aturan Status Usia"') &&
+        bidanLayout.indexOf('label: "Aturan Status Usia"') <
+          bidanLayout.indexOf('label: "Warga Belum Skrining"') &&
+        bidanLayout.indexOf('label: "Warga Belum Skrining"') <
+          bidanLayout.indexOf('label: "Rekap Sasaran"') &&
+        bidanLayout.indexOf('label: "Rekap Sasaran"') <
           bidanLayout.indexOf('label: "Hasil Skrining"') &&
         bidanLayout.indexOf('label: "Hasil Skrining"') <
           bidanLayout.indexOf('label: "Laporan"'),
-      "Urutan submenu Master Warga wajib sesuai spesifikasi",
+      "Urutan submenu Master Warga dan Pelaporan wajib sesuai spesifikasi Opsi B",
     );
 
     const wargaCards = readRepoFile("src/components/bidan/master-warga/warga-cards-section.tsx");

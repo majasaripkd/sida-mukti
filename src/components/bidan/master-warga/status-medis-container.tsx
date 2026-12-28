@@ -107,7 +107,7 @@ interface StatusMedisContainerProps {
 
 export function StatusMedisContainer({
   initialWargaResult,
-  title = "Status Medis",
+  title = "Status Ibu",
 }: StatusMedisContainerProps) {
   // ─── Filter States ───
   const { wilayah: wilayahOptions } = useWilayahOptions();
@@ -442,7 +442,25 @@ export function StatusMedisContainer({
 
   return (
     <MenuPage title={title}>
-      <div className="flex flex-col space-y-6">
+      <div className="flex flex-col space-y-5">
+        {/* ── Header Judul & Keterangan Ringkas ── */}
+        <div
+          style={revealStyle(0)}
+          className="op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm"
+        >
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
+            <HeartPulse className="h-4 w-4 sm:h-5 sm:w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
+              Status Ibu
+            </h2>
+            <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
+              Khusus warga perempuan untuk mengelola status Ibu Hamil, Ibu Nifas, dan Ibu Menyusui beserta riwayatnya.
+            </p>
+          </div>
+        </div>
+
         {/* ── Area Pencarian & Filter (selaras dengan Data Warga) ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.controls)}

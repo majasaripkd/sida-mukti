@@ -639,9 +639,15 @@ test("Bidan Status Usia Tahap 1 — Unit & Integration Suite (sida_mukti_test)",
 
     const layout = readRepoFile("src/app/bidan/layout.tsx");
     const idxDataWarga = layout.indexOf('label: "Data Warga"');
-    const idxStatusUsia = layout.indexOf('label: "Status Usia"');
-    const idxStatusMedis = layout.indexOf('label: "Status Medis"');
-    assert.ok(idxDataWarga > 0 && idxStatusUsia > idxDataWarga && idxStatusMedis > idxStatusUsia);
+    const idxStatusIbu = layout.indexOf('label: "Status Ibu"');
+    const idxWilayah = layout.indexOf('label: "Wilayah RT/RW"');
+    const idxStatusUsia = layout.indexOf('label: "Aturan Status Usia"');
+    assert.ok(
+      idxDataWarga > 0 &&
+        idxStatusIbu > idxDataWarga &&
+        idxWilayah > idxStatusIbu &&
+        idxStatusUsia > idxWilayah,
+    );
     assert.ok(layout.includes('href: "/bidan/master-warga/status-usia"'));
 
     const schema = readRepoFile("prisma/schema.prisma");

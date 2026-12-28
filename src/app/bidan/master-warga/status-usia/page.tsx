@@ -9,7 +9,7 @@ export default async function StatusUsiaPage() {
 
   return (
     <StatusUsiaContainer
-      title="Status Usia"
+      title="Aturan Status Usia"
       initialOverview={initialOverview}
     />
   );

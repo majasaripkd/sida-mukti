@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Database } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
+import { revealStyle } from "@/components/ui/stagger";
 import { AreaPengelolaan } from "./area-pengelolaan";
 import { WargaCardsSection } from "./warga-cards-section";
 import { TambahWargaModal } from "./tambah-warga-modal";
 import { ImportWargaModal } from "./import-warga-modal";
-import { KelolaWilayahModal } from "./kelola-wilayah-modal";
 import { useWilayahOptions } from "@/hooks/use-wilayah-options";
 import { buildRtFilterOptions } from "@/lib/wilayah-config";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
@@ -56,7 +57,7 @@ export function MasterWargaContainer({
   title = "Master Warga",
 }: MasterWargaContainerProps) {
   // ─── Filter States ───
-  const { wilayah: wilayahOptions, refresh: refreshWilayah } = useWilayahOptions();
+  const { wilayah: wilayahOptions } = useWilayahOptions();
   const [domisili, setDomisili] = useState<string>("Semua Domisili");
   const [rw, setRw] = useState<string>("");
   const [rt, setRt] = useState<string>("");
@@ -77,7 +78,6 @@ export function MasterWargaContainer({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isTambahModalOpen, setIsTambahModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
-  const [isKelolaWilayahModalOpen, setIsKelolaWilayahModalOpen] = useState<boolean>(false);
 
   // ─── Real-Time Sync & Online/Offline States (§1.2, §23.3) ───
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -400,7 +400,25 @@ export function MasterWargaContainer({
 
   return (
     <MenuPage title={title}>
-      <div className="flex flex-col space-y-6">
+      <div className="flex flex-col space-y-5">
+        {/* ── Header Judul & Keterangan Ringkas ── */}
+        <div
+          style={revealStyle(0)}
+          className="op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm"
+        >
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
+            <Database className="h-4 w-4 sm:h-5 sm:w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
+              Data Warga
+            </h2>
+            <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
+              Kelola biodata seluruh warga melalui input manual, impor Excel, atau pembaruan data.
+            </p>
+          </div>
+        </div>
+
         {/* ── 1. Area Pengelolaan Data Warga (§4.1, §5.1, §5.2) ── */}
         <AreaPengelolaan
           domisili={domisili}
@@ -419,7 +437,6 @@ export function MasterWargaContainer({
           onImportWargaClick={() => {
             setIsImportModalOpen(true);
           }}
-          onKelolaWilayahClick={() => setIsKelolaWilayahModalOpen(true)}
         />
 
         {/* ── 2. Data Warga — Card View & Infinite Scroll (§6.1, §6.2, §6.3, §6.4) ── */}
@@ -446,16 +463,6 @@ export function MasterWargaContainer({
           onImportSuccess={async () => {
             // Pembaruan data real-time tanpa refresh halaman (§3.2, §23.3)
             await fetchWargaData(true);
-          }}
-        />
-
-        {/* ── 5. Pop-Up Pengelolaan RT/RW Dinamis ── */}
-        <KelolaWilayahModal
-          isOpen={isKelolaWilayahModalOpen}
-          onClose={() => setIsKelolaWilayahModalOpen(false)}
-          onWilayahUpdated={() => {
-            void refreshWilayah();
-            void fetchWargaData(true);
           }}
         />
       </div>

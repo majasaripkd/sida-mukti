@@ -14,7 +14,7 @@ export default async function StatusMedisPage() {
 
   return (
     <StatusMedisContainer
-      title="Status Medis"
+      title="Status Ibu"
       initialWargaResult={initialWargaResult}
     />
   );

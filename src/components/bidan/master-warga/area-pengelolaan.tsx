@@ -9,7 +9,6 @@ import {
   MapPin,
   Home,
   ChevronDown,
-  Settings2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/search-input";
@@ -44,6 +43,7 @@ export interface AreaPengelolaanProps {
   /** @deprecated Tombol Download Template dipindahkan ke dalam modal Import Data Warga */
   onDownloadTemplateClick?: () => void;
   onImportWargaClick?: () => void;
+  /** @deprecated Tombol Kelola RT/RW dipindahkan ke submenu Wilayah RT/RW */
   onKelolaWilayahClick?: () => void;
   /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Sasaran */
   onDownloadSasaranClick?: () => void;
@@ -136,7 +136,6 @@ export function AreaPengelolaan({
   onSearchChange,
   onTambahWargaClick,
   onImportWargaClick,
-  onKelolaWilayahClick,
   className,
 }: AreaPengelolaanProps) {
   const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
@@ -187,7 +186,7 @@ export function AreaPengelolaan({
           />
         </div>
 
-        {/* Action Buttons: Tambah Warga, Import Warga, Kelola RT/RW */}
+        {/* Action Buttons: Tambah Warga, Import Warga */}
         <div className="grid grid-cols-2 xl:flex xl:items-center gap-2 shrink-0">
           {/* Tambah Warga — Primary pill button (§4.1, _Global/03.md §18.6) */}
           <Button
@@ -196,7 +195,7 @@ export function AreaPengelolaan({
             variant="default"
             size="sm"
             onClick={onTambahWargaClick}
-            className="col-span-2 xl:col-span-1 flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap w-full xl:w-[144px]"
+            className="flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap w-full xl:w-[144px]"
           >
             <UserPlus className="h-4 w-4 stroke-[2]" />
             <span>Tambah Warga</span>
@@ -213,19 +212,6 @@ export function AreaPengelolaan({
           >
             <Upload className="h-4 w-4 stroke-[1.75]" />
             <span>Import Warga</span>
-          </Button>
-
-          {/* Kelola RT/RW — Outline button sejajar dengan Import Warga */}
-          <Button
-            type="button"
-            id="kelola-wilayah-btn"
-            variant="outline"
-            size="sm"
-            onClick={onKelolaWilayahClick}
-            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[140px]"
-          >
-            <Settings2 className="h-4 w-4 stroke-[1.75]" />
-            <span>Kelola RT/RW</span>
           </Button>
         </div>
       </div>

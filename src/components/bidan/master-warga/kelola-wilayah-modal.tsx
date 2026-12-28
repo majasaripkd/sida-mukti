@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   MapPin,
@@ -36,10 +36,22 @@ import type {
   WilayahRtDetail,
 } from "@/server/wilayah";
 
+export interface WilayahSyncState {
+  isLoading: boolean;
+  isOnline: boolean;
+  lastSyncTime: string;
+}
+
 export interface KelolaWilayahModalProps {
   isOpen: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   onWilayahUpdated?: () => void;
+  /** Mode tampilan: "modal" (default) atau "page" untuk halaman submenu penuh. */
+  variant?: "modal" | "page";
+  /** Pemicu muat ulang data dari luar (mis. tombol sinkronisasi navbar). */
+  refreshKey?: number;
+  /** Callback status pemuatan/sinkronisasi agar dapat ditampilkan di navbar. */
+  onSyncStateChange?: (state: WilayahSyncState) => void;
 }
 
 type PendingActionState =
@@ -89,14 +101,21 @@ export function KelolaWilayahModal({
   isOpen,
   onClose,
   onWilayahUpdated,
+  variant = "modal",
+  refreshKey,
+  onSyncStateChange,
 }: Readonly<KelolaWilayahModalProps>) {
+  const isPage = variant === "page";
   const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<"kelola" | "riwayat">("kelola");
 
   const [overview, setOverview] = useState<WilayahManagementOverview | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [lastSyncTime, setLastSyncTime] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const lastRefreshKeyRef = useRef<number | undefined>(refreshKey);
 
   const [expandedRws, setExpandedRws] = useState<Set<string>>(new Set());
 
@@ -129,13 +148,13 @@ export function KelolaWilayahModal({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isPage) return;
     const orig = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = orig;
     };
-  }, [isOpen]);
+  }, [isOpen, isPage]);
 
   const fetchOverview = useCallback(async () => {
     setIsLoading(true);
@@ -153,12 +172,22 @@ export function KelolaWilayahModal({
       }
       const data = json.data as WilayahManagementOverview;
       setOverview(data);
+      setIsOnline(true);
+      setLastSyncTime(
+        new Date().toLocaleTimeString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }),
+      );
       setExpandedRws((prev) => {
         if (prev.size > 0) return prev;
         const first = data.rw_list[0]?.kode_rw;
         return first ? new Set([first]) : new Set();
       });
     } catch (err) {
+      setIsOnline(false);
       setLoadError(err instanceof Error ? err.message : "Gagal memuat data wilayah.");
     } finally {
       setIsLoading(false);
@@ -173,6 +202,18 @@ export function KelolaWilayahModal({
       void fetchOverview();
     }
   }, [isOpen, fetchOverview]);
+
+  useEffect(() => {
+    if (refreshKey === undefined || refreshKey === lastRefreshKeyRef.current) return;
+    lastRefreshKeyRef.current = refreshKey;
+    if (isOpen) {
+      void fetchOverview();
+    }
+  }, [refreshKey, isOpen, fetchOverview]);
+
+  useEffect(() => {
+    onSyncStateChange?.({ isLoading, isOnline, lastSyncTime });
+  }, [isLoading, isOnline, lastSyncTime, onSyncStateChange]);
 
   const targetRwOptions = useMemo(() => {
     if (!overview) return [];
@@ -460,7 +501,8 @@ export function KelolaWilayahModal({
     }
   };
 
-  if (!isMounted || !isOpen) return null;
+  if (!isOpen) return null;
+  if (!isPage && !isMounted) return null;
 
   const totalRwAktif = overview?.rw_list.filter((r) => r.is_active).length ?? 0;
   const totalRtAktif =
@@ -469,21 +511,17 @@ export function KelolaWilayahModal({
       0,
     ) ?? 0;
 
-  return createPortal(
+  const contentCard = (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="kelola-wilayah-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
+      className={cn(
+        "flex w-full flex-col overflow-hidden rounded-2xl bg-white",
+        isPage
+          ? "border border-gray-100/90 shadow-sm"
+          : "relative z-10 max-h-[92vh] max-w-4xl border border-gray-200 shadow-2xl",
+      )}
     >
-      <div
-        className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm transition-opacity"
-        aria-hidden="true"
-        onClick={onClose}
-      />
-
-      <div className="relative z-10 flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl">
-        {/* ── Header ── */}
+      {/* ── Header (hanya mode modal) ── */}
+      {!isPage && (
         <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700 border border-green-100">
@@ -505,16 +543,22 @@ export function KelolaWilayahModal({
           <button
             type="button"
             id="btn-tutup-kelola-wilayah"
-            onClick={onClose}
+            onClick={() => onClose?.()}
             aria-label="Tutup modal Kelola RT/RW"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
+      )}
 
-        {/* ── Tabs ── */}
-        <div className="flex items-center gap-2 border-b border-gray-100 bg-gray-50/70 px-4 py-2 sm:px-6">
+      {/* ── Tabs ── */}
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/70 px-4 py-2.5 sm:px-6",
+        )}
+      >
+        <div className="flex items-center gap-2">
           <button
             type="button"
             id="tab-wilayah-kelola"
@@ -550,8 +594,25 @@ export function KelolaWilayahModal({
           </button>
         </div>
 
-        {/* ── Scrollable Content ── */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+        {isPage && (
+          <p className="text-[11px] font-medium text-gray-500">
+            <span className="font-semibold text-emerald-700">{totalRwAktif} RW aktif</span>
+            {" • "}
+            <span className="font-semibold text-emerald-700">{totalRtAktif} RT aktif</span>
+            <span className="hidden md:inline">
+              {" — data historis & laporan lama selalu terlindungi"}
+            </span>
+          </p>
+        )}
+      </div>
+
+      {/* ── Content ── */}
+      <div
+        className={cn(
+          "px-4 py-4 sm:px-6 space-y-4",
+          !isPage && "flex-1 overflow-y-auto",
+        )}
+      >
           {/* Feedback alert */}
           {feedback && (
             <div
@@ -1230,13 +1291,34 @@ export function KelolaWilayahModal({
           )}
         </div>
 
-        {/* ── Footer ── */}
+      {/* ── Footer (hanya mode modal) ── */}
+      {!isPage && (
         <div className="flex items-center justify-end border-t border-gray-100 bg-gray-50/70 px-4 py-3 sm:px-6">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+          <Button type="button" variant="outline" size="sm" onClick={() => onClose?.()}>
             Tutup
           </Button>
         </div>
-      </div>
+      )}
+    </div>
+  );
+
+  if (isPage) {
+    return contentCard;
+  }
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="kelola-wilayah-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
+    >
+      <div
+        className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm transition-opacity"
+        aria-hidden="true"
+        onClick={() => onClose?.()}
+      />
+      {contentCard}
     </div>,
     document.body,
   );

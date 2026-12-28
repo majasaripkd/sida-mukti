@@ -215,7 +215,7 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(!wargaCards.includes("hasil-skrining"), "Data Warga tidak boleh memiliki tautan silang ke Hasil Skrining");
 
     const layout = readRepoFile("src/app/bidan/layout.tsx");
-    const idxSasaran = layout.indexOf('label: "Sasaran"');
+    const idxSasaran = layout.indexOf('label: "Rekap Sasaran"');
     const idxHasil = layout.indexOf('label: "Hasil Skrining"');
     const idxLaporan = layout.indexOf('label: "Laporan"');
     assert.ok(idxSasaran > 0 && idxHasil > idxSasaran && idxLaporan > idxHasil);

@@ -1,18 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import {
-  UploadCloud,
   FileSpreadsheet,
   AlertTriangle,
   AlertCircle,
   CheckCircle2,
   X,
   Plus,
-  ArrowLeft,
   RotateCcw,
-  FileText,
-  Info,
   Loader2,
   Download,
 } from "lucide-react";
@@ -36,9 +33,13 @@ import {
 
 interface ImportWargaModalProps {
   isOpen: boolean;
-  onClose: () => void;
-  onImportSuccess: (count: number) => void;
+  onClose?: () => void;
+  onImportSuccess?: (count: number) => void;
   onDownloadTemplate?: () => Promise<void> | void;
+  /** Mode tampilan: "modal" (default) atau "page" untuk halaman submenu penuh. */
+  variant?: "modal" | "page";
+  /** Callback status berkas sudah divalidasi namun belum disimpan ke database. */
+  onDirtyStateChange?: (hasUnsavedData: boolean) => void;
 }
 
 export function ImportWargaModal({
@@ -46,7 +47,10 @@ export function ImportWargaModal({
   onClose,
   onImportSuccess,
   onDownloadTemplate,
+  variant = "modal",
+  onDirtyStateChange,
 }: ImportWargaModalProps) {
+  const isPage = variant === "page";
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState<boolean>(false);
@@ -62,6 +66,7 @@ export function ImportWargaModal({
   const [isDownloadingTemplate, setIsDownloadingTemplate] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef<boolean>(false);
 
   // Reset state saat modal dibuka/ditutup
   useEffect(() => {
@@ -70,6 +75,7 @@ export function ImportWargaModal({
       setFileError(null);
       setValidationResult(null);
       setIsSaving(false);
+      savingRef.current = false;
       setSaveError(null);
       setActiveTab("semua");
       setShowSuccessModal(false);
@@ -78,9 +84,39 @@ export function ImportWargaModal({
     }
   }, [isOpen]);
 
+  // Beri tahu parent bila berkas sudah divalidasi namun belum disimpan
+  useEffect(() => {
+    const hasUnsaved = Boolean(
+      isOpen && validationResult && !showSuccessModal,
+    );
+    onDirtyStateChange?.(hasUnsaved);
+    return () => {
+      onDirtyStateChange?.(false);
+    };
+  }, [isOpen, validationResult, showSuccessModal, onDirtyStateChange]);
+
+  const resetFormState = () => {
+    setSelectedFile(null);
+    setFileError(null);
+    setValidationResult(null);
+    setIsSaving(false);
+    savingRef.current = false;
+    setSaveError(null);
+    setActiveTab("semua");
+    setShowSuccessModal(false);
+    setImportedCount(0);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
   const handleCloseSuccessModal = () => {
     setShowSuccessModal(false);
-    onClose();
+    if (isPage) {
+      resetFormState();
+      return;
+    }
+    onClose?.();
   };
 
   const handleDownloadTemplate = async () => {
@@ -248,7 +284,9 @@ export function ImportWargaModal({
    */
   const handleExecuteImport = async () => {
     if (!validationResult || !validationResult.isValid) return;
+    if (savingRef.current || isSaving) return;
 
+    savingRef.current = true;
     setIsSaving(true);
     setSaveError(null);
 
@@ -299,7 +337,7 @@ export function ImportWargaModal({
       // Berhasil import
       const count = json.count || payloadRows.length;
       setImportedCount(count);
-      onImportSuccess(count);
+      onImportSuccess?.(count);
       setShowSuccessModal(true);
     } catch (err) {
       console.error("[ImportWarga] Execute Error:", err);
@@ -311,6 +349,7 @@ export function ImportWargaModal({
         ),
       );
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -348,84 +387,11 @@ export function ImportWargaModal({
         ? validationResult.rows.filter(isProblematicFormatRow)
         : validationResult?.rows || [];
 
-  return (
-    <>
-      <Modal
-        isOpen={isOpen && !showSuccessModal}
-        onClose={onClose}
-        closeOnBackdropClick={false}
-        closeOnEsc={false}
-        hideCloseButton={true}
-        title={
-          <div
-            className="flex items-center gap-2.5 font-[family-name:var(--font-roboto)]"
-            style={{ fontFamily: "var(--font-roboto), sans-serif" }}
-          >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-green-50 text-green-600 border border-green-200">
-              <FileSpreadsheet className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-gray-900 leading-tight">
-                Import Warga
-              </h2>
-            </div>
-          </div>
-        }
-        size="xl"
-        className="max-w-5xl xl:max-w-6xl w-full font-[family-name:var(--font-roboto)]"
-        footer={
-          <div
-            className="flex flex-wrap justify-end items-center gap-3 font-[family-name:var(--font-roboto)]"
-            style={{ fontFamily: "var(--font-roboto), sans-serif" }}
-          >
-            {/* Tombol Kembali mendampingi tombol Import */}
-            <Button
-              type="button"
-              id="import-warga-kembali-btn"
-              variant="outline"
-              onClick={onClose}
-              disabled={isSaving || isValidating}
-            >Kembali</Button>
-
-            {/* Tombol Import di pojok kanan bawah */}
-            <Button
-              type="button"
-              id="import-warga-submit-btn"
-              variant="default"
-              onClick={handleExecuteImport}
-              disabled={
-                !validationResult ||
-                !validationResult.isValid ||
-                isSaving ||
-                isValidating
-              }
-              isLoading={isSaving}
-              loadingLabel="Menyimpan"
-            >
-              Import
-            </Button>
-
-            {/* Tombol Download Template di sebelah kanan tombol Import */}
-            <Button
-              type="button"
-              id="download-template-btn"
-              variant="outline"
-              onClick={handleDownloadTemplate}
-              disabled={isDownloadingTemplate || isSaving}
-              isLoading={isDownloadingTemplate}
-              loadingLabel="Mengunduh..."
-              className="flex items-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap"
-            >
-              <Download className="h-4 w-4 stroke-[1.75]" />
-              <span>Download Template</span>
-            </Button>
-          </div>
-        }
-      >
-        <div
-          className="space-y-5 text-xs font-[family-name:var(--font-roboto)]"
-          style={{ fontFamily: "var(--font-roboto), sans-serif" }}
-        >
+  const mainContent = (
+    <div
+      className="space-y-5 text-xs font-[family-name:var(--font-roboto)]"
+      style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+    >
           {/* ── 1. AREA PEMILIHAN FILE DENGAN TOMBOL (+) (§12.1, §12.3) ── */}
           <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
             <input
@@ -866,6 +832,217 @@ export function ImportWargaModal({
           {/* ── 4. PANDUAN IMPORT DATA WARGA (COLLAPSIBLE / ACCORDION) ── */}
           <PanduanImportWarga hasFileSelected={!!selectedFile} />
         </div>
+  );
+
+  if (isPage) {
+    if (!isOpen) return null;
+
+    if (showSuccessModal) {
+      return (
+        <div
+          className="flex flex-col items-center justify-center rounded-2xl border border-emerald-200 bg-white px-6 py-12 text-center shadow-sm space-y-4 font-[family-name:var(--font-roboto)]"
+          style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+        >
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+            <CheckCircle2 className="h-9 w-9 stroke-[2]" />
+          </div>
+
+          <div className="space-y-1.5 max-w-md">
+            <h3
+              id="import-warga-success-title"
+              className="text-lg font-bold text-gray-900"
+            >
+              Import Warga telah sukses
+            </h3>
+            <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
+              {importedCount > 0
+                ? `Sebanyak ${importedCount} data warga baru telah berhasil disimpan ke dalam sistem.`
+                : "Seluruh data warga baru telah berhasil disimpan ke dalam sistem."}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2 w-full sm:w-auto">
+            <Button
+              id="import-warga-success-tutup-btn"
+              type="button"
+              variant="outline"
+              onClick={handleCloseSuccessModal}
+              className="w-full sm:w-auto text-xs h-10 px-5 rounded-xl font-semibold"
+            >
+              <RotateCcw className="h-4 w-4 mr-1.5" />
+              Import Berkas Lain
+            </Button>
+            <Button
+              asChild
+              variant="default"
+              className="w-full sm:w-auto text-xs h-10 px-5 rounded-xl font-semibold shadow-sm"
+            >
+              <Link href="/bidan/master-warga/data-warga">Lihat Data Warga</Link>
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="flex w-full flex-col overflow-hidden rounded-2xl border border-gray-100/90 bg-white shadow-sm font-[family-name:var(--font-roboto)]"
+        style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 bg-gray-50/70 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-green-50 text-green-700 border border-green-200">
+              <FileSpreadsheet className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-gray-900 leading-tight">
+                Unggah &amp; Validasi Berkas Excel
+              </p>
+              <p className="text-[11px] text-gray-500 leading-snug">
+                Format wajib .xlsx • Maks. {MAX_IMPORT_DATA_ROWS.toLocaleString("id-ID")} data • Maks. 5 MB
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            id="download-template-btn"
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadTemplate}
+            disabled={isDownloadingTemplate || isSaving}
+            isLoading={isDownloadingTemplate}
+            loadingLabel="Mengunduh..."
+            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full sm:w-auto"
+          >
+            <Download className="h-4 w-4 stroke-[1.75]" />
+            <span>Download Template</span>
+          </Button>
+        </div>
+
+        <div className="p-4 sm:p-6">{mainContent}</div>
+
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-gray-100 bg-gray-50/70 px-4 py-3 sm:px-6">
+          <p className="text-[11px] text-gray-500">
+            {validationResult && !showSuccessModal
+              ? validationResult.isValid
+                ? `Siap menyimpan ${validationResult.totalRows} data warga valid ke database.`
+                : "Perbaiki kesalahan pada file Excel lalu unggah ulang."
+              : "Pastikan data menggunakan template resmi agar validasi berjalan lancar."}
+          </p>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
+            <Button
+              type="button"
+              id="import-warga-reset-btn"
+              variant="outline"
+              size="sm"
+              onClick={handleResetFile}
+              disabled={!selectedFile || isSaving || isValidating}
+              className="flex items-center gap-1.5"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Berkas</span>
+            </Button>
+
+            <Button
+              type="button"
+              id="import-warga-submit-btn"
+              variant="default"
+              size="sm"
+              onClick={handleExecuteImport}
+              disabled={
+                !validationResult ||
+                !validationResult.isValid ||
+                isSaving ||
+                isValidating
+              }
+              isLoading={isSaving}
+              loadingLabel="Menyimpan"
+            >
+              Import Data
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Modal
+        isOpen={isOpen && !showSuccessModal}
+        onClose={() => onClose?.()}
+        closeOnBackdropClick={false}
+        closeOnEsc={false}
+        hideCloseButton={true}
+        title={
+          <div
+            className="flex items-center gap-2.5 font-[family-name:var(--font-roboto)]"
+            style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+          >
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-green-50 text-green-600 border border-green-200">
+              <FileSpreadsheet className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-gray-900 leading-tight">
+                Import Warga
+              </h2>
+            </div>
+          </div>
+        }
+        size="xl"
+        className="max-w-5xl xl:max-w-6xl w-full font-[family-name:var(--font-roboto)]"
+        footer={
+          <div
+            className="flex flex-wrap justify-end items-center gap-3 font-[family-name:var(--font-roboto)]"
+            style={{ fontFamily: "var(--font-roboto), sans-serif" }}
+          >
+            {/* Tombol Kembali mendampingi tombol Import */}
+            <Button
+              type="button"
+              id="import-warga-kembali-btn"
+              variant="outline"
+              onClick={() => onClose?.()}
+              disabled={isSaving || isValidating}
+            >Kembali</Button>
+
+            {/* Tombol Import di pojok kanan bawah */}
+            <Button
+              type="button"
+              id="import-warga-submit-btn"
+              variant="default"
+              onClick={handleExecuteImport}
+              disabled={
+                !validationResult ||
+                !validationResult.isValid ||
+                isSaving ||
+                isValidating
+              }
+              isLoading={isSaving}
+              loadingLabel="Menyimpan"
+            >
+              Import
+            </Button>
+
+            {/* Tombol Download Template di sebelah kanan tombol Import */}
+            <Button
+              type="button"
+              id="download-template-btn"
+              variant="outline"
+              onClick={handleDownloadTemplate}
+              disabled={isDownloadingTemplate || isSaving}
+              isLoading={isDownloadingTemplate}
+              loadingLabel="Mengunduh..."
+              className="flex items-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap"
+            >
+              <Download className="h-4 w-4 stroke-[1.75]" />
+              <span>Download Template</span>
+            </Button>
+          </div>
+        }
+      >
+        {mainContent}
       </Modal>
 
       {/* ── Pop-Up Sukses Import Data Warga ── */}

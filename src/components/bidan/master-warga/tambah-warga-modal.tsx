@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
-import { AlertCircle, CheckCircle2, Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Sparkles, UserPlus } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -27,8 +28,10 @@ import {
 
 interface TambahWargaModalProps {
   isOpen: boolean;
-  onClose: () => void;
-  onWargaCreated: (newWarga: WargaWithDerived) => void;
+  onClose?: () => void;
+  onWargaCreated?: (newWarga: WargaWithDerived) => void;
+  /** Mode tampilan: "modal" (default) atau "page" untuk halaman submenu penuh. */
+  variant?: "modal" | "page";
 }
 
 interface FormData extends Omit<CreateWargaInput, "nik"> {
@@ -135,10 +138,14 @@ export function TambahWargaModal({
   isOpen,
   onClose,
   onWargaCreated,
+  variant = "modal",
 }: TambahWargaModalProps) {
+  const isPage = variant === "page";
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [createdWarga, setCreatedWarga] = useState<WargaWithDerived | null>(null);
+  const submittingRef = useRef(false);
 
   // Real-time debounced NIK uniqueness state (§14.3, §14.4)
   const [nikChecking, setNikChecking] = useState(false);
@@ -194,6 +201,8 @@ export function TambahWargaModal({
       setNikError(null);
       setNikValid(false);
       setShowSuccessModal(false);
+      setCreatedWarga(null);
+      submittingRef.current = false;
       setFamilyMembers([]);
       lastFetchedKkRef.current = "";
       prevStatusKeluargaRef.current = "Kepala Keluarga";
@@ -205,12 +214,26 @@ export function TambahWargaModal({
     register("tanggal_lahir", { required: "Tanggal lahir wajib diisi." });
   }, [register]);
 
-  const handleCloseSuccessModal = () => {
+  const resetFormClean = () => {
     setShowSuccessModal(false);
+    setCreatedWarga(null);
+    setServerError(null);
+    setNikError(null);
+    setNikValid(false);
+    setNikChecking(false);
     setFamilyMembers([]);
     lastFetchedKkRef.current = "";
+    prevStatusKeluargaRef.current = "Kepala Keluarga";
+    prevJenisKelaminRef.current = "Laki-laki";
+    submittingRef.current = false;
     reset();
-    onClose();
+  };
+
+  const handleCloseSuccessModal = () => {
+    resetFormClean();
+    if (!isPage) {
+      onClose?.();
+    }
   };
 
   // Real-time debounced NIK uniqueness check (§14.3, §14.4)
@@ -362,7 +385,11 @@ export function TambahWargaModal({
     if (!data.is_bayi_tanpa_nik && nikError) {
       return;
     }
+    if (submittingRef.current || isSubmitting) {
+      return;
+    }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     setServerError(null);
 
@@ -412,7 +439,8 @@ export function TambahWargaModal({
       }
 
       const created: WargaWithDerived = json.data;
-      onWargaCreated(created);
+      setCreatedWarga(created);
+      onWargaCreated?.(created);
       setShowSuccessModal(true);
     } catch (err: unknown) {
       setServerError(
@@ -423,6 +451,7 @@ export function TambahWargaModal({
         ),
       );
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -439,81 +468,8 @@ export function TambahWargaModal({
     nikChecking ||
     (!isBayiTanpaNik && (Boolean(nikError) || !nikValid));
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={showSuccessModal ? handleCloseSuccessModal : () => {
-        if (!isSubmitting) onClose();
-      }}
-      title={showSuccessModal ? undefined : "Tambah Warga"}
-      hideCloseButton={true}
-      closeOnBackdropClick={false}
-      closeOnEsc={false}
-      size={showSuccessModal ? "max-w-xs" : "max-w-2xl"}
-      className={cn(
-        "transition-all duration-300 ease-in-out",
-        showSuccessModal && "text-center"
-      )}
-      footer={
-        !showSuccessModal ? (
-          <div className="flex justify-end space-x-3">
-            <Button
-              type="button"
-              id="tambah-warga-kembali-btn"
-              variant="outline"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Kembali
-            </Button>
-
-            <Button
-              type="submit"
-              form="form-tambah-warga-bidan"
-              id="tambah-warga-simpan-btn"
-              variant="default"
-              disabled={isSaveDisabled}
-              isLoading={isSubmitting}
-              loadingLabel="Menyimpan..."
-            >
-              Simpan
-            </Button>
-          </div>
-        ) : undefined
-      }
-    >
-      {showSuccessModal ? (
-        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
-            <CheckCircle2 className="h-8 w-8 stroke-[2]" />
-          </div>
-
-          <div className="space-y-1">
-            <h4
-              id="tambah-warga-success-title"
-              className="text-base font-bold text-gray-900"
-            >
-              Warga telah ditambahkan
-            </h4>
-            <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
-              Data warga baru berhasil disimpan ke dalam sistem.
-            </p>
-          </div>
-
-          <div className="pt-2 w-full">
-            <Button
-              id="tambah-warga-success-btn"
-              type="button"
-              variant="default"
-              onClick={handleCloseSuccessModal}
-              className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
-            >
-              Selesai
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <form id="form-tambah-warga-bidan" onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
+  const formContent = (
+    <form id="form-tambah-warga-bidan" onSubmit={handleSubmit(onSubmit)} className="flex flex-col space-y-4">
           <div className="flex flex-col space-y-3.5">
             {/* Server Error Notice */}
             {serverError && (
@@ -862,11 +818,180 @@ export function TambahWargaModal({
                 Informasi Status Medis
               </span>
               <p className="mt-0.5 text-amber-800 text-[11px] leading-relaxed">
-                Status Medis (Ibu Hamil, Ibu Nifas, Ibu Menyusui) tidak diinput saat penambahan warga baru. Setelah data tersimpan, status medis dapat diatur atau diperbarui melalui submenu Status Medis oleh Bidan maupun di Meja Pendaftaran oleh Kader.
+                Status Medis (Ibu Hamil, Ibu Nifas, Ibu Menyusui) tidak diinput saat penambahan warga baru. Setelah data tersimpan, status medis dapat diatur atau diperbarui melalui submenu Status Ibu oleh Bidan maupun di Meja Pendaftaran oleh Kader.
               </p>
             </div>
           </div>
         </form>
+  );
+
+  if (isPage) {
+    if (!isOpen) return null;
+
+    if (showSuccessModal) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-emerald-200 bg-white px-6 py-12 text-center shadow-sm space-y-4 animate-in fade-in zoom-in-95 duration-200">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+            <CheckCircle2 className="h-9 w-9 stroke-[2]" />
+          </div>
+
+          <div className="space-y-1.5 max-w-md">
+            <h3
+              id="tambah-warga-success-title"
+              className="text-lg font-bold text-gray-900"
+            >
+              Warga telah ditambahkan
+            </h3>
+            <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
+              {createdWarga ? (
+                <>
+                  Data atas nama <strong className="text-gray-800">{createdWarga.nama}</strong>{" "}
+                  (NIK: <span className="font-mono text-gray-800">{createdWarga.nik}</span>) berhasil disimpan ke dalam sistem.
+                </>
+              ) : (
+                "Data warga baru berhasil disimpan ke dalam sistem."
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2 w-full sm:w-auto">
+            <Button
+              id="tambah-warga-lagi-btn"
+              type="button"
+              variant="outline"
+              onClick={handleCloseSuccessModal}
+              className="w-full sm:w-auto text-xs h-10 px-5 rounded-xl font-semibold"
+            >
+              <UserPlus className="h-4 w-4 mr-1.5" />
+              Tambah Warga Lain
+            </Button>
+            <Button
+              asChild
+              variant="default"
+              className="w-full sm:w-auto text-xs h-10 px-5 rounded-xl font-semibold shadow-sm"
+            >
+              <Link href="/bidan/master-warga/data-warga">Lihat Data Warga</Link>
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex w-full flex-col overflow-hidden rounded-2xl border border-gray-100/90 bg-white shadow-sm">
+        <div className="p-4 sm:p-6">{formContent}</div>
+
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-gray-100 bg-gray-50/70 px-4 py-3 sm:px-6">
+          <p className="text-[11px] text-gray-500">
+            Kolom bertanda <span className="font-semibold text-red-500">*</span> wajib diisi sebelum menyimpan.
+          </p>
+          <div className="flex items-center justify-end gap-2.5 shrink-0">
+            <Button
+              type="button"
+              id="tambah-warga-reset-btn"
+              variant="outline"
+              size="sm"
+              onClick={resetFormClean}
+              disabled={isSubmitting}
+              className="flex items-center gap-1.5"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Form</span>
+            </Button>
+
+            <Button
+              type="submit"
+              form="form-tambah-warga-bidan"
+              id="tambah-warga-simpan-btn"
+              variant="default"
+              size="sm"
+              disabled={isSaveDisabled}
+              isLoading={isSubmitting}
+              loadingLabel="Menyimpan..."
+            >
+              Simpan Warga
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={showSuccessModal ? handleCloseSuccessModal : () => {
+        if (!isSubmitting) onClose?.();
+      }}
+      title={showSuccessModal ? undefined : "Tambah Warga"}
+      hideCloseButton={true}
+      closeOnBackdropClick={false}
+      closeOnEsc={false}
+      size={showSuccessModal ? "max-w-xs" : "max-w-2xl"}
+      className={cn(
+        "transition-all duration-300 ease-in-out",
+        showSuccessModal && "text-center"
+      )}
+      footer={
+        !showSuccessModal ? (
+          <div className="flex justify-end space-x-3">
+            <Button
+              type="button"
+              id="tambah-warga-kembali-btn"
+              variant="outline"
+              onClick={() => onClose?.()}
+              disabled={isSubmitting}
+            >
+              Kembali
+            </Button>
+
+            <Button
+              type="submit"
+              form="form-tambah-warga-bidan"
+              id="tambah-warga-simpan-btn"
+              variant="default"
+              disabled={isSaveDisabled}
+              isLoading={isSubmitting}
+              loadingLabel="Menyimpan..."
+            >
+              Simpan
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      {showSuccessModal ? (
+        <div className="flex flex-col items-center justify-center p-0 space-y-3 animate-in fade-in zoom-in-95 duration-200">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 shadow-sm animate-in zoom-in-90 duration-200">
+            <CheckCircle2 className="h-8 w-8 stroke-[2]" />
+          </div>
+
+          <div className="space-y-1">
+            <h4
+              id="tambah-warga-success-title"
+              className="text-base font-bold text-gray-900"
+            >
+              Warga telah ditambahkan
+            </h4>
+            <p className="text-xs text-gray-500 leading-relaxed max-w-xs">
+              Data warga baru berhasil disimpan ke dalam sistem.
+            </p>
+          </div>
+
+          <div className="pt-2 w-full">
+            <Button
+              id="tambah-warga-success-btn"
+              type="button"
+              variant="default"
+              onClick={handleCloseSuccessModal}
+              className="w-full text-xs h-10 rounded-xl font-semibold shadow-sm"
+            >
+              Selesai
+            </Button>
+          </div>
+        </div>
+      ) : (
+        formContent
       )}
     </Modal>
   );

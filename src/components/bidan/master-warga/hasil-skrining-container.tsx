@@ -8,6 +8,7 @@ import {
   ArrowUpDown,
   Calendar,
   ChevronDown,
+  ClipboardList,
   Download,
   FileSpreadsheet,
   Home,
@@ -16,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
@@ -654,6 +656,13 @@ export function HasilSkriningContainer({
   return (
     <MenuPage title={title}>
       <div className="flex flex-col space-y-5 pb-8">
+        {/* ── Header Judul & Keterangan Ringkas ── */}
+        <MenuHeaderCard
+          icon={ClipboardList}
+          title="Hasil Skrining"
+          description="Pratinjau tabel hasil skrining per form, perbarui data, dan ekspor berkas Excel."
+        />
+
         {/* ── 1. Pemilih Utama: 8 Jenis Form Skrining ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.statsBase)}

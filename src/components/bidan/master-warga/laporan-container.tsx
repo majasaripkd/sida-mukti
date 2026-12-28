@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
 import { ModalSnapshotBelumTersedia } from "@/components/laporan/modal-snapshot-belum-tersedia";
 import { Button } from "@/components/ui/button";
@@ -1368,6 +1369,13 @@ export function LaporanContainer({
   return (
     <MenuPage title={title}>
       <div className="flex flex-col space-y-5">
+        {/* ── Header Judul & Keterangan Ringkas ── */}
+        <MenuHeaderCard
+          icon={FileSpreadsheet}
+          title="Laporan"
+          description="Pratinjau tabel rekapitulasi, data register 12 bulan, dan unduh laporan resmi Posyandu dalam format Excel."
+        />
+
         {/* ── 1. Pemilih Jenis Laporan ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.tabs)}

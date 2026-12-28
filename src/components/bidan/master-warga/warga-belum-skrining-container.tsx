@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { UserX } from 'lucide-react';
 import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
+import { MenuHeaderCard } from '@/components/ui/menu-header-card';
 import { useRegisterHeaderSync } from '@/components/header-sync-provider';
 import { BidanUnscreenedCitizens } from '@/components/bidan/dashboard/bidan-unscreened-citizens';
 import {
@@ -207,7 +209,12 @@ export function WargaBelumSkriningContainer({
 
   return (
     <MenuPage title="Warga Belum Skrining">
-      <div className="space-y-6 pb-8">
+      <div className="space-y-5 pb-8">
+        <MenuHeaderCard
+          icon={UserX}
+          title="Warga Belum Skrining"
+          description="Pantau daftar warga yang belum memiliki riwayat skrining dalam 1 tahun terakhir."
+        />
         <BidanUnscreenedCitizens
           daftarWarga={snapshot.daftarWargaBelumSkrining}
           daftarRw={snapshot.daftarRw}

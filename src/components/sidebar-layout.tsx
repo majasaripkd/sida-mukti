@@ -47,6 +47,8 @@ export interface SidebarNavigationSubItem {
 export interface SidebarNavigationItem {
   href: string;
   label: string;
+  /** Label ringkas khusus Bottom Navigation mobile (< sm) agar 6 menu tidak overflow. */
+  shortLabel?: string;
   icon?: React.ElementType;
   /** Jika true, item tidak dapat diklik dan tampil redup. */
   disabled?: boolean;
@@ -909,9 +911,9 @@ export function SidebarLayout({
       {/* MOBILE / TABLET BOTTOM NAVIGATION (EXPANDING PILL) */}
       {/* Hide on desktop (lg:hidden). Hide if keyboard is open to prevent covering forms. */}
       {!isKeyboardOpen && (
-        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-border/80 bg-background/95 backdrop-blur-md pb-safe pt-2 px-2 sm:px-4 shadow-[0_-4px_24px_-4px_rgba(0,0,0,0.08)]">
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-border/80 bg-background/95 backdrop-blur-md pb-safe pt-2 px-1.5 min-[360px]:px-2 sm:px-4 shadow-[0_-4px_24px_-4px_rgba(0,0,0,0.08)]">
           <nav
-            className="mx-auto flex w-full max-w-lg items-center justify-between gap-0.5 min-[360px]:gap-1.5 sm:gap-2"
+            className="mx-auto flex w-full max-w-lg md:max-w-xl items-center justify-between gap-0.5 min-[360px]:gap-1 sm:gap-2"
             aria-label="Bottom Navigation"
           >
             {items.map((item) => {
@@ -923,12 +925,12 @@ export function SidebarLayout({
               const isSheetOpen = hasChildren && activeSheetKey === groupKey;
 
               const itemStateClass = active
-                ? "shrink-0 h-10 rounded-full bg-primary px-2.5 min-[360px]:px-3.5 sm:px-4 text-primary-foreground shadow-sm"
+                ? "shrink-0 h-9 min-[360px]:h-10 rounded-full bg-primary px-2.5 min-[360px]:px-3 sm:px-4 text-primary-foreground shadow-sm"
                 : isSheetOpen
-                  ? "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full bg-primary/15 text-primary"
+                  ? "shrink-0 h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 rounded-full bg-primary/15 text-primary"
                   : isDisabled
-                    ? "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full text-muted-foreground/40"
-                    : "shrink-0 h-10 w-9 min-[360px]:w-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
+                    ? "shrink-0 h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 rounded-full text-muted-foreground/40"
+                    : "shrink-0 h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
 
               const content = (
                 <>
@@ -946,12 +948,19 @@ export function SidebarLayout({
                     aria-hidden={!active || undefined}
                     className={`grid transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out ${
                       active
-                        ? "grid-cols-[1fr] opacity-100 ml-1.5"
+                        ? "grid-cols-[1fr] opacity-100 ml-1 min-[360px]:ml-1.5"
                         : "grid-cols-[0fr] opacity-0 ml-0"
                     }`}
                   >
                     <span className="overflow-hidden whitespace-nowrap text-[11px] min-[360px]:text-xs font-semibold leading-none tracking-tight">
-                      {item.label}
+                      {item.shortLabel ? (
+                        <>
+                          <span className="sm:hidden">{item.shortLabel}</span>
+                          <span className="hidden sm:inline">{item.label}</span>
+                        </>
+                      ) : (
+                        item.label
+                      )}
                     </span>
                   </span>
                 </>

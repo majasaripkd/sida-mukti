@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { CenteredFilterSelect } from "@/components/ui/centered-filter-select";
 import { Input } from "@/components/ui/input";
 import { DatepickerDMY } from "@/components/ui/datepicker-dmy";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import {
   formatHeaderSyncTimeWib,
   useRegisterHeaderSync,
@@ -713,25 +714,22 @@ export function RiwayatPetugasTab({ initialData }: Readonly<RiwayatPetugasTabPro
 
   return (
     <div className="space-y-5">
+      {/* ── Header Judul & Keterangan Ringkas ── */}
+      <MenuHeaderCard
+        icon={ClipboardCheck}
+        title="Riwayat Petugas"
+        description="Pantau kader bertugas di pendaftaran, pencatatan skrining, dan koreksi data."
+      />
+
       {/* ── Panel Filter ── */}
       <section
         style={revealStyle(OP_REVEAL_DELAY.controls)}
         className="op-reveal rounded-2xl border border-gray-100/90 bg-white p-4 sm:p-5 shadow-sm space-y-4"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20">
-              <ClipboardCheck className="h-4 w-4 sm:h-5 sm:w-5" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-gray-900">
-                Rekap &amp; Riwayat Petugas Kader
-              </h2>
-              <p className="text-[11px] sm:text-xs text-gray-500">
-                Pantau kader bertugas di pendaftaran, pencatatan skrining, dan koreksi data.
-              </p>
-            </div>
-          </div>
+          <p className="text-xs font-semibold text-gray-700">
+            Filter &amp; Rentang Waktu Cepat
+          </p>
 
           <div className="flex flex-wrap items-center gap-1.5">
             <button

@@ -1,14 +1,12 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { Database } from "lucide-react";
+import { Users } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
-import { revealStyle } from "@/components/ui/stagger";
 import { AreaPengelolaan } from "./area-pengelolaan";
 import { WargaCardsSection } from "./warga-cards-section";
-import { TambahWargaModal } from "./tambah-warga-modal";
-import { ImportWargaModal } from "./import-warga-modal";
 import { useWilayahOptions } from "@/hooks/use-wilayah-options";
 import { buildRtFilterOptions } from "@/lib/wilayah-config";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
@@ -76,8 +74,6 @@ export function MasterWargaContainer({
   const [hasMore, setHasMore] = useState<boolean>(initialWargaResult.hasMore);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isTambahModalOpen, setIsTambahModalOpen] = useState<boolean>(false);
-  const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
 
   // ─── Real-Time Sync & Online/Offline States (§1.2, §23.3) ───
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -365,18 +361,6 @@ export function MasterWargaContainer({
     fetchWargaData(true, true);
   };
 
-  // Callback when a new citizen is created (§10, §1.2)
-  const handleWargaCreated = (newWarga: WargaWithDerived) => {
-    // Add to list and recalculate
-    setWargaList((prev) => {
-      const next = [newWarga, ...prev.filter((w) => w.id !== newWarga.id)];
-      wargaCountRef.current = next.length;
-      return next;
-    });
-    setTotalWarga((prev) => prev + 1);
-    fetchWargaData(true);
-  };
-
   // Handler sinkronisasi manual tombol outline sinkronisasi (§1.2 & §23.3)
   const handleManualSync = useCallback(() => {
     retryCountRef.current = 0;
@@ -402,22 +386,11 @@ export function MasterWargaContainer({
     <MenuPage title={title}>
       <div className="flex flex-col space-y-5">
         {/* ── Header Judul & Keterangan Ringkas ── */}
-        <div
-          style={revealStyle(0)}
-          className="op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
-            <Database className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
-              Data Warga
-            </h2>
-            <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
-              Kelola biodata seluruh warga melalui input manual, impor Excel, atau pembaruan data.
-            </p>
-          </div>
-        </div>
+        <MenuHeaderCard
+          icon={Users}
+          title="Data Warga"
+          description="Cari, filter, lihat, dan perbarui biodata seluruh warga. Penambahan manual atau impor Excel tersedia pada submenu Master Data."
+        />
 
         {/* ── 1. Area Pengelolaan Data Warga (§4.1, §5.1, §5.2) ── */}
         <AreaPengelolaan
@@ -433,10 +406,6 @@ export function MasterWargaContainer({
           sort={sort}
           onSortChange={setSort}
           onSearchChange={setSearchQuery}
-          onTambahWargaClick={() => setIsTambahModalOpen(true)}
-          onImportWargaClick={() => {
-            setIsImportModalOpen(true);
-          }}
         />
 
         {/* ── 2. Data Warga — Card View & Infinite Scroll (§6.1, §6.2, §6.3, §6.4) ── */}
@@ -447,23 +416,6 @@ export function MasterWargaContainer({
           hasMore={hasMore}
           onLoadMore={handleLoadMore}
           onWargaUpdated={handleWargaUpdated}
-        />
-
-        {/* ── 3. Pop-Up Form Tambah Warga (§10.1, §10.2) ── */}
-        <TambahWargaModal
-          isOpen={isTambahModalOpen}
-          onClose={() => setIsTambahModalOpen(false)}
-          onWargaCreated={handleWargaCreated}
-        />
-
-        {/* ── 4. Pop-Up Form Import Warga Excel (§12.1–§12.4, §13.1–§13.5) ── */}
-        <ImportWargaModal
-          isOpen={isImportModalOpen}
-          onClose={() => setIsImportModalOpen(false)}
-          onImportSuccess={async () => {
-            // Pembaruan data real-time tanpa refresh halaman (§3.2, §23.3)
-            await fetchWargaData(true);
-          }}
         />
       </div>
     </MenuPage>

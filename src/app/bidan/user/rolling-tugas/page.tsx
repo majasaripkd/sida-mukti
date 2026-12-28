@@ -1,4 +1,6 @@
+import { RefreshCw } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import {
   getArsipFormasiGrouped,
   getBidanProfile,
@@ -24,14 +26,21 @@ export default async function RollingTugasPage() {
 
   return (
     <MenuPage title="Rolling Tugas">
-      <BidanUserContainer
-        initialKaderList={initialKaderList}
-        initialFormasi={initialFormasi}
-        initialBidanProfile={initialBidanProfile}
-        initialArsip={initialArsip}
-        activeTab="rolling-tugas"
-        hideTabBar
-      />
+      <div className="flex flex-col space-y-5">
+        <MenuHeaderCard
+          icon={RefreshCw}
+          title="Rolling Tugas"
+          description="Atur pembagian tugas meja pelayanan kader dan pantau arsip formasi."
+        />
+        <BidanUserContainer
+          initialKaderList={initialKaderList}
+          initialFormasi={initialFormasi}
+          initialBidanProfile={initialBidanProfile}
+          initialArsip={initialArsip}
+          activeTab="rolling-tugas"
+          hideTabBar
+        />
+      </div>
     </MenuPage>
   );
 }

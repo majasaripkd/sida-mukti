@@ -3,8 +3,8 @@
 import React, { useState, useCallback } from "react";
 import { MapPin } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
-import { revealStyle } from "@/components/ui/stagger";
 import {
   KelolaWilayahModal,
   type WilayahSyncState,
@@ -58,22 +58,11 @@ export function WilayahContainer({
     <MenuPage title={title}>
       <div className="flex flex-col space-y-4 sm:space-y-5">
         {/* ── Header Judul & Keterangan Ringkas ── */}
-        <div
-          style={revealStyle(0)}
-          className="op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
-            <MapPin className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
-              Wilayah RT/RW
-            </h2>
-            <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
-              Tambah, nonaktifkan, atau kelola wilayah RT/RW desa secara dinamis dengan perlindungan data historis.
-            </p>
-          </div>
-        </div>
+        <MenuHeaderCard
+          icon={MapPin}
+          title="Wilayah RT/RW"
+          description="Tambah, nonaktifkan, atau kelola wilayah RT/RW desa secara dinamis dengan perlindungan data historis."
+        />
 
         {/* ── Konten Kelola RT/RW dalam Mode Halaman Penuh ── */}
         <KelolaWilayahModal

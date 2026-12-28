@@ -11,6 +11,9 @@ import {
   LayoutDashboard,
   Users,
   UserX,
+  UserPlus,
+  Upload,
+  FileDown,
   Database,
   SlidersHorizontal,
   HeartPulse,
@@ -31,17 +34,56 @@ import {
 } from "lucide-react";
 
 const bidanNavigation: readonly SidebarNavigationItem[] = [
-  { href: "/bidan/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  {
+    href: "/bidan/dashboard",
+    label: "Dashboard",
+    shortLabel: "Beranda",
+    icon: LayoutDashboard,
+  },
   {
     href: "/bidan/master-warga/data-warga",
-    label: "Master Warga",
-    icon: Users,
+    label: "Master Data",
+    shortLabel: "Data",
+    icon: Database,
     children: [
+      {
+        href: "/bidan/master-warga/import-warga",
+        label: "Import Warga",
+        description: "Impor data warga massal dari berkas Excel (.xlsx)",
+        icon: Upload,
+      },
+      {
+        href: "/bidan/master-warga/tambah-warga",
+        label: "Tambah Warga",
+        description: "Tambah data warga baru satu per satu secara manual",
+        icon: UserPlus,
+      },
+      {
+        href: "/bidan/master-warga/wilayah",
+        label: "Wilayah RT/RW",
+        description: "Tambah, nonaktifkan, dan kelola wilayah RT/RW secara dinamis",
+        icon: MapPin,
+      },
       {
         href: "/bidan/master-warga/data-warga",
         label: "Data Warga",
-        description: "Input manual, impor Excel, dan kelola biodata seluruh warga",
-        icon: Database,
+        description: "Cari, filter, lihat, dan perbarui biodata seluruh warga",
+        icon: Users,
+        isDefault: true,
+      },
+    ],
+  },
+  {
+    href: "/bidan/master-warga/sasaran",
+    label: "Master Warga",
+    shortLabel: "Warga",
+    icon: Users,
+    children: [
+      {
+        href: "/bidan/master-warga/sasaran",
+        label: "Rekap Sasaran",
+        description: "Ringkasan jumlah warga per kategori sasaran dan filter wilayah",
+        icon: Target,
         isDefault: true,
       },
       {
@@ -51,22 +93,23 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         icon: HeartPulse,
       },
       {
-        href: "/bidan/master-warga/wilayah",
-        label: "Wilayah RT/RW",
-        description: "Tambah, nonaktifkan, dan kelola wilayah RT/RW secara dinamis",
-        icon: MapPin,
-      },
-      {
         href: "/bidan/master-warga/status-usia",
         label: "Aturan Status Usia",
         description: "Atur batas rentang usia 7 sasaran secara dinamis dan riwayat perubahan",
         icon: SlidersHorizontal,
+      },
+      {
+        href: "/bidan/master-warga/download-sasaran",
+        label: "Download Sasaran",
+        description: "Saring, pratinjau tabel, dan unduh data sasaran Excel/PDF",
+        icon: FileDown,
       },
     ],
   },
   {
     href: "/bidan/master-warga/warga-belum-skrining",
     label: "Pelaporan",
+    shortLabel: "Laporan",
     icon: BarChart3,
     children: [
       {
@@ -75,12 +118,6 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         description: "Daftar warga tanpa riwayat skrining 1 tahun terakhir",
         icon: UserX,
         isDefault: true,
-      },
-      {
-        href: "/bidan/master-warga/sasaran",
-        label: "Rekap Sasaran",
-        description: "Rekap jumlah per sasaran, daftar baca-saja, dan unduh Excel/PDF",
-        icon: Target,
       },
       {
         href: "/bidan/master-warga/hasil-skrining",
@@ -97,34 +134,9 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
     ],
   },
   {
-    href: "/bidan/layanan/layanan-kesehatan",
-    label: "Layanan",
-    icon: Activity,
-    children: [
-      {
-        href: "/bidan/layanan/layanan-kesehatan",
-        label: "Layanan Kesehatan",
-        description: "Kelola informasi layanan kesehatan posyandu",
-        icon: Stethoscope,
-        isDefault: true,
-      },
-      {
-        href: "/bidan/layanan/jadwal-posyandu",
-        label: "Jadwal Posyandu",
-        description: "Atur jadwal kegiatan posyandu tiap RW",
-        icon: CalendarDays,
-      },
-      {
-        href: "/bidan/layanan/dokumentasi",
-        label: "Dokumentasi",
-        description: "Kelola foto dan dokumentasi kegiatan",
-        icon: Images,
-      },
-    ],
-  },
-  {
     href: "/bidan/user/data-kader",
     label: "Kader",
+    shortLabel: "Kader",
     icon: UserCog,
     children: [
       {
@@ -151,6 +163,33 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Riwayat Petugas",
         description: "Rekap kader bertugas pendaftaran, pencatatan, dan koreksi skrining",
         icon: ClipboardCheck,
+      },
+    ],
+  },
+  {
+    href: "/bidan/layanan/layanan-kesehatan",
+    label: "Konten Beranda",
+    shortLabel: "Konten",
+    icon: Activity,
+    children: [
+      {
+        href: "/bidan/layanan/layanan-kesehatan",
+        label: "Layanan Kesehatan",
+        description: "Kelola kartu layanan yang tampil di halaman beranda publik",
+        icon: Stethoscope,
+        isDefault: true,
+      },
+      {
+        href: "/bidan/layanan/jadwal-posyandu",
+        label: "Jadwal Posyandu",
+        description: "Atur jadwal kegiatan posyandu tiap RW di beranda publik",
+        icon: CalendarDays,
+      },
+      {
+        href: "/bidan/layanan/dokumentasi",
+        label: "Dokumentasi",
+        description: "Kelola foto dan dokumentasi kegiatan di beranda publik",
+        icon: Images,
       },
     ],
   },

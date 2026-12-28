@@ -2,8 +2,6 @@
 
 import React from "react";
 import {
-  UserPlus,
-  Upload,
   ArrowUpDown,
   Filter,
   MapPin,
@@ -12,7 +10,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/search-input";
-import { Button } from "@/components/ui/button";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import {
   buildSasaranFilterOptions,
@@ -39,13 +36,15 @@ export interface AreaPengelolaanProps {
   sort: string;
   onSortChange: (sort: string) => void;
   onSearchChange: (query: string) => void;
+  /** @deprecated Tombol Tambah Warga dipindahkan ke submenu Tambah Warga */
   onTambahWargaClick?: () => void;
-  /** @deprecated Tombol Download Template dipindahkan ke dalam modal Import Data Warga */
+  /** @deprecated Tombol Download Template dipindahkan ke dalam halaman Import Warga */
   onDownloadTemplateClick?: () => void;
+  /** @deprecated Tombol Import Warga dipindahkan ke submenu Import Warga */
   onImportWargaClick?: () => void;
   /** @deprecated Tombol Kelola RT/RW dipindahkan ke submenu Wilayah RT/RW */
   onKelolaWilayahClick?: () => void;
-  /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Sasaran */
+  /** @deprecated Tombol Download Sasaran dipindahkan ke submenu Download Sasaran */
   onDownloadSasaranClick?: () => void;
   /** @deprecated Tombol Laporan dipindahkan ke submenu Laporan */
   onLaporanClick?: () => void;
@@ -134,8 +133,6 @@ export function AreaPengelolaan({
   sort,
   onSortChange,
   onSearchChange,
-  onTambahWargaClick,
-  onImportWargaClick,
   className,
 }: AreaPengelolaanProps) {
   const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
@@ -174,46 +171,14 @@ export function AreaPengelolaan({
         className,
       )}
     >
-      {/* ── Top Bar: Search + Quick Action Buttons (§4.1) ── */}
-      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
-        {/* Kolom Pencarian debounced partial search (§4.1, _Global/03.md §6.1, §6.2) */}
-        <div className="w-full xl:flex-1 xl:max-w-md 2xl:max-w-lg min-w-0">
-          <SearchInput
-            id="master-warga-search-input"
-            onDebouncedChange={onSearchChange}
-            placeholder="Cari nama, NIK, atau No. KK"
-            className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
-          />
-        </div>
-
-        {/* Action Buttons: Tambah Warga, Import Warga */}
-        <div className="grid grid-cols-2 xl:flex xl:items-center gap-2 shrink-0">
-          {/* Tambah Warga — Primary pill button (§4.1, _Global/03.md §18.6) */}
-          <Button
-            type="button"
-            id="tambah-warga-btn"
-            variant="default"
-            size="sm"
-            onClick={onTambahWargaClick}
-            className="flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap w-full xl:w-[144px]"
-          >
-            <UserPlus className="h-4 w-4 stroke-[2]" />
-            <span>Tambah Warga</span>
-          </Button>
-
-          {/* Import Warga (§4.1) */}
-          <Button
-            type="button"
-            id="import-warga-btn"
-            variant="outline"
-            size="sm"
-            onClick={onImportWargaClick}
-            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap w-full xl:w-[140px]"
-          >
-            <Upload className="h-4 w-4 stroke-[1.75]" />
-            <span>Import Warga</span>
-          </Button>
-        </div>
+      {/* ── Top Bar: Search ── */}
+      <div className="w-full sm:max-w-md lg:max-w-lg min-w-0">
+        <SearchInput
+          id="master-warga-search-input"
+          onDebouncedChange={onSearchChange}
+          placeholder="Cari nama, NIK, atau No. KK"
+          className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
+        />
       </div>
 
       {/* ── Bottom Bar: 5 Filters & Sorting (Domisili | Wilayah RW | Wilayah RT | Status Keaktifan | Urutkan) ── */}

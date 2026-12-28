@@ -54,13 +54,18 @@ import {
   generatePdfBinary,
 } from "@/lib/pdf";
 
-import type { PenugasanKaderItem } from "@/server/penugasan";
+import type {
+  ArsipFormasiGroupedResult,
+  PenugasanKaderItem,
+} from "@/server/penugasan";
 import type { KaderWithDerived } from "@/server/kader";
+import { ArsipPenugasanSection } from "./arsip-penugasan-section";
 
 const MODAL_UKURAN_OPTIONS: UkuranKertasPdf[] = ["A4", "A5"];
 
 interface RollingTugasTabProps {
   initialFormasi: PenugasanKaderItem[];
+  initialArsip?: ArsipFormasiGroupedResult | null;
   activeKaderList?: KaderWithDerived[];
   namaBidan?: string;
   jadwalRw?: string;
@@ -143,10 +148,12 @@ function getBadgeStyleForTask(task: string): { bg: string; text: string; border:
 
 export function RollingTugasTab({
   initialFormasi = [],
+  initialArsip,
   activeKaderList = [],
   namaBidan,
 }: RollingTugasTabProps) {
   const [formasi, setFormasi] = useState<PenugasanKaderItem[]>(initialFormasi);
+  const [arsipRefreshKey, setArsipRefreshKey] = useState<number>(0);
   const [namaBidanState, setNamaBidanState] = useState<string | undefined>(namaBidan);
   const [isLoading, setIsLoading] = useState<boolean>(initialFormasi.length === 0 && !namaBidan);
   const [mode, setMode] = useState<"baca" | "edit">("baca");
@@ -155,7 +162,7 @@ export function RollingTugasTab({
 
   // Dynamic fetching saat tab dipilih jika initialFormasi belum dimuat
   useEffect(() => {
-    if (initialFormasi.length === 0 && formasi.length === 0) {
+    if (initialFormasi.length === 0 && formasi.length === 0 && !namaBidan) {
       let isMounted = true;
       setIsLoading(true);
       Promise.all([getFormasiAktifAction(), getBidanProfileAction()])
@@ -185,7 +192,7 @@ export function RollingTugasTab({
         isMounted = false;
       };
     }
-  }, [initialFormasi.length, formasi.length]);
+  }, [initialFormasi.length, formasi.length, namaBidan]);
 
   // State untuk draft revisi
   const [draftFormasi, setDraftFormasi] = useState<
@@ -290,6 +297,7 @@ export function RollingTugasTab({
 
         if (res.data) {
           setFormasi(res.data);
+          setArsipRefreshKey((prev) => prev + 1);
           setMode("baca");
           const rwLabel = targetRw
             ? targetRw.toUpperCase().startsWith("RW")
@@ -442,6 +450,7 @@ export function RollingTugasTab({
 
         if (res.data) {
           setFormasi(res.data);
+          setArsipRefreshKey((prev) => prev + 1);
           setMode("baca");
           setActiveDropdownIndex(null);
           setSuccessModalMessage("Hasil revisi berhasil disimpan sebagai jadwal resmi");
@@ -1160,6 +1169,13 @@ export function RollingTugasTab({
           </div>
         </div>
       )}
+
+      {/* ─── SECTION ARSIP FORMASI PENUGASAN (SELALU TAMPIL) ─────────────────── */}
+      <ArsipPenugasanSection
+        initialData={initialArsip}
+        refreshKey={arsipRefreshKey}
+      />
+
       {/* ─── MODAL POP-UP CARD EKSPOR PDF DENGAN BACKDROP BLUR ─── */}
       <Modal
         isOpen={Boolean(isMounted && isExportModalOpen)}

@@ -71,6 +71,7 @@ export {
   getFormasiAcuanTerakhir,
   isHariIniJakarta,
   getArsipFormasi,
+  getArsipFormasiGrouped,
   getPilihanKaderPengganti,
   hitungRekomendasiRolling,
   eksekusiRollingTugas,
@@ -78,6 +79,13 @@ export {
   type PenugasanKaderItem,
   type RekomendasiRollingItem,
   type HasilRekomendasiRolling,
+  type ArsipSumberFilter,
+  type ArsipSumberFormasi,
+  type ArsipStatusKader,
+  type ArsipFormasiQueryParams,
+  type ArsipFormasiSlotItem,
+  type ArsipFormasiGroup,
+  type ArsipFormasiGroupedResult,
 } from "@/server/penugasan";
 
 export {

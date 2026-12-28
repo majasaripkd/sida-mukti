@@ -727,9 +727,14 @@ model struktur_organisasi_kelompok {
 
 // ─── riwayat_penugasan ───────────────────────────────────────────────────────
 //
-// `created_at` berfungsi ganda sebagai penanda waktu dan identitas formasi.
+// `created_at` berfungsi ganda sebagai penanda waktu dan identitas formasi legacy.
+// `formasi_id`, `rw_snapshot`, dan `sumber_formasi` ditambahkan secara aditif
+// (nullable) agar data lama tetap utuh tanpa migrasi destruktif.
 model riwayat_penugasan {
   id                  Int         @id @default(autoincrement())
+  formasi_id          String?     @db.Uuid
+  rw_snapshot         String?     @db.VarChar(20)
+  sumber_formasi      String?     @db.VarChar(20)
   kader_id            Int?
   nama_kader_snapshot String      @db.VarChar(100)
   tugas               tugas_kader
@@ -737,6 +742,8 @@ model riwayat_penugasan {
 
   kader kader? @relation(fields: [kader_id], references: [id], onDelete: SetNull)
 
+  @@index([created_at(sort: Desc)])
+  @@index([formasi_id])
   @@map("riwayat_penugasan")
 }
 

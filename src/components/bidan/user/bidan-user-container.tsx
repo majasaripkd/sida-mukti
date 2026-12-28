@@ -11,7 +11,10 @@ import { LogAktivitasTab } from "./log-aktivitas-tab";
 import type { KaderWithDerived } from "@/server/kader";
 import type { KelompokOrganisasiGroup } from "@/server/struktur-organisasi";
 
-import type { PenugasanKaderItem } from "@/server/penugasan";
+import type {
+  ArsipFormasiGroupedResult,
+  PenugasanKaderItem,
+} from "@/server/penugasan";
 import type { AkunModulItem } from "@/lib/validations/account";
 import type { BidanWithDerived } from "@/server/bidan-profile";
 import type { PaginatedLogResult } from "@/server/log-aktivitas";
@@ -41,6 +44,7 @@ interface BidanUserContainerProps {
   initialPkdGroups?: KelompokOrganisasiGroup[];
   initialFkdGroups?: KelompokOrganisasiGroup[];
   initialFormasi?: PenugasanKaderItem[];
+  initialArsip?: ArsipFormasiGroupedResult | null;
   initialAkunList?: AkunModulItem[];
   initialBidanProfile?: BidanWithDerived | null;
   initialLogResult?: PaginatedLogResult;
@@ -65,6 +69,7 @@ export function BidanUserContainer({
   initialPkdGroups = EMPTY_STRUKTUR_GROUPS,
   initialFkdGroups = EMPTY_STRUKTUR_GROUPS,
   initialFormasi = EMPTY_FORMASI,
+  initialArsip,
   initialAkunList = EMPTY_AKUN_LIST,
   initialBidanProfile = null,
   initialLogResult,
@@ -109,6 +114,7 @@ export function BidanUserContainer({
           {activeTab === "rolling-tugas" && (
             <RollingTugasTab
               initialFormasi={initialFormasi}
+              initialArsip={initialArsip}
               activeKaderList={initialKaderList}
               namaBidan={initialBidanProfile?.nama_bidan}
             />

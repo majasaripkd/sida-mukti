@@ -285,10 +285,13 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(table.includes('addEventListener("scroll", hideTooltip, true)'), "Tooltip wajib otomatis hilang saat halaman/tabel digulir");
     assert.ok(table.includes('addEventListener("resize", hideTooltip)'), "Tooltip wajib otomatis hilang saat ukuran layar berubah");
     assert.ok(table.includes('e.key === "Escape"'), "Tooltip wajib otomatis hilang saat tombol Esc ditekan");
-    assert.ok(table.includes("min-w-[136px]"), "Lebar kolom aksi sticky harus cukup untuk 3 tombol ikon");
+    assert.ok(table.includes("min-w-[136px]"), "Lebar kolom aksi harus cukup untuk 3 tombol ikon");
     assert.ok(!table.includes("• 1 baris = 1 kunjungan"), "Teks footer • 1 baris = 1 kunjungan wajib dihapus");
-    const aksiSection = table.slice(table.indexOf("Sticky Aksi Kanan"));
-    assert.ok(!/\btitle=/.test(aksiSection), "Tidak boleh ada atribut title bawaan browser tersisa pada seluruh tombol di kolom Sticky Aksi Kanan");
+    const aksiMarker = "Kolom Aksi Kanan";
+    const aksiIdx = table.indexOf(aksiMarker);
+    assert.ok(aksiIdx !== -1, `Penanda "${aksiMarker}" wajib ditemukan pada hasil-skrining-table.tsx`);
+    const aksiSection = table.slice(aksiIdx);
+    assert.ok(!/\btitle=/.test(aksiSection), "Tidak boleh ada atribut title bawaan browser tersisa pada seluruh tombol di kolom Aksi");
 
     // UI Modal Detail Skrining Bidan (blok ekspor 8 form sudah dipindahkan, stabilisasi primitif tetap utuh)
     const modal = readRepoFile("src/components/bidan/master-warga/modal-detail-skrining-bidan.tsx");
@@ -422,9 +425,14 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(!tableSrc.includes("cursor-help"), "Kursor help akibat pemotongan header wajib dihapus");
     assert.ok(!tableSrc.includes("line-clamp-2"), "Pembatasan 2 baris (line-clamp-2) pada sel teks panjang wajib dihapus");
     assert.ok(tableSrc.includes("whitespace-pre-line"), "Isi sel textarea wajib menjaga baris baru (whitespace-pre-line)");
-    assert.ok(tableSrc.includes("sticky left-0"), "Kolom tetap kiri No wajib terjaga");
-    assert.ok(tableSrc.includes("sticky left-12"), "Kolom tetap kiri Nama Warga / NIK wajib terjaga");
-    assert.ok(tableSrc.includes("sticky right-0"), "Kolom tetap kanan Aksi wajib terjaga");
+    assert.ok(tableSrc.includes("sticky top-0"), "Sticky vertikal header atas (thead) wajib tetap terjaga");
+    assert.ok(!tableSrc.includes("sticky left-0"), "Sticky horizontal kolom No wajib sudah dilepas");
+    assert.ok(!tableSrc.includes("sticky left-12"), "Sticky horizontal kolom Nama Warga / NIK wajib sudah dilepas");
+    assert.ok(!tableSrc.includes("sticky right-0"), "Sticky horizontal kolom Aksi wajib sudah dilepas");
+    assert.ok(!tableSrc.includes("shadow-[4px_0_8px_-4px_"), "Bayangan tepi beku kiri bekas sticky wajib sudah dihapus");
+    assert.ok(!tableSrc.includes("shadow-[-4px_0_8px_-4px_"), "Bayangan tepi beku kanan bekas sticky wajib sudah dihapus");
+    assert.ok(tableSrc.includes("← Geser kanan/kiri →"), "Petunjuk geser horizontal wajib tersedia");
+    assert.ok(!tableSrc.includes("hidden sm:inline font-medium text-gray-600"), "Petunjuk geser horizontal wajib ikut terlihat di layar mobile");
 
     // Pastikan buildShortColumnLabel & aturan dependsOn Form Kesehatan Jiwa tidak berubah
     const kjAllCols = getScreeningFormColumns("Form Kesehatan Jiwa");

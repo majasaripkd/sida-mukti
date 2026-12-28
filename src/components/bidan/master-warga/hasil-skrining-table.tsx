@@ -111,6 +111,26 @@ export function HasilSkriningTable({
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [activeTooltip, setActiveTooltip] = useState<ActiveActionTooltip | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number } | null>(null);
+  const [selectedRowId, setSelectedRowId] = useState<number | null>(null);
+
+  const handleToggleRowHighlight = useCallback((rowId: number) => {
+    setSelectedRowId((prev) => (prev === rowId ? null : rowId));
+  }, []);
+
+  // Reset baris yang ter-highlight ketika form skrining berganti
+  useEffect(() => {
+    setSelectedRowId(null);
+  }, [kategoriForm]);
+
+  // Reset baris yang ter-highlight bila baris tersebut sudah tidak ada pada daftar terbaru
+  useEffect(() => {
+    if (
+      selectedRowId !== null &&
+      !items.some((r) => r.hasilSkriningId === selectedRowId)
+    ) {
+      setSelectedRowId(null);
+    }
+  }, [items, selectedRowId]);
 
   const hideTooltip = useCallback(() => {
     setActiveTooltip(null);
@@ -325,13 +345,13 @@ export function HasilSkriningTable({
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 border border-emerald-600 inline-block" />
             Normal
           </span>
-          <span className="hidden sm:inline font-medium text-gray-600">
+          <span className="inline font-medium text-gray-600 whitespace-nowrap">
             ← Geser kanan/kiri →
           </span>
         </div>
       </div>
 
-      {/* ── Isi Tabel Horizontal + Sticky Kiri/Atas/Kanan ── */}
+      {/* ── Isi Tabel Horizontal + Sticky Header Atas ── */}
       {isLoading && items.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
           <Loader2 className="h-7 w-7 animate-spin text-green-600 mb-2" />
@@ -360,13 +380,13 @@ export function HasilSkriningTable({
               <tr className="text-[10px] font-bold uppercase tracking-wider text-gray-700">
                 <th
                   rowSpan={2}
-                  className="sticky left-0 z-40 bg-gray-100 border-b border-r border-gray-200 px-2.5 py-2.5 text-center w-12 min-w-[48px]"
+                  className="bg-gray-100 border-b border-r border-gray-200 px-2.5 py-2.5 text-center w-12 min-w-[48px]"
                 >
                   No
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-12 z-40 bg-gray-100 border-b border-r border-gray-200 px-3 py-2.5 min-w-[200px] shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)]"
+                  className="bg-gray-100 border-b border-r border-gray-200 px-3 py-2.5 min-w-[200px]"
                 >
                   Nama Warga / NIK
                 </th>
@@ -387,7 +407,7 @@ export function HasilSkriningTable({
                 ))}
                 <th
                   rowSpan={2}
-                  className="sticky right-0 z-40 bg-gray-100 border-b border-l border-gray-200 px-3 py-2.5 text-center min-w-[136px] shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)]"
+                  className="bg-gray-100 border-b border-l border-gray-200 px-3 py-2.5 text-center min-w-[136px]"
                 >
                   Aksi
                 </th>
@@ -440,36 +460,33 @@ export function HasilSkriningTable({
                 const isRujuk = row.kesimpulanRujukan;
                 const isTbc = row.indikatorTbcPositif;
                 const isLockedPast = isPastPeriodVisit(row.tanggalKunjungan);
-                const stickyBg = isRujuk
-                  ? "bg-rose-50"
-                  : isTbc
-                    ? "bg-amber-50"
-                    : "bg-white";
+                const isSelected = selectedRowId === row.hasilSkriningId;
                 const rowBg = isRujuk
-                  ? "bg-rose-50/60 hover:bg-rose-50"
+                  ? isSelected
+                    ? "bg-rose-100 hover:bg-rose-100"
+                    : "bg-rose-50/60 hover:bg-rose-100/70"
                   : isTbc
-                    ? "bg-amber-50/60 hover:bg-amber-50"
-                    : "bg-white hover:bg-green-50/40";
+                    ? isSelected
+                      ? "bg-amber-100 hover:bg-amber-100"
+                      : "bg-amber-50/60 hover:bg-amber-100/70"
+                    : isSelected
+                      ? "bg-green-100/80 hover:bg-green-100/80"
+                      : "bg-white hover:bg-green-50/60";
 
                 return (
-                  <tr key={row.hasilSkriningId} className={cn("transition-colors", rowBg)}>
-                    {/* Sticky No */}
-                    <td
-                      className={cn(
-                        "sticky left-0 z-20 border-r border-gray-200 px-2.5 py-2.5 text-center font-medium text-gray-500 tabular-nums",
-                        stickyBg,
-                      )}
-                    >
+                  <tr
+                    key={row.hasilSkriningId}
+                    onClick={() => handleToggleRowHighlight(row.hasilSkriningId)}
+                    data-row-selected={isSelected ? "true" : undefined}
+                    className={cn("cursor-pointer transition-colors", rowBg)}
+                  >
+                    {/* No */}
+                    <td className="border-r border-gray-200 px-2.5 py-2.5 text-center font-medium text-gray-500 tabular-nums">
                       {idx + 1}
                     </td>
 
-                    {/* Sticky Nama Warga & NIK */}
-                    <td
-                      className={cn(
-                        "sticky left-12 z-20 border-r border-gray-200 px-3 py-2.5 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)]",
-                        stickyBg,
-                      )}
-                    >
+                    {/* Nama Warga & NIK */}
+                    <td className="border-r border-gray-200 px-3 py-2.5">
                       <div className="font-semibold text-gray-900 whitespace-nowrap">
                         {row.warga.nama}
                       </div>
@@ -597,13 +614,8 @@ export function HasilSkriningTable({
                       );
                     })}
 
-                    {/* Sticky Aksi Kanan */}
-                    <td
-                      className={cn(
-                        "sticky right-0 z-20 border-l border-gray-200 px-2.5 py-2.5 text-center shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)]",
-                        stickyBg,
-                      )}
-                    >
+                    {/* Kolom Aksi Kanan */}
+                    <td className="border-l border-gray-200 px-2.5 py-2.5 text-center">
                       {(() => {
                         const disabledReason = getExportDisabledReason?.(row) ?? null;
                         const isExportDisabled = Boolean(disabledReason);
@@ -626,7 +638,10 @@ export function HasilSkriningTable({
                           activeTooltip?.action === "export";
 
                         return (
-                          <div className="inline-flex items-center justify-center gap-1.5">
+                          <div
+                            className="inline-flex items-center justify-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div
                               className="relative inline-flex"
                               onMouseEnter={(e) =>
@@ -644,7 +659,8 @@ export function HasilSkriningTable({
                             >
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   hideTooltip();
                                   onViewRow(row);
                                 }}
@@ -685,7 +701,8 @@ export function HasilSkriningTable({
                             >
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   hideTooltip();
                                   onEditRow(row);
                                 }}
@@ -739,7 +756,8 @@ export function HasilSkriningTable({
                             >
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   hideTooltip();
                                   if (!isExportDisabled) onExportRow(row);
                                 }}

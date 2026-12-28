@@ -468,6 +468,7 @@ export function LaporanContainer({
   const [registerVisibleCount, setRegisterVisibleCount] = useState<number>(
     REGISTER_PREVIEW_PAGE_SIZE,
   );
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
 
   // ── Snapshot States ──
   const [isCheckingSnapshot, setIsCheckingSnapshot] = useState<boolean>(false);
@@ -1174,6 +1175,15 @@ export function LaporanContainer({
     [selectedSasaran.id, aturanStatusUsia],
   );
 
+  const handleToggleRowHighlight = useCallback((rowKey: string) => {
+    setSelectedRowKey((prev) => (prev === rowKey ? null : rowKey));
+  }, []);
+
+  // Reset baris yang ter-highlight ketika filter, jenis laporan, sasaran, atau pencarian berubah
+  useEffect(() => {
+    setSelectedRowKey(null);
+  }, [jenisFile, selectedSasaran.id, rw, rt, tahun, bulan, registerSearchQuery]);
+
   // ── Baris Data Register dengan Pencarian Lokal ──
   const registerInfo = useMemo(() => {
     const reg: DataRegisterResult | undefined = yearlyReport?.data_register;
@@ -1247,6 +1257,53 @@ export function LaporanContainer({
       }),
     [wilayahOptions],
   );
+
+  // Pastikan highlight direset jika barisnya sudah tidak ada pada daftar terbaru
+  useEffect(() => {
+    if (!selectedRowKey) return;
+    if (selectedRowKey.startsWith("rekap-bulanan:")) {
+      const key = selectedRowKey.slice("rekap-bulanan:".length);
+      if (
+        !monthlyReport?.snapshot_tersedia ||
+        !indicators.some((ind) => ind.key === key)
+      ) {
+        setSelectedRowKey(null);
+      }
+      return;
+    }
+    if (selectedRowKey.startsWith("rekap-tahunan:")) {
+      const key = selectedRowKey.slice("rekap-tahunan:".length);
+      if (
+        !yearlyReport ||
+        yearlyReport.hasil_per_bulan.length !== 12 ||
+        !indicators.some((ind) => ind.key === key)
+      ) {
+        setSelectedRowKey(null);
+      }
+      return;
+    }
+    if (selectedRowKey.startsWith("register:")) {
+      const exists = Boolean(
+        registerInfo?.filtered
+          .slice(0, registerVisibleCount)
+          .some(
+            (row) =>
+              `register:${registerInfo.tipe}-${row.warga_id}-${row.no}` ===
+              selectedRowKey,
+          ),
+      );
+      if (!exists) {
+        setSelectedRowKey(null);
+      }
+    }
+  }, [
+    selectedRowKey,
+    monthlyReport,
+    yearlyReport,
+    indicators,
+    registerInfo,
+    registerVisibleCount,
+  ]);
   const rtLaporanOptions = useMemo(
     () =>
       buildRtFilterOptions(wilayahOptions, rw, {
@@ -2038,8 +2095,20 @@ export function LaporanContainer({
                           ind.extract(monthlyReport),
                           "numerik",
                         );
+                        const rowKey = `rekap-bulanan:${ind.key}`;
+                        const isRowSelected = selectedRowKey === rowKey;
                         return (
-                          <tr key={ind.key} className="hover:bg-green-50/30 transition-colors">
+                          <tr
+                            key={ind.key}
+                            onClick={() => handleToggleRowHighlight(rowKey)}
+                            data-row-selected={isRowSelected ? "true" : undefined}
+                            className={cn(
+                              "cursor-pointer transition-colors",
+                              isRowSelected
+                                ? "bg-green-100/80 hover:bg-green-100/80"
+                                : "hover:bg-green-50/50",
+                            )}
+                          >
                             <td className="py-2.5 px-4 text-gray-500 font-medium whitespace-nowrap">
                               {ind.kelompok}
                             </td>
@@ -2063,15 +2132,22 @@ export function LaporanContainer({
             /* ── Pratinjau Tabel Rekapitulasi Tahunan (Jan–Des) ── */
             <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-3">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Table2 className="h-4 w-4 text-green-600 shrink-0" />
                   <h2 className="text-sm font-semibold text-gray-900">
                     Pratinjau Matriks Tahunan — {selectedSasaran.label}
                   </h2>
                 </div>
-                <span className="text-[11px] font-medium text-gray-500">
-                  Jan–Des {tahun} • {selectedRwLabel}
-                </span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-gray-500">
+                  <span>
+                    Jan–Des {tahun} • {selectedRwLabel}
+                  </span>
+                  {yearlyReport && yearlyReport.hasil_per_bulan.length === 12 && (
+                    <span className="text-gray-600 whitespace-nowrap">
+                      ← Geser kanan/kiri →
+                    </span>
+                  )}
+                </div>
               </div>
 
               {yearlyReport && yearlyReport.hasil_per_bulan.length === 12 ? (
@@ -2080,7 +2156,7 @@ export function LaporanContainer({
                     <table className="w-full text-xs text-left border-collapse">
                       <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
                         <tr>
-                          <th className="sticky left-0 z-10 bg-gray-50 py-2.5 px-4 font-semibold min-w-[260px] border-r border-gray-200">
+                          <th className="py-2.5 px-3 sm:px-4 font-semibold min-w-[180px] max-w-[200px] sm:min-w-[260px] sm:max-w-none border-r border-gray-200">
                             Kelompok / Indikator
                           </th>
                           {BULAN_KOLOM_LIST.map((blnLabel, idx) => {
@@ -2120,63 +2196,84 @@ export function LaporanContainer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {indicators.map((ind) => (
-                          <tr key={ind.key} className="hover:bg-green-50/30 transition-colors">
-                            <td className="sticky left-0 z-10 bg-white py-2.5 px-4 border-r border-gray-200">
-                              <span className="block text-[10px] font-medium text-gray-400">
-                                {ind.kelompok}
-                              </span>
-                              <span className="block text-xs text-gray-800 font-medium">
-                                {ind.label}
-                              </span>
-                            </td>
-                            {yearlyReport.hasil_per_bulan.map((entry, idx) => {
-                              const monthNum = idx + 1;
-                              if (!entry.snapshot_tersedia) {
-                                const isFuture = isBulanMasaDepanWib(monthNum, tahun);
+                        {indicators.map((ind) => {
+                          const rowKey = `rekap-tahunan:${ind.key}`;
+                          const isRowSelected = selectedRowKey === rowKey;
+                          return (
+                            <tr
+                              key={ind.key}
+                              onClick={() => handleToggleRowHighlight(rowKey)}
+                              data-row-selected={isRowSelected ? "true" : undefined}
+                              className={cn(
+                                "group cursor-pointer transition-colors",
+                                isRowSelected
+                                  ? "bg-green-100/80 hover:bg-green-100/80"
+                                  : "hover:bg-green-50/50",
+                              )}
+                            >
+                              <td className="py-2.5 px-3 sm:px-4 min-w-[180px] max-w-[200px] sm:min-w-[260px] sm:max-w-none border-r border-gray-200">
+                                <span className="block text-[10px] font-medium text-gray-400">
+                                  {ind.kelompok}
+                                </span>
+                                <span className="block text-xs text-gray-800 font-medium">
+                                  {ind.label}
+                                </span>
+                              </td>
+                              {yearlyReport.hasil_per_bulan.map((entry, idx) => {
+                                const monthNum = idx + 1;
+                                if (!entry.snapshot_tersedia) {
+                                  const isFuture = isBulanMasaDepanWib(monthNum, tahun);
+                                  return (
+                                    <td
+                                      key={monthNum}
+                                      title={
+                                        isFuture
+                                          ? "Bulan masa depan"
+                                          : "Snapshot periode belum tersedia"
+                                      }
+                                      className={cn(
+                                        "py-2.5 px-2.5 text-center tabular-nums",
+                                        isFuture
+                                          ? !isRowSelected &&
+                                              "bg-gray-50/40 group-hover:bg-transparent"
+                                          : "text-amber-600",
+                                      )}
+                                    >
+                                      {isFuture ? "" : "-"}
+                                    </td>
+                                  );
+                                }
+
+                                if (entry.is_masa_depan) {
+                                  return (
+                                    <td
+                                      key={monthNum}
+                                      title="Bulan masa depan"
+                                      className={cn(
+                                        "py-2.5 px-2.5 text-center",
+                                        !isRowSelected &&
+                                          "bg-gray-50/40 group-hover:bg-transparent",
+                                      )}
+                                    />
+                                  );
+                                }
+
+                                const cell = formatNilaiCell(
+                                  ind.extract(entry),
+                                  "numerik",
+                                );
                                 return (
                                   <td
                                     key={monthNum}
-                                    title={
-                                      isFuture
-                                        ? "Bulan masa depan"
-                                        : "Snapshot periode belum tersedia"
-                                    }
-                                    className={cn(
-                                      "py-2.5 px-2.5 text-center tabular-nums",
-                                      isFuture ? "bg-gray-50/40" : "text-amber-600",
-                                    )}
+                                    className="py-2.5 px-2.5 text-center text-gray-900 font-medium tabular-nums"
                                   >
-                                    {isFuture ? "" : "-"}
+                                    {cell.isBlank ? "" : cell.text}
                                   </td>
                                 );
-                              }
-
-                              if (entry.is_masa_depan) {
-                                return (
-                                  <td
-                                    key={monthNum}
-                                    title="Bulan masa depan"
-                                    className="py-2.5 px-2.5 text-center bg-gray-50/40"
-                                  />
-                                );
-                              }
-
-                              const cell = formatNilaiCell(
-                                ind.extract(entry),
-                                "numerik",
-                              );
-                              return (
-                                <td
-                                  key={monthNum}
-                                  className="py-2.5 px-2.5 text-center text-gray-900 font-medium tabular-nums"
-                                >
-                                  {cell.isBlank ? "" : cell.text}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
+                              })}
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2206,16 +2303,23 @@ export function LaporanContainer({
             <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
               <div className="flex flex-col gap-3 border-b border-gray-100 px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <FileText className="h-4 w-4 text-green-600 shrink-0" />
                     <h2 className="text-sm font-semibold text-gray-900">
                       Pratinjau Data Register — {selectedSasaran.label}
                     </h2>
                   </div>
-                  <span className="text-[11px] font-medium text-gray-500">
-                    Tahun {tahun} • {selectedRwLabel}
-                    {registerInfo ? ` • ${formatNumberId(registerInfo.total)} baris` : ""}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-gray-500">
+                    <span>
+                      Tahun {tahun} • {selectedRwLabel}
+                      {registerInfo ? ` • ${formatNumberId(registerInfo.total)} baris` : ""}
+                    </span>
+                    {registerInfo && registerInfo.total > 0 && (
+                      <span className="text-gray-600 whitespace-nowrap">
+                        ← Geser kanan/kiri →
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Pencarian Lokal Khusus Pratinjau */}
@@ -2351,10 +2455,20 @@ export function LaporanContainer({
                         ) : (
                           registerInfo.filtered
                             .slice(0, registerVisibleCount)
-                            .map((row) => (
+                            .map((row) => {
+                              const rowKey = `register:${registerInfo.tipe}-${row.warga_id}-${row.no}`;
+                              const isRowSelected = selectedRowKey === rowKey;
+                              return (
                               <tr
                                 key={`${registerInfo.tipe}-${row.warga_id}-${row.no}`}
-                                className="hover:bg-green-50/30 transition-colors"
+                                onClick={() => handleToggleRowHighlight(rowKey)}
+                                data-row-selected={isRowSelected ? "true" : undefined}
+                                className={cn(
+                                  "group cursor-pointer transition-colors",
+                                  isRowSelected
+                                    ? "bg-green-100/80 hover:bg-green-100/80"
+                                    : "hover:bg-green-50/50",
+                                )}
                               >
                                 <td className="py-2 px-3 text-center text-gray-500 tabular-nums">
                                   {row.no}
@@ -2439,7 +2553,8 @@ export function LaporanContainer({
                                       className={cn(
                                         "py-2 px-2 text-center tabular-nums",
                                         cell.isBlank
-                                          ? "bg-gray-50/40"
+                                          ? !isRowSelected &&
+                                              "bg-gray-50/40 group-hover:bg-transparent"
                                           : "text-gray-800",
                                       )}
                                     >
@@ -2448,7 +2563,8 @@ export function LaporanContainer({
                                   );
                                 })}
                               </tr>
-                            ))
+                              );
+                            })
                         )}
                       </tbody>
                       <tfoot className="bg-gray-50 border-t-2 border-gray-200 font-semibold text-gray-800">

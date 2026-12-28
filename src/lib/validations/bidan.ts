@@ -13,6 +13,7 @@
 
 import { z } from "zod";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
+import { sandiBaruSchema } from "@/lib/validations/account";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,25 @@ function todayJakartaString(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
+
+/** Tanggal hari ini (YYYY-MM-DD) pada zona waktu canonical Asia/Jakarta (WIB). */
+export function getTodayJakartaDateString(): string {
+  return todayJakartaString();
+}
+
+function isValidIsoCalendarDate(val: string): boolean {
+  const parts = val.split("-").map(Number);
+  const year = parts[0];
+  const month = parts[1];
+  const day = parts[2];
+  if (!year || !month || !day) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
 }
 
 // ─── Primitive field schemas ──────────────────────────────────────────────────
@@ -41,10 +61,13 @@ export const rtRwBidanSchema = z
     "Format rt_rw tidak valid. Gunakan format DD/RW (contoh: 01/05). RT: 01–99, RW: 01–99.",
   );
 
-/** Tanggal lahir bidan (§8.4): tidak setelah hari ini. */
+/** Tanggal lahir bidan (§8.4): format valid dan tidak setelah hari ini. */
 export const tanggalLahirBidanSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal lahir harus YYYY-MM-DD.")
+  .refine((val) => isValidIsoCalendarDate(val), {
+    message: "Tanggal lahir bukan tanggal kalender yang valid.",
+  })
   .refine(
     (val) => {
       const today = todayJakartaString();
@@ -55,6 +78,18 @@ export const tanggalLahirBidanSchema = z
         "Tanggal lahir tidak boleh berada setelah tanggal hari ini (Asia/Jakarta).",
     },
   );
+
+/** Tanggal serah terima jabatan bidan: format YYYY-MM-DD, kalender valid, <= hari ini (WIB). */
+export const tanggalSerahTerimaBidanSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal serah terima harus YYYY-MM-DD.")
+  .refine((val) => isValidIsoCalendarDate(val), {
+    message: "Tanggal serah terima bukan tanggal kalender yang valid.",
+  })
+  .refine((val) => val <= todayJakartaString(), {
+    message:
+      "Tanggal serah terima tidak boleh berada setelah tanggal hari ini (Asia/Jakarta).",
+  });
 
 // ─── Foto Profil Constants & Validation ───────────────────────────────────────
 export const MAX_FOTO_BIDAN_SIZE = 1 * 1024 * 1024; // 1 MB (_Global/02.md §8.10)
@@ -170,34 +205,82 @@ export const updateBidanSchema = z.object({
 export type UpdateBidanInput = z.infer<typeof updateBidanSchema>;
 
 /**
- * Schema serah terima / pergantian personil Bidan baru.
- * Mewajibkan NIK 16 digit lengkap, identitas baru, serta kata sandi akun saat ini untuk otorisasi.
+ * Schema serah terima / pergantian personil Bidan baru dengan pengarsipan otomatis.
+ * Mewajibkan NIK 16 digit lengkap, identitas baru, tanggal serah terima (WIB),
+ * serta kata sandi akun saat ini untuk otorisasi.
+ * Mendukung alasan/catatan opsional, ganti kata sandi akun baru (opsional),
+ * dan pencabutan langganan push perangkat lama (default true).
  */
-export const gantiBidanSchema = z.object({
-  nik: nikBidanSchema,
-  nama_bidan: z
-    .string()
-    .min(1, "Nama bidan baru wajib diisi.")
-    .max(100, "Nama bidan maksimal 100 karakter."),
-  tanggal_lahir: tanggalLahirBidanSchema,
-  alamat: z
-    .string()
-    .min(1, "Alamat baru wajib diisi.")
-    .max(255, "Alamat maksimal 255 karakter."),
-  rt_rw: rtRwBidanSchema,
-  no_hp: z
-    .string()
-    .min(1, "Nomor HP baru wajib diisi.")
-    .max(15, "Nomor HP maksimal 15 karakter."),
-  email: z
-    .string()
-    .email("Format email tidak valid.")
-    .max(150, "Email maksimal 150 karakter."),
-  foto_profil: fotoProfilBidanSchema,
-  password_konfirmasi: z
-    .string()
-    .min(1, "Kata sandi akun saat ini wajib diisi untuk verifikasi serah terima jabatan."),
-});
+export const gantiBidanSchema = z
+  .object({
+    nik: nikBidanSchema,
+    nama_bidan: z
+      .string()
+      .trim()
+      .min(1, "Nama bidan baru wajib diisi.")
+      .max(100, "Nama bidan maksimal 100 karakter."),
+    tanggal_lahir: tanggalLahirBidanSchema,
+    alamat: z
+      .string()
+      .trim()
+      .min(1, "Alamat baru wajib diisi.")
+      .max(255, "Alamat maksimal 255 karakter."),
+    rt_rw: rtRwBidanSchema,
+    no_hp: z
+      .string()
+      .trim()
+      .min(1, "Nomor HP baru wajib diisi.")
+      .max(15, "Nomor HP maksimal 15 karakter."),
+    email: z
+      .string()
+      .trim()
+      .email("Format email tidak valid.")
+      .max(150, "Email maksimal 150 karakter."),
+    foto_profil: fotoProfilBidanSchema,
+    tanggal_selesai: tanggalSerahTerimaBidanSchema,
+    alasan_pergantian: z
+      .string()
+      .trim()
+      .max(255, "Alasan atau catatan pergantian maksimal 255 karakter.")
+      .nullable()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : null)),
+    password_konfirmasi: z
+      .string()
+      .min(
+        1,
+        "Kata sandi akun saat ini wajib diisi untuk verifikasi serah terima jabatan.",
+      ),
+    ganti_password_baru: z.boolean().optional().default(false),
+    password_baru: z.string().optional(),
+    konfirmasi_password_baru: z.string().optional(),
+    cabut_push_lama: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.ganti_password_baru) {
+      const checkPwd = sandiBaruSchema.safeParse(data.password_baru ?? "");
+      if (!checkPwd.success) {
+        for (const issue of checkPwd.error.issues) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: issue.message,
+            path: ["password_baru"],
+          });
+        }
+      }
+      if (
+        !data.konfirmasi_password_baru ||
+        data.konfirmasi_password_baru !== data.password_baru
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Konfirmasi kata sandi baru harus sama persis dengan kata sandi baru.",
+          path: ["konfirmasi_password_baru"],
+        });
+      }
+    }
+  });
 
-export type GantiBidanInput = z.infer<typeof gantiBidanSchema>;
+export type GantiBidanInput = z.input<typeof gantiBidanSchema>;
 

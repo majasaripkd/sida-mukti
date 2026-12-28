@@ -86,6 +86,7 @@ export interface WilayahReferenceBreakdown {
   master_warga_nonaktif: number;
   kader: number;
   bidan: number;
+  riwayat_bidan: number;
   jadwal_posyandu: number;
   riwayat_pendaftaran: number;
   snapshot_sasaran_bulanan: number;
@@ -192,6 +193,7 @@ function emptyBreakdown(): WilayahReferenceBreakdown {
     master_warga_nonaktif: 0,
     kader: 0,
     bidan: 0,
+    riwayat_bidan: 0,
     jadwal_posyandu: 0,
     riwayat_pendaftaran: 0,
     snapshot_sasaran_bulanan: 0,
@@ -212,6 +214,7 @@ function finalizeBreakdown(
       raw.master_warga +
       raw.kader +
       raw.bidan +
+      raw.riwayat_bidan +
       raw.jadwal_posyandu +
       raw.riwayat_pendaftaran +
       raw.snapshot_sasaran_bulanan,
@@ -823,6 +826,7 @@ export async function countWilayahReferences(
     masterWargaNonaktif,
     kaderCount,
     bidanCount,
+    riwayatBidanCount,
     jadwalCount,
     riwayatCount,
     snapshotCount,
@@ -839,6 +843,7 @@ export async function countWilayahReferences(
     }),
     db.kader.count({ where: wargaWhere }),
     db.bidan.count({ where: wargaWhere }),
+    db.riwayat_bidan.count({ where: wargaWhere }),
     params.tipe === "RW"
       ? db.jadwal_posyandu.count({ where: { rw: { in: rwCandidates } } })
       : Promise.resolve(0),
@@ -852,6 +857,7 @@ export async function countWilayahReferences(
     master_warga_nonaktif: masterWargaNonaktif,
     kader: kaderCount,
     bidan: bidanCount,
+    riwayat_bidan: riwayatBidanCount,
     jadwal_posyandu: jadwalCount,
     riwayat_pendaftaran: riwayatCount,
     snapshot_sasaran_bulanan: snapshotCount,
@@ -889,6 +895,7 @@ export async function getWilayahManagementOverview(): Promise<WilayahManagementO
     wargaRows,
     kaderRows,
     bidanRows,
+    riwayatBidanRows,
     jadwalRows,
     riwayatRows,
     snapshotRows,
@@ -900,6 +907,7 @@ export async function getWilayahManagementOverview(): Promise<WilayahManagementO
     }),
     prisma.kader.groupBy({ by: ["rt_rw"], _count: { _all: true } }),
     prisma.bidan.groupBy({ by: ["rt_rw"], _count: { _all: true } }),
+    prisma.riwayat_bidan.groupBy({ by: ["rt_rw"], _count: { _all: true } }),
     prisma.jadwal_posyandu.groupBy({ by: ["rw"], _count: { _all: true } }),
     prisma.riwayat_pendaftaran.groupBy({
       by: ["rt_rw_saat_daftar"],
@@ -930,6 +938,7 @@ export async function getWilayahManagementOverview(): Promise<WilayahManagementO
         master_warga_nonaktif: 0,
         kader: 0,
         bidan: 0,
+        riwayat_bidan: 0,
         jadwal_posyandu: 0,
         riwayat_pendaftaran: 0,
         snapshot_sasaran_bulanan: 0,
@@ -972,6 +981,17 @@ export async function getWilayahManagementOverview(): Promise<WilayahManagementO
     if (parsed.rw) {
       ensureStat(rwStats, parsed.rw).bidan += count;
       if (parsed.rt) ensureStat(rtStats, formatRtRw(parsed.rt, parsed.rw)).bidan += count;
+    }
+  }
+
+  for (const row of riwayatBidanRows) {
+    const parsed = parseRtRwParts(row.rt_rw);
+    const count = row._count._all;
+    if (parsed.rw) {
+      ensureStat(rwStats, parsed.rw).riwayat_bidan += count;
+      if (parsed.rt) {
+        ensureStat(rtStats, formatRtRw(parsed.rt, parsed.rw)).riwayat_bidan += count;
+      }
     }
   }
 
@@ -1163,6 +1183,11 @@ export async function previewWilayahImpact(
   if (referensi.kader > 0 || referensi.bidan > 0) {
     peringatan.push(
       `Terdapat ${referensi.kader} data kader dan ${referensi.bidan} data bidan yang masih merujuk ${targetLabel}.`,
+    );
+  }
+  if (referensi.riwayat_bidan > 0) {
+    peringatan.push(
+      `Terdapat ${referensi.riwayat_bidan} data arsip riwayat bidan yang masih merujuk ${targetLabel}.`,
     );
   }
   if (referensi.snapshot_sasaran_bulanan > 0) {

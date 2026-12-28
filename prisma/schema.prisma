@@ -95,6 +95,37 @@ model bidan {
   @@map("bidan")
 }
 
+// ─── riwayat_bidan ───────────────────────────────────────────────────────────
+//
+// Tabel arsip aditif non-destruktif untuk menyimpan riwayat bidan sebelumnya
+// setiap kali dilakukan Pergantian Bidan / Serah Terima Jabatan (Opsi B).
+// Bersifat append-only / hanya baca (tidak ada edit maupun hapus arsip).
+// nik dan email sengaja TANPA constraint UNIQUE agar bidan lama yang kembali
+// bertugas di masa depan tetap dapat diarsipkan per periode tugas.
+// Tidak memakai foreign key ON DELETE CASCADE agar arsip selalu utuh.
+model riwayat_bidan {
+  id                       Int       @id @default(autoincrement())
+  nik                      String    @db.VarChar(16)
+  nama_bidan               String    @db.VarChar(100)
+  tanggal_lahir            DateTime  @db.Date
+  alamat                   String    @db.VarChar(255)
+  rt_rw                    String    @db.VarChar(10)
+  no_hp                    String    @db.VarChar(15)
+  email                    String    @db.VarChar(150)
+  foto_profil              String?   @db.VarChar(255)
+  tanggal_mulai            DateTime? @db.Date
+  tanggal_selesai          DateTime  @db.Date
+  alasan_pergantian        String?   @db.VarChar(255)
+  diarsipkan_oleh_snapshot String    @db.VarChar(100)
+  diarsipkan_pada          DateTime  @default(now())
+
+  @@index([diarsipkan_pada(sort: Desc)])
+  @@index([tanggal_selesai(sort: Desc)])
+  @@index([nik])
+  @@index([foto_profil])
+  @@map("riwayat_bidan")
+}
+
 enum kategori_pelayanan_skrining {
   KLUSTER_2
   KLUSTER_3

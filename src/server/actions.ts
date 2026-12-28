@@ -1775,10 +1775,12 @@ export async function ubahSandiAction(
 
 import {
   getBidanProfile,
+  getRiwayatBidan,
   updateBidanProfile,
   gantiBidanProfile,
   saveUploadedFotoBidan,
   type BidanWithDerived,
+  type RiwayatBidanItem,
 } from "@/server/bidan-profile";
 import {
   validateFotoBidanFile,
@@ -1917,7 +1919,16 @@ export async function gantiBidanAction(
         rt_rw: getField("rt_rw"),
         no_hp: getField("no_hp"),
         email: getField("email"),
+        tanggal_selesai: getField("tanggal_selesai"),
+        alasan_pergantian: getField("alasan_pergantian"),
         password_konfirmasi: getField("password_konfirmasi"),
+        ganti_password_baru: formData.get("ganti_password_baru") === "true",
+        password_baru: getField("password_baru"),
+        konfirmasi_password_baru: getField("konfirmasi_password_baru"),
+        cabut_push_lama: formData.has("cabut_push_lama")
+          ? formData.get("cabut_push_lama") === "true"
+          : true,
+        foto_profil: null,
       };
 
       const fotoFile = formData.get("foto_file") as File | null;
@@ -1934,8 +1945,6 @@ export async function gantiBidanAction(
         const uploadedPath = await saveUploadedFotoBidan(buffer, fotoFile.name);
         newlyUploadedPath = uploadedPath;
         payload.foto_profil = uploadedPath;
-      } else if (formData.has("foto_profil")) {
-        payload.foto_profil = (formData.get("foto_profil") as string) || null;
       }
     } else if (typeof rawInput === "object" && rawInput !== null) {
       payload = { ...(rawInput as Record<string, unknown>) };
@@ -2056,6 +2065,36 @@ export async function getBidanProfileAction(): Promise<{
     return {
       success: false,
       error: error instanceof Error ? error.message : "Gagal memuat profil bidan.",
+    };
+  }
+}
+
+/**
+ * Server Action Pengambilan Riwayat Arsip Bidan Sebelumnya (hanya baca).
+ * Khusus modul Bidan. Tidak menyediakan aksi edit maupun hapus.
+ */
+export async function getRiwayatBidanAction(): Promise<{
+  success: boolean;
+  data?: RiwayatBidanItem[];
+  error?: string;
+}> {
+  const session = await auth();
+  if (!session?.user || session.user.module !== "Bidan") {
+    return {
+      success: false,
+      error:
+        "Akses ditolak: Hanya modul Bidan yang berwenang mengakses riwayat Bidan.",
+    };
+  }
+
+  try {
+    const data = await getRiwayatBidan();
+    return { success: true, data };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Gagal memuat riwayat Bidan.",
     };
   }
 }

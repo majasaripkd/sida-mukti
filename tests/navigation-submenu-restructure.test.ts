@@ -546,4 +546,161 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(!laporanContainer.includes("dropdown-domisili"), "Halaman Laporan tidak boleh menambahkan filter Domisili");
     assert.ok(!laporanContainer.includes("status-keaktifan"), "Halaman Laporan tidak boleh menambahkan filter Status Keaktifan");
   });
+
+  await t.test("10. Guardrail anti-impor konstanta client di Server Component Bidan & error boundary", () => {
+    const isUseClientFile = (filePath: string): boolean => {
+      const content = fs.readFileSync(filePath, "utf-8");
+      return /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*["']use client["']\s*;?/.test(content);
+    };
+
+    const resolveLocalImport = (specifier: string, fromFile: string): string | null => {
+      let base: string;
+      if (specifier.startsWith("@/")) {
+        base = path.resolve(process.cwd(), "src", specifier.slice(2));
+      } else if (specifier.startsWith(".")) {
+        base = path.resolve(path.dirname(fromFile), specifier);
+      } else {
+        return null;
+      }
+
+      for (const candidate of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        path.join(base, "index.ts"),
+        path.join(base, "index.tsx"),
+      ]) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
+      }
+      return null;
+    };
+
+    const collectPageFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...collectPageFiles(fullPath));
+        } else if (entry.name === "page.tsx") {
+          results.push(fullPath);
+        }
+      }
+      return results;
+    };
+
+    const bidanPages = collectPageFiles(path.resolve(process.cwd(), "src/app/bidan"));
+    assert.ok(bidanPages.length > 0, "Harus menemukan file page.tsx di src/app/bidan");
+
+    const violations: string[] = [];
+    const importRegex = /import\s+(?!type\s)([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
+
+    for (const pageFile of bidanPages) {
+      if (isUseClientFile(pageFile)) continue;
+      const source = fs.readFileSync(pageFile, "utf-8");
+      const relPage = path.relative(process.cwd(), pageFile);
+      let match: RegExpExecArray | null;
+      while ((match = importRegex.exec(source)) !== null) {
+        const clause = match[1]?.trim() ?? "";
+        const specifier = match[2] ?? "";
+        const resolved = resolveLocalImport(specifier, pageFile);
+        if (!resolved || !isUseClientFile(resolved)) continue;
+
+        if (clause.includes("* as ")) {
+          violations.push(`${relPage}: namespace import dari client module (${specifier})`);
+          continue;
+        }
+
+        const namedMatch = clause.match(/\{([\s\S]*?)\}/);
+        const namedBlock = namedMatch?.[1];
+        if (!namedBlock) continue;
+        const specifiers = namedBlock
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+
+        for (const item of specifiers) {
+          if (/^type\s+/.test(item)) continue;
+          const importedName = item.split(/\s+as\s+/)[0]?.trim() ?? "";
+          if (!importedName) continue;
+
+          const isAllCapsConstant = /^[A-Z][A-Z0-9_]*$/.test(importedName) && !/[a-z]/.test(importedName);
+          const isLowercaseValue = /^[a-z_]/.test(importedName);
+          if (isAllCapsConstant || isLowercaseValue) {
+            violations.push(
+              `${relPage}: mengimpor nilai non-komponen "${importedName}" dari client module ${specifier}`
+            );
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `Server Component Bidan dilarang mengimpor konstanta/nilai non-komponen dari file "use client":\n${violations.join("\n")}`
+    );
+
+    // Pastikan Download Sasaran page.tsx memakai limit lokal & meneruskan prop pageSize
+    const downloadSasaranPage = readRepoFile("src/app/bidan/master-warga/download-sasaran/page.tsx");
+    assert.ok(
+      !/import\s+\{[^}]*DOWNLOAD_SASARAN_PAGE_SIZE[^}]*\}\s+from\s+["']@\/components\/bidan\/master-warga\/download-sasaran-container["']/.test(
+        downloadSasaranPage
+      ),
+      "download-sasaran/page.tsx tidak boleh mengimpor DOWNLOAD_SASARAN_PAGE_SIZE dari download-sasaran-container.tsx"
+    );
+    assert.ok(
+      /const\s+DOWNLOAD_SASARAN_PAGE_SIZE\s*=\s*\d+\s*;/.test(downloadSasaranPage),
+      "download-sasaran/page.tsx wajib mendefinisikan konstanta lokal numerik DOWNLOAD_SASARAN_PAGE_SIZE"
+    );
+    assert.ok(
+      /limit:\s*DOWNLOAD_SASARAN_PAGE_SIZE/.test(downloadSasaranPage),
+      "listWargaPaginated wajib memakai konstanta limit lokal"
+    );
+    assert.ok(
+      downloadSasaranPage.includes("pageSize={DOWNLOAD_SASARAN_PAGE_SIZE}"),
+      "download-sasaran/page.tsx wajib meneruskan prop pageSize ke DownloadSasaranContainer"
+    );
+
+    // Guardrail edge case pada DownloadSasaranContainer
+    const downloadContainer = readRepoFile("src/components/bidan/master-warga/download-sasaran-container.tsx");
+    assert.ok(
+      downloadContainer.includes("pageSize?: number;"),
+      "DownloadSasaranContainer wajib menerima prop opsional pageSize"
+    );
+    assert.ok(
+      downloadContainer.includes("page > totalPages") && downloadContainer.includes("setPage(totalPages)"),
+      "DownloadSasaranContainer wajib menjepit nomor halaman otomatis saat totalPages berkurang"
+    );
+    assert.ok(
+      downloadContainer.includes("window.history.replaceState"),
+      "DownloadSasaranContainer wajib menyinkronkan filter ke query string URL via replaceState"
+    );
+    assert.ok(
+      downloadContainer.includes("isWilayahLoading") &&
+        downloadContainer.includes("menggunakan_default_fallback"),
+      "Validasi awal RW/RT wajib menunggu konfigurasi wilayah aktual dari server"
+    );
+
+    // Guardrail keberadaan & aksi dasar src/app/bidan/error.tsx
+    const errorBoundaryPath = path.resolve(process.cwd(), "src/app/bidan/error.tsx");
+    assert.ok(fs.existsSync(errorBoundaryPath), "File src/app/bidan/error.tsx wajib ada");
+    const errorBoundary = readRepoFile("src/app/bidan/error.tsx");
+    assert.ok(
+      isUseClientFile(errorBoundaryPath),
+      'src/app/bidan/error.tsx wajib menggunakan directive "use client"'
+    );
+    assert.ok(errorBoundary.includes("Coba Lagi"), 'src/app/bidan/error.tsx wajib menyediakan tombol "Coba Lagi"');
+    assert.ok(errorBoundary.includes("reset()"), "Tombol Coba Lagi wajib memanggil fungsi reset()");
+    assert.ok(
+      errorBoundary.includes('href="/bidan/dashboard"'),
+      "src/app/bidan/error.tsx wajib menyediakan tautan kembali ke /bidan/dashboard"
+    );
+    assert.ok(errorBoundary.includes("error.digest"), "src/app/bidan/error.tsx wajib menampilkan error.digest bila tersedia");
+    assert.ok(
+      !errorBoundary.includes("error.stack") && !errorBoundary.includes("error.message"),
+      "src/app/bidan/error.tsx tidak boleh menampilkan stack trace atau pesan teknis sensitif"
+    );
+  });
 });

@@ -1,12 +1,11 @@
 import { listWargaPaginated } from "@/server/data";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import {
-  DownloadSasaranContainer,
-  DOWNLOAD_SASARAN_PAGE_SIZE,
-} from "@/components/bidan/master-warga/download-sasaran-container";
+import { DownloadSasaranContainer } from "@/components/bidan/master-warga/download-sasaran-container";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const DOWNLOAD_SASARAN_PAGE_SIZE = 20;
 
 const VALID_SASARAN_VALUES = new Set([
   "Bayi",
@@ -79,6 +78,7 @@ export default async function DownloadSasaranPage({
   return (
     <DownloadSasaranContainer
       title="Download Sasaran"
+      pageSize={DOWNLOAD_SASARAN_PAGE_SIZE}
       initialWargaResult={initialWargaResult}
       initialAturanStatusUsia={initialAturanStatusUsia}
       initialSasaran={initialSasaran}

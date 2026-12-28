@@ -65,6 +65,7 @@ interface DownloadSasaranContainerProps {
   initialDomisili?: string;
   initialRw?: string;
   initialRt?: string;
+  pageSize?: number;
   title?: string;
 }
 
@@ -128,15 +129,22 @@ export function DownloadSasaranContainer({
   initialDomisili = "Semua Domisili",
   initialRw = "",
   initialRt = "",
+  pageSize = DOWNLOAD_SASARAN_PAGE_SIZE,
   title = "Download Sasaran",
 }: Readonly<DownloadSasaranContainerProps>) {
+  const resolvedPageSize =
+    Number.isInteger(pageSize) && pageSize > 0
+      ? pageSize
+      : DOWNLOAD_SASARAN_PAGE_SIZE;
+
   // ─── Aturan Status Usia Dinamis ───
   const [aturanStatusUsia, setAturanStatusUsia] = useState<
     AturanStatusUsiaItem[] | undefined
   >(initialAturanStatusUsia);
 
   // ─── Filter States ───
-  const { wilayah: wilayahOptions } = useWilayahOptions();
+  const { wilayah: wilayahOptions, isLoading: isWilayahLoading } =
+    useWilayahOptions();
   const [sasaran, setSasaran] = useState<string>(initialSasaran);
   const [statusKeaktifan, setStatusKeaktifan] = useState<string>(initialStatus);
   const [domisili, setDomisili] = useState<string>(initialDomisili);
@@ -200,8 +208,11 @@ export function DownloadSasaranContainer({
     [rt, wilayahOptions],
   );
 
-  // Jaga konsistensi RW/RT saat konfigurasi wilayah diperbarui dari server
+  // Jaga konsistensi RW/RT saat konfigurasi wilayah aktual telah dimuat dari server
   useEffect(() => {
+    if (isWilayahLoading || wilayahOptions.menggunakan_default_fallback) {
+      return;
+    }
     if (
       rw &&
       !wilayahOptions.rw_list.some(
@@ -209,18 +220,44 @@ export function DownloadSasaranContainer({
       )
     ) {
       setRw("");
-      setRt("");
-      setPage(1);
+      if (rt) setRt("");
+      setPage((prev) => (prev === 1 ? prev : 1));
       return;
     }
     if (rt) {
       const validRts = buildRtFilterOptions(wilayahOptions, rw);
-      if (!validRts.some((opt) => opt.value === rt)) {
+      if (!validRts.some((opt) => opt.value !== "" && opt.value === rt)) {
         setRt("");
-        setPage(1);
+        setPage((prev) => (prev === 1 ? prev : 1));
       }
     }
-  }, [wilayahOptions, rw, rt]);
+  }, [isWilayahLoading, wilayahOptions, rw, rt]);
+
+  // Sinkronkan filter ke query string URL tanpa reload penuh (kecuali pencarian pratinjau `q`)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams();
+    if (sasaran) params.set("sasaran", sasaran);
+    if (statusKeaktifan && statusKeaktifan !== "Aktif") {
+      params.set("status", statusKeaktifan);
+    }
+    if (domisili && domisili !== "Semua Domisili") {
+      params.set("domisili", domisili);
+    }
+    if (rw) params.set("rw", rw);
+    if (rt) params.set("rt", rt);
+
+    const queryString = params.toString();
+    const { pathname, search, hash } = window.location;
+    const currentUrl = `${pathname}${search}${hash}`;
+    const nextUrl = queryString
+      ? `${pathname}?${queryString}${hash}`
+      : `${pathname}${hash}`;
+
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+  }, [sasaran, statusKeaktifan, domisili, rw, rt]);
 
   const fetchAturanStatusUsia = useCallback(async () => {
     try {
@@ -269,7 +306,7 @@ export function DownloadSasaranContainer({
           setIsSyncing(true);
         }
 
-        const offset = Math.max(0, (targetPage - 1) * DOWNLOAD_SASARAN_PAGE_SIZE);
+        const offset = Math.max(0, (targetPage - 1) * resolvedPageSize);
         const params = new URLSearchParams();
         if (domisili && domisili !== "Semua Domisili" && domisili !== "SEMUA") {
           params.set("domisili", domisili);
@@ -281,7 +318,7 @@ export function DownloadSasaranContainer({
         if (searchQuery.trim()) params.set("q", searchQuery.trim());
         params.set("sort", "a-z");
         params.set("offset", String(offset));
-        params.set("limit", String(DOWNLOAD_SASARAN_PAGE_SIZE));
+        params.set("limit", String(resolvedPageSize));
 
         const res = await fetchClient(
           `/api/bidan/master-warga/warga?${params.toString()}`,
@@ -338,7 +375,7 @@ export function DownloadSasaranContainer({
         }
       }
     },
-    [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery],
+    [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery, resolvedPageSize],
   );
 
   useEffect(() => {
@@ -706,10 +743,18 @@ export function DownloadSasaranContainer({
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / DOWNLOAD_SASARAN_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / resolvedPageSize));
+  const displayPage = Math.min(page, totalPages);
   const startItem =
-    total === 0 ? 0 : (page - 1) * DOWNLOAD_SASARAN_PAGE_SIZE + 1;
-  const endItem = Math.min(total, page * DOWNLOAD_SASARAN_PAGE_SIZE);
+    total === 0 ? 0 : (displayPage - 1) * resolvedPageSize + 1;
+  const endItem = Math.min(total, displayPage * resolvedPageSize);
+
+  // Penjepitan nomor halaman otomatis agar tidak tertahan di halaman kosong saat data berkurang
+  useEffect(() => {
+    if (!isLoading && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isLoading, page, totalPages]);
 
   return (
     <MenuPage title={title}>
@@ -1051,9 +1096,9 @@ export function DownloadSasaranContainer({
           {total > 0 && (
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-gray-100 bg-gray-50/50 px-4 py-3">
               <p className="text-[11px] text-gray-500 tabular-nums">
-                Halaman <strong className="text-gray-800">{page}</strong> dari{" "}
+                Halaman <strong className="text-gray-800">{displayPage}</strong> dari{" "}
                 <strong className="text-gray-800">{totalPages}</strong> (maks.{" "}
-                {DOWNLOAD_SASARAN_PAGE_SIZE} baris per halaman)
+                {resolvedPageSize} baris per halaman)
               </p>
 
               <div className="flex items-center gap-2">

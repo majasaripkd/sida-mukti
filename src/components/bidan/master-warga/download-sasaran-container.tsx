@@ -13,6 +13,7 @@ import {
   Home,
   Loader2,
   MapPin,
+  RefreshCw,
   RotateCcw,
   Users,
 } from "lucide-react";
@@ -46,8 +47,12 @@ import { useWilayahOptions } from "@/hooks/use-wilayah-options";
 import {
   buildRtFilterOptions,
   buildRwFilterOptions,
+  type WilayahOptionsPayload,
 } from "@/lib/wilayah-config";
-import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import {
+  getAmbangUsia,
+  type AturanStatusUsiaItem,
+} from "@/lib/status-usia-config";
 import type {
   PaginatedWargaResult,
   WargaWithDerived,
@@ -57,7 +62,21 @@ export const DOWNLOAD_SASARAN_PAGE_SIZE = 20;
 
 type UkuranKertas = "A4" | "A5";
 
-interface DownloadSasaranContainerProps {
+export interface DownloadSasaranControlledFilters {
+  sasaran: string;
+  statusKeaktifan: string;
+  domisili: string;
+  rw: string;
+  rt: string;
+  onSasaranChange: (value: string) => void;
+  onStatusKeaktifanChange: (value: string) => void;
+  onDomisiliChange: (value: string) => void;
+  onRwChange: (value: string) => void;
+  onRtChange: (value: string) => void;
+  onResetFilters: () => void;
+}
+
+export interface DownloadSasaranContainerProps {
   initialWargaResult: PaginatedWargaResult;
   initialAturanStatusUsia?: AturanStatusUsiaItem[];
   initialSasaran?: string;
@@ -67,6 +86,35 @@ interface DownloadSasaranContainerProps {
   initialRt?: string;
   pageSize?: number;
   title?: string;
+  /** Mode terintegrasi di dalam halaman Laporan Sasaran (tanpa MenuPage, MenuHeaderCard, dan sync header ganda). */
+  embedded?: boolean;
+  /** State filter terkontrol dari induk agar sinkron dua arah dengan SasaranSlider & URL. */
+  controlledFilters?: DownloadSasaranControlledFilters;
+  /** Aturan status usia terkontrol dari induk agar tetap selaras dengan polling real-time. */
+  controlledAturanStatusUsia?: AturanStatusUsiaItem[];
+  /** Opsi wilayah terkontrol dari induk agar tidak memanggil /api/wilayah dua kali. */
+  controlledWilayah?: {
+    wilayah: WilayahOptionsPayload;
+    isLoading: boolean;
+  };
+  /** Total kartu sasaran untuk filter aktif guna mendeteksi pembaruan data saat polling. */
+  expectedCardTotal?: number;
+  /** Filter key yang sudah berhasil dimuat oleh polling kartu sasaran. */
+  expectedCountsFilterKey?: string;
+  /** Filter key aktif saat ini pada polling kartu sasaran. */
+  currentCountsFilterKey?: string;
+  /** Counter pemicu refresh dari tombol sync header induk. */
+  externalRefreshToken?: number;
+  /** Callback saat pengguna menekan "Data diperbarui — Muat ulang tabel". */
+  onRequestRefreshAll?: () => void;
+  /** Callback pelaporan status sync/loading tabel ke induk. */
+  onTableSyncStateChange?: (state: {
+    isLoading: boolean;
+    isOnline: boolean;
+    lastSyncTime: string;
+  }) => void;
+  /** ID anchor elemen tabel pratinjau untuk tautan lompat cepat mobile. */
+  tableSectionId?: string;
 }
 
 function formatTanggalId(value: Date | string | null | undefined): string {
@@ -81,6 +129,12 @@ function formatTanggalId(value: Date | string | null | undefined): string {
   });
 }
 
+function normalizeRtCode(rt: string): string {
+  const cleaned = rt.replace(/^RT\s*/i, "").trim();
+  if (!cleaned) return "";
+  return /^\d+$/.test(cleaned) ? cleaned.padStart(2, "0") : cleaned;
+}
+
 function buildDownloadFilenameWithRt(
   sasaran: string,
   rw: string,
@@ -90,9 +144,10 @@ function buildDownloadFilenameWithRt(
   domisili: string,
 ): string {
   const base = buildFilename(sasaran, rw, format, status, domisili);
-  if (!rt) return base;
+  const normalizedRt = normalizeRtCode(rt);
+  if (!normalizedRt) return base;
   const ext = `.${format}`;
-  const rtSuffix = `_RT_${rt.padStart(2, "0")}`;
+  const rtSuffix = `_RT_${normalizedRt}`;
   return base.endsWith(ext)
     ? `${base.slice(0, -ext.length)}${rtSuffix}${ext}`
     : `${base}${rtSuffix}`;
@@ -121,7 +176,67 @@ function getStatusMedisBadgeClass(statusMedis: string): string {
   }
 }
 
-export function DownloadSasaranContainer({
+function StandaloneHeaderSyncBridge({
+  isOnline,
+  isLoading,
+  lastSyncTime,
+  onRefresh,
+}: Readonly<{
+  isOnline: boolean;
+  isLoading: boolean;
+  lastSyncTime: string;
+  onRefresh: () => void;
+}>) {
+  useRegisterHeaderSync({
+    buttonId: "btn-manual-sync-download-sasaran",
+    connectionText: isOnline
+      ? "Tersinkron dengan data sasaran & aturan usia terbaru."
+      : "Terputus — Menyambungkan ulang...",
+    isLoading,
+    isOnline,
+    lastSyncTime,
+    onRefresh,
+  });
+
+  return null;
+}
+
+export function DownloadSasaranContainer(
+  props: Readonly<DownloadSasaranContainerProps>,
+) {
+  if (props.controlledWilayah) {
+    return (
+      <DownloadSasaranContent
+        {...props}
+        wilayahOptions={props.controlledWilayah.wilayah}
+        isWilayahLoading={props.controlledWilayah.isLoading}
+      />
+    );
+  }
+  return <DownloadSasaranStandaloneWilayahBridge {...props} />;
+}
+
+function DownloadSasaranStandaloneWilayahBridge(
+  props: Readonly<DownloadSasaranContainerProps>,
+) {
+  const { wilayah: wilayahOptions, isLoading: isWilayahLoading } =
+    useWilayahOptions();
+
+  return (
+    <DownloadSasaranContent
+      {...props}
+      wilayahOptions={wilayahOptions}
+      isWilayahLoading={isWilayahLoading}
+    />
+  );
+}
+
+interface DownloadSasaranContentProps extends DownloadSasaranContainerProps {
+  wilayahOptions: WilayahOptionsPayload;
+  isWilayahLoading: boolean;
+}
+
+function DownloadSasaranContent({
   initialWargaResult,
   initialAturanStatusUsia,
   initialSasaran = "",
@@ -131,31 +246,63 @@ export function DownloadSasaranContainer({
   initialRt = "",
   pageSize = DOWNLOAD_SASARAN_PAGE_SIZE,
   title = "Download Sasaran",
-}: Readonly<DownloadSasaranContainerProps>) {
+  embedded = false,
+  controlledFilters,
+  controlledAturanStatusUsia,
+  wilayahOptions,
+  isWilayahLoading,
+  expectedCardTotal,
+  expectedCountsFilterKey,
+  currentCountsFilterKey,
+  externalRefreshToken,
+  onRequestRefreshAll,
+  onTableSyncStateChange,
+  tableSectionId = "pratinjau-data-sasaran",
+}: Readonly<DownloadSasaranContentProps>) {
+  const isControlled = Boolean(controlledFilters);
   const resolvedPageSize =
     Number.isInteger(pageSize) && pageSize > 0
       ? pageSize
       : DOWNLOAD_SASARAN_PAGE_SIZE;
 
   // ─── Aturan Status Usia Dinamis ───
-  const [aturanStatusUsia, setAturanStatusUsia] = useState<
+  const [internalAturanStatusUsia, setInternalAturanStatusUsia] = useState<
     AturanStatusUsiaItem[] | undefined
   >(initialAturanStatusUsia);
+  const aturanStatusUsia = controlledAturanStatusUsia ?? internalAturanStatusUsia;
 
-  // ─── Filter States ───
-  const { wilayah: wilayahOptions, isLoading: isWilayahLoading } =
-    useWilayahOptions();
-  const [sasaran, setSasaran] = useState<string>(initialSasaran);
-  const [statusKeaktifan, setStatusKeaktifan] = useState<string>(initialStatus);
-  const [domisili, setDomisili] = useState<string>(initialDomisili);
-  const [rw, setRw] = useState<string>(initialRw);
-  const [rt, setRt] = useState<string>(initialRt);
+  // ─── Filter States (Mendukung Mode Standalone & Terkontrol) ───
+  const [internalSasaran, setInternalSasaran] = useState<string>(initialSasaran);
+  const [internalStatusKeaktifan, setInternalStatusKeaktifan] =
+    useState<string>(initialStatus);
+  const [internalDomisili, setInternalDomisili] =
+    useState<string>(initialDomisili);
+  const [internalRw, setInternalRw] = useState<string>(initialRw);
+  const [internalRt, setInternalRt] = useState<string>(initialRt);
+
+  const sasaran = controlledFilters ? controlledFilters.sasaran : internalSasaran;
+  const statusKeaktifan = controlledFilters
+    ? controlledFilters.statusKeaktifan
+    : internalStatusKeaktifan;
+  const domisili = controlledFilters
+    ? controlledFilters.domisili
+    : internalDomisili;
+  const rw = controlledFilters ? controlledFilters.rw : internalRw;
+  const rt = controlledFilters ? controlledFilters.rt : internalRt;
+
+  const filterKey = useMemo(
+    () => JSON.stringify([sasaran, statusKeaktifan, domisili, rw, rt]),
+    [sasaran, statusKeaktifan, domisili, rw, rt],
+  );
+
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchResetKey, setSearchResetKey] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
 
   // ─── Data States ───
   const [rows, setRows] = useState<WargaWithDerived[]>(initialWargaResult.warga);
   const [total, setTotal] = useState<number>(initialWargaResult.total);
+  const [loadedFilterKey, setLoadedFilterKey] = useState<string>(filterKey);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -172,7 +319,14 @@ export function DownloadSasaranContainer({
 
   const abortRef = useRef<AbortController | null>(null);
   const isFirstFetchRef = useRef<boolean>(true);
+  const prevFilterKeyRef = useRef<string>(filterKey);
+  const prevRefreshTokenRef = useRef<number | undefined>(externalRefreshToken);
+  const searchQueryRef = useRef<string>("");
 
+  const ambangUsia = useMemo(
+    () => getAmbangUsia(aturanStatusUsia),
+    [aturanStatusUsia],
+  );
   const sasaranOptions = useMemo(
     () => getSasaranOptions(aturanStatusUsia),
     [aturanStatusUsia],
@@ -194,22 +348,36 @@ export function DownloadSasaranContainer({
     [wilayahOptions, rw],
   );
 
+  // Hindari reset halaman saat re-render (mis. pindah ke halaman 2) akibat callback SearchInput baru
+  const handleSearchDebouncedChange = useCallback((q: string) => {
+    if (q === searchQueryRef.current) return;
+    searchQueryRef.current = q;
+    setSearchQuery(q);
+    setPage(1);
+  }, []);
+
   // Reset RT saat RW berubah apabila RT tidak lagi valid
   const handleRwChange = useCallback(
     (nextRw: string) => {
-      setRw(nextRw);
+      if (controlledFilters) {
+        controlledFilters.onRwChange(nextRw);
+        setPage(1);
+        return;
+      }
+      setInternalRw(nextRw);
       setPage(1);
       if (!rt) return;
       const validRts = buildRtFilterOptions(wilayahOptions, nextRw);
       if (!validRts.some((opt) => opt.value === rt)) {
-        setRt("");
+        setInternalRt("");
       }
     },
-    [rt, wilayahOptions],
+    [controlledFilters, rt, wilayahOptions],
   );
 
-  // Jaga konsistensi RW/RT saat konfigurasi wilayah aktual telah dimuat dari server
+  // Jaga konsistensi RW/RT di mode standalone saat konfigurasi wilayah aktual telah dimuat dari server
   useEffect(() => {
+    if (isControlled) return;
     if (isWilayahLoading || wilayahOptions.menggunakan_default_fallback) {
       return;
     }
@@ -219,23 +387,23 @@ export function DownloadSasaranContainer({
         (item) => item.kode_rw === rw && item.is_active,
       )
     ) {
-      setRw("");
-      if (rt) setRt("");
+      setInternalRw("");
+      if (rt) setInternalRt("");
       setPage((prev) => (prev === 1 ? prev : 1));
       return;
     }
     if (rt) {
       const validRts = buildRtFilterOptions(wilayahOptions, rw);
       if (!validRts.some((opt) => opt.value !== "" && opt.value === rt)) {
-        setRt("");
+        setInternalRt("");
         setPage((prev) => (prev === 1 ? prev : 1));
       }
     }
-  }, [isWilayahLoading, wilayahOptions, rw, rt]);
+  }, [isControlled, isWilayahLoading, wilayahOptions, rw, rt]);
 
-  // Sinkronkan filter ke query string URL tanpa reload penuh (kecuali pencarian pratinjau `q`)
+  // Sinkronkan filter ke query string URL di mode standalone (di mode embedded dikelola SasaranContainer)
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (isControlled || typeof window === "undefined") return;
     const params = new URLSearchParams();
     if (sasaran) params.set("sasaran", sasaran);
     if (statusKeaktifan && statusKeaktifan !== "Aktif") {
@@ -257,7 +425,7 @@ export function DownloadSasaranContainer({
     if (nextUrl !== currentUrl) {
       window.history.replaceState(window.history.state, "", nextUrl);
     }
-  }, [sasaran, statusKeaktifan, domisili, rw, rt]);
+  }, [isControlled, sasaran, statusKeaktifan, domisili, rw, rt]);
 
   const fetchAturanStatusUsia = useCallback(async () => {
     try {
@@ -286,7 +454,7 @@ export function DownloadSasaranContainer({
         Array.isArray(json?.aturan_status_usia) &&
         json.aturan_status_usia.length === 7
       ) {
-        setAturanStatusUsia(json.aturan_status_usia);
+        setInternalAturanStatusUsia(json.aturan_status_usia);
       }
     } catch {
       // Tetap gunakan label aturan terakhir yang tersedia bila gagal sinkronisasi label
@@ -298,6 +466,7 @@ export function DownloadSasaranContainer({
       safeAbortController(abortRef.current);
       const controller = new AbortController();
       abortRef.current = controller;
+      const requestFilterKey = filterKey;
 
       try {
         setLoadError(null);
@@ -348,6 +517,7 @@ export function DownloadSasaranContainer({
 
         setRows(json.data);
         setTotal(typeof json.total === "number" ? json.total : json.data.length);
+        setLoadedFilterKey(requestFilterKey);
         setIsOnline(true);
         setLastSyncTime(
           new Date().toLocaleTimeString("id-ID", {
@@ -375,7 +545,7 @@ export function DownloadSasaranContainer({
         }
       }
     },
-    [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery, resolvedPageSize],
+    [domisili, rw, rt, statusKeaktifan, sasaran, searchQuery, resolvedPageSize, filterKey],
   );
 
   useEffect(() => {
@@ -402,35 +572,64 @@ export function DownloadSasaranContainer({
   useEffect(() => {
     if (isFirstFetchRef.current) {
       isFirstFetchRef.current = false;
+      prevFilterKeyRef.current = filterKey;
       return;
     }
+
+    // Jika filter berubah saat berada di halaman > 1, reset ke halaman 1 dahulu
+    // agar tidak mengirim request ganda (halaman lama lalu halaman 1).
+    if (prevFilterKeyRef.current !== filterKey) {
+      prevFilterKeyRef.current = filterKey;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
+
     void fetchPreviewPage(page);
-  }, [sasaran, statusKeaktifan, domisili, rw, rt, searchQuery, page, fetchPreviewPage]);
+  }, [filterKey, searchQuery, page, fetchPreviewPage]);
+
+  // Trigger refresh halaman tabel aktif dari tombol sync header induk (mode embedded)
+  useEffect(() => {
+    if (externalRefreshToken === undefined) return;
+    if (prevRefreshTokenRef.current === undefined) {
+      prevRefreshTokenRef.current = externalRefreshToken;
+      return;
+    }
+    if (externalRefreshToken !== prevRefreshTokenRef.current) {
+      prevRefreshTokenRef.current = externalRefreshToken;
+      void fetchPreviewPage(page, true);
+    }
+  }, [externalRefreshToken, fetchPreviewPage, page]);
+
+  // Laporkan status sync/loading tabel ke komponen induk (mode embedded)
+  useEffect(() => {
+    onTableSyncStateChange?.({
+      isLoading: isSyncing || isLoading,
+      isOnline,
+      lastSyncTime,
+    });
+  }, [onTableSyncStateChange, isSyncing, isLoading, isOnline, lastSyncTime]);
 
   const handleManualSync = useCallback(() => {
     void Promise.all([fetchPreviewPage(page, true), fetchAturanStatusUsia()]);
   }, [fetchPreviewPage, fetchAturanStatusUsia, page]);
 
-  useRegisterHeaderSync({
-    buttonId: "btn-manual-sync-download-sasaran",
-    connectionText: isOnline
-      ? "Tersinkron dengan data sasaran & aturan usia terbaru."
-      : "Terputus — Menyambungkan ulang...",
-    isLoading: isSyncing || isLoading,
-    isOnline,
-    lastSyncTime,
-    onRefresh: handleManualSync,
-  });
-
   const handleResetFilters = () => {
-    setSasaran("");
-    setStatusKeaktifan("Aktif");
-    setDomisili("Semua Domisili");
-    setRw("");
-    setRt("");
+    searchQueryRef.current = "";
     setSearchQuery("");
+    setSearchResetKey((prev) => prev + 1);
     setPage(1);
     setDownloadError(null);
+    if (controlledFilters) {
+      controlledFilters.onResetFilters();
+      return;
+    }
+    setInternalSasaran("");
+    setInternalStatusKeaktifan("Aktif");
+    setInternalDomisili("Semua Domisili");
+    setInternalRw("");
+    setInternalRt("");
   };
 
   // ─── Parameter canonical untuk endpoint download-sasaran ───
@@ -439,7 +638,7 @@ export function DownloadSasaranContainer({
   const apiDomisili =
     !domisili || domisili === "Semua Domisili" ? "SEMUA" : domisili;
   const apiRw = rw || "SEMUA";
-  const apiRt = rt || "";
+  const apiRt = normalizeRtCode(rt);
 
   const previewXlsxFilename = buildDownloadFilenameWithRt(
     apiSasaran,
@@ -623,12 +822,15 @@ export function DownloadSasaranContainer({
         apiStatus,
         apiDomisili,
       );
-      const subheaderTeks = apiRt
-        ? baseSubheader.replace(
-            apiRw === "SEMUA" ? "Semua RW" : `RW ${apiRw.padStart(2, "0")}`,
-            `${apiRw === "SEMUA" ? "Semua RW" : `RW ${apiRw.padStart(2, "0")}`} / RT ${apiRt.padStart(2, "0")}`,
-          )
-        : baseSubheader;
+      const rwLabelPart =
+        apiRw === "SEMUA"
+          ? "Semua RW"
+          : `RW ${apiRw.replace(/^RW\s*/i, "").trim().padStart(2, "0")}`;
+      const subheaderParts = baseSubheader.split(" | ");
+      if (apiRt && subheaderParts.length >= 2) {
+        subheaderParts[1] = `${rwLabelPart} / RT ${apiRt}`;
+      }
+      const subheaderTeks = subheaderParts.join(" | ");
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(isA4 ? 9.5 : 8);
@@ -756,276 +958,346 @@ export function DownloadSasaranContainer({
     }
   }, [isLoading, page, totalPages]);
 
-  return (
-    <MenuPage title={title}>
-      <div className="flex flex-col space-y-5 pb-8">
-        <MenuHeaderCard
-          icon={FileDown}
-          title="Download Sasaran"
-          description="Saring dan pratinjau data sasaran dalam tabel, lalu unduh dalam format Excel (.xlsx) atau PDF (A4/A5)."
-        />
+  const hasCountsTableMismatch =
+    embedded &&
+    !searchQuery.trim() &&
+    !isLoading &&
+    !loadError &&
+    loadedFilterKey === filterKey &&
+    typeof expectedCardTotal === "number" &&
+    (currentCountsFilterKey === undefined ||
+      expectedCountsFilterKey === currentCountsFilterKey) &&
+    expectedCardTotal !== total;
 
-        {/* ── Panel Filter & Kontrol Unduhan ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
-          className="op-reveal flex flex-col space-y-4 rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm"
-        >
-          {/* Baris Atas: Pencarian Opsional + Reset Filter */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="w-full sm:flex-1 sm:max-w-md lg:max-w-lg min-w-0">
-              <SearchInput
-                id="download-sasaran-search-input"
-                onDebouncedChange={(q) => {
-                  setSearchQuery(q);
-                  setPage(1);
-                }}
-                placeholder="Cari nama, NIK, atau No. KK pada pratinjau (opsional)"
-                className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
-              />
+  const content = (
+    <div className={cn("flex flex-col space-y-5", !embedded && "pb-8")}>
+      {!embedded && (
+        <>
+          <StandaloneHeaderSyncBridge
+            isOnline={isOnline}
+            isLoading={isSyncing || isLoading}
+            lastSyncTime={lastSyncTime}
+            onRefresh={handleManualSync}
+          />
+          <MenuHeaderCard
+            icon={FileDown}
+            title="Download Sasaran"
+            description="Saring dan pratinjau data sasaran dalam tabel, lalu unduh dalam format Excel (.xlsx) atau PDF (A4/A5)."
+          />
+        </>
+      )}
+
+      {/* ── Panel Filter & Kontrol Unduhan ── */}
+      <div
+        style={revealStyle(OP_REVEAL_DELAY.controls)}
+        className="op-reveal flex flex-col space-y-4 rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm"
+      >
+        {/* Baris Atas: Pencarian Opsional + Reset Filter */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="w-full sm:flex-1 sm:max-w-md lg:max-w-lg min-w-0">
+            <SearchInput
+              key={searchResetKey}
+              id="download-sasaran-search-input"
+              onDebouncedChange={handleSearchDebouncedChange}
+              placeholder="Cari nama, NIK, atau No. KK pada pratinjau (opsional)"
+              className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
+            />
+          </div>
+
+          <Button
+            type="button"
+            id="download-sasaran-reset-filter-btn"
+            variant="outline"
+            size="sm"
+            onClick={handleResetFilters}
+            className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset Filter</span>
+          </Button>
+        </div>
+
+        {searchQuery.trim() && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            Kata kunci pencarian hanya menyaring tabel pratinjau
+            {embedded ? " (bukan angka kartu sasaran)" : ""}. File Excel dan
+            PDF yang diunduh memuat seluruh data sesuai filter Sasaran, Status
+            Keaktifan, Domisili, Wilayah RW, dan Wilayah RT.
+          </p>
+        )}
+
+        {/* 5 Filter Berjenjang */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
+          <CenteredFilterSelect
+            id="download-sasaran-filter-sasaran"
+            label="Sasaran"
+            labelIcon={<Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            value={sasaran}
+            options={sasaranOptions}
+            isActive={Boolean(sasaran)}
+            ariaLabel="Filter berdasarkan sasaran"
+            onChange={(val) => {
+              if (controlledFilters) {
+                controlledFilters.onSasaranChange(val);
+              } else {
+                setInternalSasaran(val);
+              }
+              setPage(1);
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="download-sasaran-filter-status"
+            label="Status Keaktifan"
+            labelIcon={<Filter className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            value={statusKeaktifan}
+            options={STATUS_KEAKTIFAN_OPTIONS}
+            isActive={statusKeaktifan === "Aktif"}
+            ariaLabel="Filter berdasarkan status keaktifan"
+            onChange={(val) => {
+              if (controlledFilters) {
+                controlledFilters.onStatusKeaktifanChange(val);
+              } else {
+                setInternalStatusKeaktifan(val);
+              }
+              setPage(1);
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="download-sasaran-filter-domisili"
+            label="Domisili"
+            labelIcon={<Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            value={domisili}
+            options={DOMISILI_FILTER_OPTIONS}
+            isActive={domisili === "Warga Asli"}
+            ariaLabel="Filter berdasarkan domisili"
+            onChange={(val) => {
+              if (controlledFilters) {
+                controlledFilters.onDomisiliChange(val);
+              } else {
+                setInternalDomisili(val);
+              }
+              setPage(1);
+            }}
+          />
+
+          <CenteredFilterSelect
+            id="download-sasaran-filter-rw"
+            label="Wilayah RW"
+            labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            value={rw}
+            options={rwFilterOptions}
+            isActive={Boolean(rw)}
+            ariaLabel="Filter berdasarkan wilayah RW"
+            onChange={handleRwChange}
+          />
+
+          <CenteredFilterSelect
+            id="download-sasaran-filter-rt"
+            label="Wilayah RT"
+            labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+            value={rt}
+            options={rtFilterOptions}
+            isActive={Boolean(rt)}
+            ariaLabel="Filter berdasarkan wilayah RT"
+            className="col-span-2 sm:col-span-2 md:col-span-1"
+            onChange={(val) => {
+              if (controlledFilters) {
+                controlledFilters.onRtChange(val);
+              } else {
+                setInternalRt(val);
+              }
+              setPage(1);
+            }}
+          />
+        </div>
+
+        {/* Baris Aksi Unduh Excel & PDF (A4/A5) */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-gray-100">
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[11px] font-medium text-gray-500">
+              Total data sesuai filter:{" "}
+              <strong className="text-gray-900 tabular-nums">
+                {total.toLocaleString("id-ID")} warga
+              </strong>
+            </p>
+            <div className="space-y-0.5 text-[10px] sm:text-[11px] text-gray-500 font-mono min-w-0">
+              <p className="truncate" title={previewXlsxFilename}>
+                <span className="font-sans font-medium text-gray-500">Excel:</span>{" "}
+                <span className="text-gray-400">{previewXlsxFilename}</span>
+              </p>
+              <p className="truncate" title={previewPdfFilename}>
+                <span className="font-sans font-medium text-gray-500">
+                  PDF ({ukuranKertas}):
+                </span>{" "}
+                <span className="text-gray-400">{previewPdfFilename}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              id="download-sasaran-export-xlsx-btn"
+              variant="default"
+              size="sm"
+              onClick={handleDownloadExcel}
+              disabled={Boolean(downloadingFormat)}
+              isLoading={downloadingFormat === "xlsx"}
+              loadingLabel="Menyiapkan Excel..."
+              className="flex items-center justify-center gap-1.5 whitespace-nowrap flex-1 sm:flex-initial shadow-sm"
+            >
+              <FileSpreadsheet className="h-4 w-4 stroke-[2]" />
+              <span>Download Excel (.xlsx)</span>
+            </Button>
+
+            <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 shrink-0">
+              {(["A4", "A5"] as const).map((ukuran) => {
+                const active = ukuranKertas === ukuran;
+                return (
+                  <button
+                    key={ukuran}
+                    type="button"
+                    id={`download-sasaran-paper-${ukuran.toLowerCase()}`}
+                    onClick={() => setUkuranKertas(ukuran)}
+                    disabled={Boolean(downloadingFormat)}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                      active
+                        ? "bg-white text-green-700 shadow-xs border border-green-200"
+                        : "text-gray-600 hover:text-gray-900 border border-transparent",
+                    )}
+                  >
+                    {ukuran}
+                  </button>
+                );
+              })}
             </div>
 
             <Button
               type="button"
-              id="download-sasaran-reset-filter-btn"
+              id="download-sasaran-export-pdf-btn"
               variant="outline"
               size="sm"
-              onClick={handleResetFilters}
-              className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 shrink-0"
+              onClick={handleDownloadPdf}
+              disabled={Boolean(downloadingFormat)}
+              isLoading={downloadingFormat === "pdf"}
+              loadingLabel="Menyiapkan PDF..."
+              className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap flex-1 sm:flex-initial"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset Filter</span>
+              <FileText className="h-4 w-4 stroke-[1.75]" />
+              <span>Download PDF ({ukuranKertas})</span>
             </Button>
           </div>
-
-          {searchQuery.trim() && (
-            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-              Kata kunci pencarian hanya menyaring tabel pratinjau. File Excel dan PDF yang diunduh memuat seluruh data sesuai filter Sasaran, Status Keaktifan, Domisili, Wilayah RW, dan Wilayah RT.
-            </p>
-          )}
-
-          {/* 5 Filter Berjenjang */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100">
-            <CenteredFilterSelect
-              id="download-sasaran-filter-sasaran"
-              label="Sasaran"
-              labelIcon={<Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-              value={sasaran}
-              options={sasaranOptions}
-              isActive={Boolean(sasaran)}
-              ariaLabel="Filter berdasarkan sasaran"
-              onChange={(val) => {
-                setSasaran(val);
-                setPage(1);
-              }}
-            />
-
-            <CenteredFilterSelect
-              id="download-sasaran-filter-status"
-              label="Status Keaktifan"
-              labelIcon={<Filter className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-              value={statusKeaktifan}
-              options={STATUS_KEAKTIFAN_OPTIONS}
-              isActive={statusKeaktifan === "Aktif"}
-              ariaLabel="Filter berdasarkan status keaktifan"
-              onChange={(val) => {
-                setStatusKeaktifan(val);
-                setPage(1);
-              }}
-            />
-
-            <CenteredFilterSelect
-              id="download-sasaran-filter-domisili"
-              label="Domisili"
-              labelIcon={<Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-              value={domisili}
-              options={DOMISILI_FILTER_OPTIONS}
-              isActive={domisili === "Warga Asli"}
-              ariaLabel="Filter berdasarkan domisili"
-              onChange={(val) => {
-                setDomisili(val);
-                setPage(1);
-              }}
-            />
-
-            <CenteredFilterSelect
-              id="download-sasaran-filter-rw"
-              label="Wilayah RW"
-              labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-              value={rw}
-              options={rwFilterOptions}
-              isActive={Boolean(rw)}
-              ariaLabel="Filter berdasarkan wilayah RW"
-              onChange={handleRwChange}
-            />
-
-            <CenteredFilterSelect
-              id="download-sasaran-filter-rt"
-              label="Wilayah RT"
-              labelIcon={<MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-              value={rt}
-              options={rtFilterOptions}
-              isActive={Boolean(rt)}
-              ariaLabel="Filter berdasarkan wilayah RT"
-              className="col-span-2 sm:col-span-1"
-              onChange={(val) => {
-                setRt(val);
-                setPage(1);
-              }}
-            />
-          </div>
-
-          {/* Baris Aksi Unduh Excel & PDF (A4/A5) */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-gray-100">
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[11px] font-medium text-gray-500">
-                Total data sesuai filter:{" "}
-                <strong className="text-gray-900 tabular-nums">
-                  {total.toLocaleString("id-ID")} warga
-                </strong>
-              </p>
-              <p className="text-[11px] text-gray-400 truncate font-mono" title={previewXlsxFilename}>
-                {previewXlsxFilename}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                id="download-sasaran-export-xlsx-btn"
-                variant="default"
-                size="sm"
-                onClick={handleDownloadExcel}
-                disabled={Boolean(downloadingFormat)}
-                isLoading={downloadingFormat === "xlsx"}
-                loadingLabel="Menyiapkan Excel..."
-                className="flex items-center justify-center gap-1.5 whitespace-nowrap flex-1 sm:flex-initial shadow-sm"
-              >
-                <FileSpreadsheet className="h-4 w-4 stroke-[2]" />
-                <span>Download Excel (.xlsx)</span>
-              </Button>
-
-              <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 shrink-0">
-                {(["A4", "A5"] as const).map((ukuran) => {
-                  const active = ukuranKertas === ukuran;
-                  return (
-                    <button
-                      key={ukuran}
-                      type="button"
-                      id={`download-sasaran-paper-${ukuran.toLowerCase()}`}
-                      onClick={() => setUkuranKertas(ukuran)}
-                      disabled={Boolean(downloadingFormat)}
-                      aria-pressed={active}
-                      className={cn(
-                        "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
-                        active
-                          ? "bg-white text-green-700 shadow-xs border border-green-200"
-                          : "text-gray-600 hover:text-gray-900 border border-transparent",
-                      )}
-                    >
-                      {ukuran}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <Button
-                type="button"
-                id="download-sasaran-export-pdf-btn"
-                variant="outline"
-                size="sm"
-                onClick={handleDownloadPdf}
-                disabled={Boolean(downloadingFormat)}
-                isLoading={downloadingFormat === "pdf"}
-                loadingLabel="Menyiapkan PDF..."
-                className="flex items-center justify-center gap-1.5 text-gray-700 hover:text-green-700 hover:border-green-300 whitespace-nowrap flex-1 sm:flex-initial"
-              >
-                <FileText className="h-4 w-4 stroke-[1.75]" />
-                <span>Download PDF ({ukuranKertas})</span>
-              </Button>
-            </div>
-          </div>
-
-          {downloadError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
-            >
-              <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-              <span>{downloadError}</span>
-            </div>
-          )}
         </div>
 
-        {/* ── Tabel Pratinjau Data Sasaran Terpaginasi (Tanpa Kartu Warga) ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.content)}
-          className="op-reveal overflow-hidden rounded-2xl border border-gray-100/90 bg-white shadow-sm"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/60 px-4 py-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <Download className="h-4 w-4 text-green-700 shrink-0" />
-              <h3 className="text-xs sm:text-sm font-bold text-gray-900 truncate">
-                Pratinjau Data Sasaran
-              </h3>
-            </div>
-            <span className="text-[11px] font-medium text-gray-500 tabular-nums">
-              {total === 0
-                ? "0 data"
-                : `Menampilkan ${startItem}–${endItem} dari ${total.toLocaleString("id-ID")} warga`}
-            </span>
+        {downloadError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+          >
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{downloadError}</span>
           </div>
+        )}
+      </div>
 
-          {loadError ? (
-            <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-              <AlertCircle className="h-8 w-8 text-red-500" />
-              <p className="text-xs text-red-700 max-w-md">{loadError}</p>
-              <Button
+      {/* ── Tabel Pratinjau Data Sasaran Terpaginasi (Tanpa Kartu Warga) ── */}
+      <div
+        id={tableSectionId}
+        style={revealStyle(OP_REVEAL_DELAY.content)}
+        className="op-reveal scroll-mt-4 overflow-hidden rounded-2xl border border-gray-100/90 bg-white shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/60 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Download className="h-4 w-4 text-green-700 shrink-0" />
+            <h3 className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+              Pratinjau Data Sasaran
+            </h3>
+            {hasCountsTableMismatch && (
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void fetchPreviewPage(page)}
+                id="sasaran-table-reload-updated-btn"
+                onClick={() => {
+                  if (onRequestRefreshAll) {
+                    onRequestRefreshAll();
+                  } else {
+                    void fetchPreviewPage(page, true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
               >
-                Coba Lagi
-              </Button>
-            </div>
-          ) : (
-            <div className="relative overflow-x-auto">
-              {isLoading && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 backdrop-blur-[1px]">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 shadow-sm">
-                    <Loader2 className="h-4 w-4 animate-spin text-green-600" />
-                    <span>Memuat data...</span>
-                  </div>
-                </div>
-              )}
+                <RefreshCw className="h-3 w-3 shrink-0" />
+                <span>Data diperbarui — Muat ulang tabel</span>
+              </button>
+            )}
+          </div>
+          <span className="text-[11px] font-medium text-gray-500 tabular-nums">
+            {total === 0
+              ? "0 data"
+              : `Menampilkan ${startItem}–${endItem} dari ${total.toLocaleString("id-ID")} warga`}
+          </span>
+        </div>
 
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="border-b border-gray-200 bg-gray-50/90 text-[10px] font-bold uppercase tracking-wider text-gray-600">
+        {loadError ? (
+          <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+            <AlertCircle className="h-8 w-8 text-red-500" />
+            <p className="text-xs text-red-700 max-w-md">{loadError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void fetchPreviewPage(page)}
+            >
+              Coba Lagi
+            </Button>
+          </div>
+        ) : (
+          <div className="relative overflow-x-auto">
+            {isLoading && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 backdrop-blur-[1px]">
+                <div className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 shadow-sm">
+                  <Loader2 className="h-4 w-4 animate-spin text-green-600" />
+                  <span>Memuat data...</span>
+                </div>
+              </div>
+            )}
+
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="border-b border-gray-200 bg-gray-50/90 text-[10px] font-bold uppercase tracking-wider text-gray-600">
+                <tr>
+                  <th className="px-3 py-3 text-center w-12">No.</th>
+                  <th className="px-3 py-3 min-w-[180px]">Nama</th>
+                  <th className="px-3 py-3 min-w-[155px]">NIK</th>
+                  <th className="px-3 py-3 min-w-[105px]">Jenis Kelamin</th>
+                  <th className="px-3 py-3 min-w-[75px] text-center">RT/RW</th>
+                  <th className="px-3 py-3 min-w-[100px]">Domisili</th>
+                  <th className="px-3 py-3 min-w-[150px]">No. KK</th>
+                  <th className="px-3 py-3 min-w-[100px]">Tgl. Lahir</th>
+                  <th className="px-3 py-3 min-w-[130px]">Sasaran</th>
+                  <th className="px-3 py-3 min-w-[90px] text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {rows.length === 0 ? (
                   <tr>
-                    <th className="px-3 py-3 text-center w-12">No.</th>
-                    <th className="px-3 py-3 min-w-[180px]">Nama</th>
-                    <th className="px-3 py-3 min-w-[155px]">NIK</th>
-                    <th className="px-3 py-3 min-w-[105px]">Jenis Kelamin</th>
-                    <th className="px-3 py-3 min-w-[75px] text-center">RT/RW</th>
-                    <th className="px-3 py-3 min-w-[100px]">Domisili</th>
-                    <th className="px-3 py-3 min-w-[150px]">No. KK</th>
-                    <th className="px-3 py-3 min-w-[100px]">Tgl. Lahir</th>
-                    <th className="px-3 py-3 min-w-[130px]">Sasaran</th>
-                    <th className="px-3 py-3 min-w-[90px] text-center">Status</th>
+                    <td
+                      colSpan={10}
+                      className="px-4 py-12 text-center text-xs text-gray-500"
+                    >
+                      Tidak ada data warga yang cocok dengan kombinasi filter ini.
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {rows.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={10}
-                        className="px-4 py-12 text-center text-xs text-gray-500"
-                      >
-                        Tidak ada data warga yang cocok dengan kombinasi filter ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    rows.map((w, idx) => (
+                ) : (
+                  rows.map((w, idx) => {
+                    const showActiveStatusMedisBadge =
+                      Boolean(w.status_medis) &&
+                      w.usia >= ambangUsia.statusMedisMinTahun &&
+                      w.usia <= ambangUsia.statusMedisMaxTahun;
+
+                    return (
                       <tr
                         key={w.id}
                         className="hover:bg-gray-50/70 transition-colors"
@@ -1062,7 +1334,7 @@ export function DownloadSasaranContainer({
                             <span className="inline-flex items-center rounded-md border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-medium text-green-800 whitespace-nowrap">
                               {w.sasaran_individu}
                             </span>
-                            {w.status_medis && (
+                            {showActiveStatusMedisBadge && w.status_medis && (
                               <span
                                 className={cn(
                                   "inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap",
@@ -1085,53 +1357,59 @@ export function DownloadSasaranContainer({
                           </span>
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Kontrol Paginasi */}
+        {total > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-gray-100 bg-gray-50/50 px-4 py-3">
+            <p className="text-[11px] text-gray-500 tabular-nums">
+              Halaman <strong className="text-gray-800">{displayPage}</strong> dari{" "}
+              <strong className="text-gray-800">{totalPages}</strong> (maks.{" "}
+              {resolvedPageSize} baris per halaman)
+            </p>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                id="download-sasaran-prev-page-btn"
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || isLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-8 px-3 text-xs flex items-center gap-1"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Sebelumnya</span>
+              </Button>
+
+              <Button
+                type="button"
+                id="download-sasaran-next-page-btn"
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || isLoading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="h-8 px-3 text-xs flex items-center gap-1"
+              >
+                <span>Berikutnya</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
             </div>
-          )}
-
-          {/* Kontrol Paginasi */}
-          {total > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-gray-100 bg-gray-50/50 px-4 py-3">
-              <p className="text-[11px] text-gray-500 tabular-nums">
-                Halaman <strong className="text-gray-800">{displayPage}</strong> dari{" "}
-                <strong className="text-gray-800">{totalPages}</strong> (maks.{" "}
-                {resolvedPageSize} baris per halaman)
-              </p>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  id="download-sasaran-prev-page-btn"
-                  variant="outline"
-                  size="sm"
-                  disabled={page <= 1 || isLoading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="h-8 px-3 text-xs flex items-center gap-1"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  <span>Sebelumnya</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  id="download-sasaran-next-page-btn"
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= totalPages || isLoading}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="h-8 px-3 text-xs flex items-center gap-1"
-                >
-                  <span>Berikutnya</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-    </MenuPage>
+    </div>
   );
+
+  if (embedded) {
+    return content;
+  }
+
+  return <MenuPage title={title}>{content}</MenuPage>;
 }

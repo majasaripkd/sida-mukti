@@ -1,33 +1,18 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
-import {
-  ArrowRight,
-  ChevronDown,
-  FileDown,
-  Filter,
-  Home,
-  MapPin,
-  Target,
-} from "lucide-react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { ArrowDown, Target } from "lucide-react";
 import { MenuPage } from "@/components/menu-page";
 import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { useRegisterHeaderSync } from "@/components/header-sync-provider";
-import { Button } from "@/components/ui/button";
-import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
-import { cn } from "@/lib/utils";
 import { fetchClient, isAbortError, safeAbortController } from "@/lib/fetch-client";
 import { SasaranSlider } from "./sasaran-slider";
 import {
-  DOMISILI_FILTER_OPTIONS,
-  STATUS_KEAKTIFAN_OPTIONS,
-} from "./area-pengelolaan";
+  DownloadSasaranContainer,
+  type DownloadSasaranControlledFilters,
+} from "./download-sasaran-container";
 import { useWilayahOptions } from "@/hooks/use-wilayah-options";
-import {
-  buildRtFilterOptions,
-  buildRwFilterOptions,
-} from "@/lib/wilayah-config";
+import { buildRtFilterOptions } from "@/lib/wilayah-config";
 import type { AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
   POLLING_INTERVAL_ACTIVE_MS,
@@ -43,41 +28,78 @@ import type {
   PaginatedWargaResult,
 } from "@/server/data";
 
+const EMPTY_WARGA_RESULT: PaginatedWargaResult = {
+  warga: [],
+  total: 0,
+  hasMore: false,
+  version: 0,
+};
+
 interface SasaranContainerProps {
   initialSasaran: HasilJumlahSasaranIndividu;
-  /** @deprecated Daftar kartu warga telah dipindahkan dari Rekap Sasaran ke halaman Download Sasaran (tabel terpaginasi). */
   initialWargaResult?: PaginatedWargaResult;
   initialAturanStatusUsia?: AturanStatusUsiaItem[];
+  initialSasaranFilter?: string;
+  initialStatus?: string;
+  initialDomisili?: string;
+  initialRw?: string;
+  initialRt?: string;
+  pageSize?: number;
   title?: string;
 }
 
 export function SasaranContainer({
   initialSasaran,
+  initialWargaResult,
   initialAturanStatusUsia,
-  title = "Rekap Sasaran",
-}: SasaranContainerProps) {
+  initialSasaranFilter = "",
+  initialStatus = "Aktif",
+  initialDomisili = "Semua Domisili",
+  initialRw = "",
+  initialRt = "",
+  pageSize = 20,
+  title = "Laporan Sasaran",
+}: Readonly<SasaranContainerProps>) {
   // ─── Aturan Status Usia Dinamis ───
   const [aturanStatusUsia, setAturanStatusUsia] = useState<
     AturanStatusUsiaItem[] | undefined
   >(initialAturanStatusUsia);
 
-  // ─── Filter States ───
-  const { wilayah: wilayahOptions } = useWilayahOptions();
-  const [domisili, setDomisili] = useState<string>("Semua Domisili");
-  const [rw, setRw] = useState<string>("");
-  const [rt, setRt] = useState<string>("");
-  const [sasaran, setSasaran] = useState<string>("");
+  // ─── Filter States (Sumber Kebenaran Tunggal: Kartu ↔ Dropdown ↔ URL) ───
+  const { wilayah: wilayahOptions, isLoading: isWilayahLoading } =
+    useWilayahOptions();
+  const [domisili, setDomisili] = useState<string>(initialDomisili);
+  const [rw, setRw] = useState<string>(initialRw);
+  const [rt, setRt] = useState<string>(initialRt);
+  const [sasaran, setSasaran] = useState<string>(initialSasaranFilter);
   // Default status keaktifan selaras dengan perhitungan kartu statistik ('Aktif')
-  const [statusKeaktifan, setStatusKeaktifan] = useState<string>("Aktif");
+  const [statusKeaktifan, setStatusKeaktifan] = useState<string>(initialStatus);
+
+  const countsFilterKey = useMemo(
+    () => JSON.stringify([statusKeaktifan, domisili, rw, rt]),
+    [statusKeaktifan, domisili, rw, rt],
+  );
 
   // ─── Data States ───
   const [sasaranData, setSasaranData] =
     useState<HasilJumlahSasaranIndividu>(initialSasaran);
+  const [loadedCountsFilterKey, setLoadedCountsFilterKey] =
+    useState<string>(countsFilterKey);
 
   // ─── Real-Time Sync & Online/Offline States ───
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
+  const [tableRefreshToken, setTableRefreshToken] = useState<number>(0);
+  const [tableSyncState, setTableSyncState] = useState<{
+    isLoading: boolean;
+    isOnline: boolean;
+    lastSyncTime: string;
+  }>({
+    isLoading: false,
+    isOnline: true,
+    lastSyncTime: "",
+  });
 
   const retryCountRef = useRef<number>(0);
   const backoffDelayRef = useRef<number>(INITIAL_BACKOFF_MS);
@@ -86,6 +108,55 @@ export function SasaranContainer({
   const lastUserActivityRef = useRef<number>(Date.now());
   const isTabVisibleRef = useRef<boolean>(true);
   const isFirstSasaranRenderRef = useRef<boolean>(true);
+
+  // Jaga konsistensi RW/RT saat konfigurasi wilayah aktual telah dimuat dari server
+  useEffect(() => {
+    if (isWilayahLoading || wilayahOptions.menggunakan_default_fallback) {
+      return;
+    }
+    if (
+      rw &&
+      !wilayahOptions.rw_list.some(
+        (item) => item.kode_rw === rw && item.is_active,
+      )
+    ) {
+      setRw("");
+      if (rt) setRt("");
+      return;
+    }
+    if (rt) {
+      const validRts = buildRtFilterOptions(wilayahOptions, rw);
+      if (!validRts.some((opt) => opt.value !== "" && opt.value === rt)) {
+        setRt("");
+      }
+    }
+  }, [isWilayahLoading, wilayahOptions, rw, rt]);
+
+  // Sinkronkan filter aktif ke query string URL tanpa reload penuh (kecuali pencarian pratinjau `q`)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams();
+    if (sasaran) params.set("sasaran", sasaran);
+    if (statusKeaktifan && statusKeaktifan !== "Aktif") {
+      params.set("status", statusKeaktifan);
+    }
+    if (domisili && domisili !== "Semua Domisili") {
+      params.set("domisili", domisili);
+    }
+    if (rw) params.set("rw", rw);
+    if (rt) params.set("rt", rt);
+
+    const queryString = params.toString();
+    const { pathname, search, hash } = window.location;
+    const currentUrl = `${pathname}${search}${hash}`;
+    const nextUrl = queryString
+      ? `${pathname}?${queryString}${hash}`
+      : `${pathname}${hash}`;
+
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+  }, [sasaran, statusKeaktifan, domisili, rw, rt]);
 
   // ─── Fetch Sasaran Counts Real-Time (Termasuk Filter Domisili) ───
   const fetchSasaranCounts = useCallback(async () => {
@@ -97,6 +168,7 @@ export function SasaranContainer({
     safeAbortController(abortControllerRef.current);
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    const requestCountsKey = countsFilterKey;
 
     try {
       setIsSyncing(true);
@@ -126,6 +198,7 @@ export function SasaranContainer({
 
       if (json.success && json.data) {
         setSasaranData(json.data);
+        setLoadedCountsFilterKey(requestCountsKey);
       }
       if (
         Array.isArray(json.aturan_status_usia) &&
@@ -162,7 +235,7 @@ export function SasaranContainer({
         setIsSyncing(false);
       }
     }
-  }, [domisili, rw, rt, statusKeaktifan]);
+  }, [domisili, rw, rt, statusKeaktifan, countsFilterKey]);
 
   // Reset RT saat RW berubah apabila RT tidak lagi valid
   const handleRwChange = useCallback(
@@ -177,16 +250,24 @@ export function SasaranContainer({
     [rt, wilayahOptions],
   );
 
+  const handleResetFilters = useCallback(() => {
+    setSasaran("");
+    setStatusKeaktifan("Aktif");
+    setDomisili("Semua Domisili");
+    setRw("");
+    setRt("");
+  }, []);
+
   // Perbarui angka 10 kartu statistik saat domisili, RW, RT, atau status keaktifan berubah
   useEffect(() => {
     if (isFirstSasaranRenderRef.current) {
       isFirstSasaranRenderRef.current = false;
       return;
     }
-    fetchSasaranCounts();
+    void fetchSasaranCounts();
   }, [domisili, rw, rt, statusKeaktifan]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ─── Real-Time Polling Loop Adaptif ───
+  // ─── Real-Time Polling Loop Adaptif (Senyap: Tidak Mengganggu Tabel) ───
   useEffect(() => {
     let isMounted = true;
 
@@ -229,7 +310,7 @@ export function SasaranContainer({
       retryCountRef.current = 0;
       backoffDelayRef.current = INITIAL_BACKOFF_MS;
       lastUserActivityRef.current = Date.now();
-      fetchSasaranCounts();
+      void fetchSasaranCounts();
       if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
     };
 
@@ -242,7 +323,7 @@ export function SasaranContainer({
       isTabVisibleRef.current = isVisible;
       if (isVisible) {
         lastUserActivityRef.current = Date.now();
-        fetchSasaranCounts();
+        void fetchSasaranCounts();
         if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
       }
     };
@@ -252,7 +333,7 @@ export function SasaranContainer({
         Date.now() - lastUserActivityRef.current > IDLE_TIMEOUT_MS;
       lastUserActivityRef.current = Date.now();
       if (wasIdle && isTabVisibleRef.current) {
-        fetchSasaranCounts();
+        void fetchSasaranCounts();
         if (isMounted) scheduleNextPoll(POLLING_INTERVAL_ACTIVE_MS);
       }
     };
@@ -279,81 +360,94 @@ export function SasaranContainer({
     };
   }, [fetchSasaranCounts]);
 
-  // Sinkronisasi manual
+  // Sinkronisasi manual: segarkan angka kartu sasaran, aturan usia, dan tabel aktif sekaligus
   const handleManualSync = useCallback(() => {
     retryCountRef.current = 0;
     backoffDelayRef.current = INITIAL_BACKOFF_MS;
     lastUserActivityRef.current = Date.now();
-    fetchSasaranCounts();
+    void fetchSasaranCounts();
+    setTableRefreshToken((prev) => prev + 1);
   }, [fetchSasaranCounts]);
 
-  const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
-    allValue: "",
-    allLabel: "Semua RW",
-  });
-  const rtFilterOptions = buildRtFilterOptions(wilayahOptions, rw, {
-    allValue: "",
-    allLabel: "Semua RT",
-  });
+  const handleTableSyncStateChange = useCallback(
+    (next: { isLoading: boolean; isOnline: boolean; lastSyncTime: string }) => {
+      setTableSyncState((prev) => {
+        if (
+          prev.isLoading === next.isLoading &&
+          prev.isOnline === next.isOnline &&
+          prev.lastSyncTime === next.lastSyncTime
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
-  // Label terpusat simetris untuk tombol pemicu filter
-  const selectedDomisiliLabel =
-    DOMISILI_FILTER_OPTIONS.find((opt) => opt.value === domisili)?.label ||
-    domisili;
-  const selectedRwLabel =
-    rwFilterOptions.find((opt) => opt.value === rw)?.label ||
-    (rw ? `RW ${rw}` : "Semua RW");
-  const selectedRtLabel =
-    rtFilterOptions.find((opt) => opt.value === rt)?.label ||
-    (rt ? `RT ${rt}` : "Semua RT");
-  const selectedStatusKeaktifanLabel =
-    STATUS_KEAKTIFAN_OPTIONS.find((opt) => opt.value === statusKeaktifan)
-      ?.label || statusKeaktifan;
+  const controlledFilters: DownloadSasaranControlledFilters = useMemo(
+    () => ({
+      sasaran,
+      statusKeaktifan,
+      domisili,
+      rw,
+      rt,
+      onSasaranChange: setSasaran,
+      onStatusKeaktifanChange: setStatusKeaktifan,
+      onDomisiliChange: setDomisili,
+      onRwChange: handleRwChange,
+      onRtChange: setRt,
+      onResetFilters: handleResetFilters,
+    }),
+    [
+      sasaran,
+      statusKeaktifan,
+      domisili,
+      rw,
+      rt,
+      handleRwChange,
+      handleResetFilters,
+    ],
+  );
 
-  // Tautan cepat kontekstual menuju halaman Download Sasaran membawa filter yang sedang dipilih
-  const downloadQuery = new URLSearchParams();
-  if (sasaran) downloadQuery.set("sasaran", sasaran);
-  if (statusKeaktifan && statusKeaktifan !== "Aktif") {
-    downloadQuery.set("status", statusKeaktifan);
-  }
-  if (domisili && domisili !== "Semua Domisili") {
-    downloadQuery.set("domisili", domisili);
-  }
-  if (rw) downloadQuery.set("rw", rw);
-  if (rt) downloadQuery.set("rt", rt);
-  const downloadQueryString = downloadQuery.toString();
-  const downloadSasaranHref = downloadQueryString
-    ? `/bidan/master-warga/download-sasaran?${downloadQueryString}`
-    : "/bidan/master-warga/download-sasaran";
+  const controlledWilayah = useMemo(
+    () => ({
+      wilayah: wilayahOptions,
+      isLoading: isWilayahLoading,
+    }),
+    [wilayahOptions, isWilayahLoading],
+  );
 
-  const selectedCount = sasaran
+  const expectedCardTotal = sasaran
     ? (sasaranData.counts[sasaran as keyof typeof sasaranData.counts] ?? 0)
     : sasaranData.total;
 
-  const connectionText = isOnline
-    ? "Tersinkron dengan data sasaran terbaru secara real-time."
+  const combinedIsOnline = isOnline && tableSyncState.isOnline;
+  const combinedLastSyncTime = tableSyncState.lastSyncTime || lastSyncTime;
+  const connectionText = combinedIsOnline
+    ? "Tersinkron dengan data sasaran & aturan usia terbaru secara real-time."
     : "Terputus — Menyambungkan ulang...";
 
   useRegisterHeaderSync({
     buttonId: "btn-manual-sync-sasaran",
     connectionText,
-    isLoading: isSyncing,
-    isOnline,
-    lastSyncTime,
+    isLoading: isSyncing || tableSyncState.isLoading,
+    isOnline: combinedIsOnline,
+    lastSyncTime: combinedLastSyncTime,
     onRefresh: handleManualSync,
   });
 
   return (
     <MenuPage title={title}>
-      <div className="flex flex-col space-y-5">
-        {/* ── Header Judul & Keterangan Ringkas ── */}
+      <div className="flex flex-col space-y-5 pb-8">
+        {/* ── 1. Satu Header Judul & Keterangan Ringkas ── */}
         <MenuHeaderCard
           icon={Target}
-          title="Rekap Sasaran"
-          description="Ringkasan jumlah warga per kategori sasaran dan filter wilayah. Klik sasaran lalu lanjutkan ke halaman Download Sasaran untuk pratinjau tabel atau unduh file."
+          title="Laporan Sasaran"
+          description="Ringkasan jumlah warga per kategori sasaran, filter wilayah, pratinjau tabel, serta unduh data dalam format Excel (.xlsx) atau PDF (A4/A5)."
         />
 
-        {/* ── 1. 10 Card View Sasaran Individu (Slider Interaktif) ── */}
+        {/* ── 2. Satu Slider 10 Kartu Sasaran Individu ── */}
         <SasaranSlider
           counts={sasaranData.counts}
           total={sasaranData.total}
@@ -362,281 +456,39 @@ export function SasaranContainer({
           aturanStatusUsia={aturanStatusUsia}
         />
 
-        {/* ── 2. Filter Ringkasan (Domisili | Wilayah RW | Wilayah RT | Status Keaktifan) ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
-          className={cn(
-            "op-reveal flex flex-col space-y-4 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm",
-            "transition-[box-shadow,border-color] duration-300 ease-in-out",
-          )}
-        >
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {/* 1. Filter Domisili */}
-            <div className="flex flex-col space-y-1 min-w-0">
-              <label
-                htmlFor="sasaran-dropdown-domisili"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-              >
-                <Home className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>Domisili</span>
-              </label>
-              <div className="group relative w-full min-w-0">
-                <div
-                  className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-                    domisili === "Warga Asli" &&
-                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
-                  )}
-                >
-                  <span className="truncate">{selectedDomisiliLabel}</span>
-                </div>
-                <ChevronDown
-                  className={cn(
-                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 transition-colors z-10",
-                    domisili === "Warga Asli" ? "text-green-700" : "text-gray-400",
-                  )}
-                />
-                <select
-                  id="sasaran-dropdown-domisili"
-                  value={domisili}
-                  aria-label="Filter berdasarkan domisili"
-                  onChange={(e) => setDomisili(e.target.value)}
-                  style={{
-                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                    fontSize: "12px",
-                  }}
-                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-                >
-                  {DOMISILI_FILTER_OPTIONS.map((opt) => (
-                    <option
-                      key={opt.value}
-                      value={opt.value}
-                      className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* 2. Dropdown Wilayah RW */}
-            <div className="flex flex-col space-y-1 min-w-0">
-              <label
-                htmlFor="sasaran-dropdown-rw"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-              >
-                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>Wilayah RW</span>
-              </label>
-              <div className="group relative w-full min-w-0">
-                <div
-                  className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-                    rw !== "" &&
-                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
-                  )}
-                >
-                  <span className="truncate">{selectedRwLabel}</span>
-                </div>
-                <ChevronDown
-                  className={cn(
-                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
-                    rw !== "" ? "text-green-700" : "text-gray-400",
-                  )}
-                />
-                <select
-                  id="sasaran-dropdown-rw"
-                  value={rw}
-                  aria-label="Filter berdasarkan wilayah RW"
-                  onChange={(e) => handleRwChange(e.target.value)}
-                  style={{
-                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                    fontSize: "12px",
-                  }}
-                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-                >
-                  {rwFilterOptions.map((opt) => (
-                    <option
-                      key={opt.value}
-                      value={opt.value}
-                      className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* 3. Dropdown Wilayah RT (Berjenjang mengikuti Wilayah RW) */}
-            <div className="flex flex-col space-y-1 min-w-0">
-              <label
-                htmlFor="sasaran-dropdown-rt"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-              >
-                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>Wilayah RT</span>
-              </label>
-              <div className="group relative w-full min-w-0">
-                <div
-                  className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-                    rt !== "" &&
-                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
-                  )}
-                >
-                  <span className="truncate">{selectedRtLabel}</span>
-                </div>
-                <ChevronDown
-                  className={cn(
-                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
-                    rt !== "" ? "text-green-700" : "text-gray-400",
-                  )}
-                />
-                <select
-                  id="sasaran-dropdown-rt"
-                  value={rt}
-                  aria-label="Filter berdasarkan wilayah RT"
-                  onChange={(e) => setRt(e.target.value)}
-                  style={{
-                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                    fontSize: "12px",
-                  }}
-                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-                >
-                  {rtFilterOptions.map((opt) => (
-                    <option
-                      key={opt.value}
-                      value={opt.value}
-                      className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* 4. Filter Status Keaktifan Warga */}
-            <div className="flex flex-col space-y-1 min-w-0">
-              <label
-                htmlFor="sasaran-filter-status-keaktifan"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
-              >
-                <Filter className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                <span>Status Keaktifan</span>
-              </label>
-              <div className="group relative w-full min-w-0">
-                <div
-                  className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                    "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-                    statusKeaktifan === "Aktif" &&
-                      "border-green-200 bg-green-50/20 text-green-800 font-medium",
-                  )}
-                >
-                  <span className="truncate">{selectedStatusKeaktifanLabel}</span>
-                </div>
-                <ChevronDown
-                  className={cn(
-                    "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 transition-colors z-10",
-                    statusKeaktifan === "Aktif"
-                      ? "text-green-700"
-                      : "text-gray-400",
-                  )}
-                />
-                <select
-                  id="sasaran-filter-status-keaktifan"
-                  value={statusKeaktifan}
-                  aria-label="Filter berdasarkan status keaktifan"
-                  onChange={(e) => setStatusKeaktifan(e.target.value)}
-                  style={{
-                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                    fontSize: "12px",
-                  }}
-                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-                >
-                  {STATUS_KEAKTIFAN_OPTIONS.map((opt) => (
-                    <option
-                      key={opt.value}
-                      value={opt.value}
-                      className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* ── Tautan Cepat Kontekstual ke Halaman Download Sasaran ── */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-green-100 bg-green-50/50 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-gray-900">
-                {sasaran
-                  ? `Sasaran terpilih: ${sasaran}`
-                  : "Semua Kategori Sasaran"}
-                <span className="ml-2 inline-flex items-center rounded-full bg-white border border-green-200 px-2 py-0.5 text-[11px] font-bold text-green-700 tabular-nums">
-                  {selectedCount.toLocaleString("id-ID")} warga
-                </span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-gray-600 leading-snug">
-                Ingin melihat daftar tabel atau mengunduh berkas Excel (.xlsx) / PDF (A4/A5)?
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {sasaran && (
-                <button
-                  type="button"
-                  onClick={() => setSasaran("")}
-                  className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50 transition-colors cursor-pointer"
-                >
-                  Hapus Pilihan
-                </button>
-              )}
-
-              <Button
-                asChild
-                id="btn-rekap-lihat-unduh-sasaran"
-                variant="default"
-                size="sm"
-                className="flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap"
-              >
-                <Link href={downloadSasaranHref}>
-                  <FileDown className="h-4 w-4 stroke-[2]" />
-                  <span>{sasaran ? `Lihat & Unduh ${sasaran}` : "Lihat & Unduh"}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
-            </div>
-          </div>
+        {/* Tautan lompat cepat ringkas khusus mobile/tablet menuju tabel pratinjau */}
+        <div className="flex justify-end lg:hidden -mt-2">
+          <a
+            href="#pratinjau-data-sasaran"
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-green-700 hover:bg-green-50 transition-colors"
+          >
+            <span>Lihat tabel pratinjau</span>
+            <ArrowDown className="h-3 w-3" />
+          </a>
         </div>
+
+        {/* ── 3 & 4. Satu Blok Filter/Unduh Terpadu + Satu Tabel Pratinjau Terpaginasi ── */}
+        <DownloadSasaranContainer
+          embedded
+          pageSize={pageSize}
+          initialWargaResult={initialWargaResult ?? EMPTY_WARGA_RESULT}
+          initialAturanStatusUsia={initialAturanStatusUsia}
+          initialSasaran={initialSasaranFilter}
+          initialStatus={initialStatus}
+          initialDomisili={initialDomisili}
+          initialRw={initialRw}
+          initialRt={initialRt}
+          controlledFilters={controlledFilters}
+          controlledAturanStatusUsia={aturanStatusUsia}
+          controlledWilayah={controlledWilayah}
+          expectedCardTotal={expectedCardTotal}
+          expectedCountsFilterKey={loadedCountsFilterKey}
+          currentCountsFilterKey={countsFilterKey}
+          externalRefreshToken={tableRefreshToken}
+          onRequestRefreshAll={handleManualSync}
+          onTableSyncStateChange={handleTableSyncStateChange}
+          tableSectionId="pratinjau-data-sasaran"
+        />
       </div>
     </MenuPage>
   );

@@ -13,7 +13,6 @@ import {
   UserX,
   UserPlus,
   Upload,
-  FileDown,
   Database,
   SlidersHorizontal,
   HeartPulse,
@@ -81,8 +80,8 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
     children: [
       {
         href: "/bidan/master-warga/sasaran",
-        label: "Rekap Sasaran",
-        description: "Ringkasan jumlah warga per kategori sasaran dan filter wilayah",
+        label: "Laporan Sasaran",
+        description: "Ringkasan jumlah sasaran, pratinjau tabel, filter wilayah, dan unduh data Excel/PDF",
         icon: Target,
         isDefault: true,
       },
@@ -97,12 +96,6 @@ const bidanNavigation: readonly SidebarNavigationItem[] = [
         label: "Aturan Status Usia",
         description: "Atur batas rentang usia 7 sasaran secara dinamis dan riwayat perubahan",
         icon: SlidersHorizontal,
-      },
-      {
-        href: "/bidan/master-warga/download-sasaran",
-        label: "Download Sasaran",
-        description: "Saring, pratinjau tabel, dan unduh data sasaran Excel/PDF",
-        icon: FileDown,
       },
     ],
   },

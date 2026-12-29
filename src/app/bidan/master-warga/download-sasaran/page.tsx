@@ -1,11 +1,7 @@
-import { listWargaPaginated } from "@/server/data";
-import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import { DownloadSasaranContainer } from "@/components/bidan/master-warga/download-sasaran-container";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-const DOWNLOAD_SASARAN_PAGE_SIZE = 20;
 
 const VALID_SASARAN_VALUES = new Set([
   "Bayi",
@@ -42,50 +38,42 @@ function pickSingleParam(
   return typeof value === "string" ? value.trim() : undefined;
 }
 
+/**
+ * Rute lama Download Sasaran dialihkan ke halaman terpadu "Laporan Sasaran"
+ * sambil meneruskan seluruh parameter query filter yang valid agar tautan dan
+ * bookmark lama tetap berfungsi tanpa error 404.
+ */
 export default async function DownloadSasaranPage({
   searchParams,
 }: Readonly<DownloadSasaranPageProps>) {
   const sp = await searchParams;
+  const params = new URLSearchParams();
+
   const rawSasaran = pickSingleParam(sp.sasaran) ?? "";
-  const rawStatus = pickSingleParam(sp.status) ?? "Aktif";
-  const rawDomisili = pickSingleParam(sp.domisili) ?? "Semua Domisili";
+  const rawStatus = pickSingleParam(sp.status) ?? "";
+  const rawDomisili = pickSingleParam(sp.domisili) ?? "";
   const rawRw = pickSingleParam(sp.rw) ?? "";
   const rawRt = pickSingleParam(sp.rt) ?? "";
 
-  const initialSasaran = VALID_SASARAN_VALUES.has(rawSasaran) ? rawSasaran : "";
-  const initialStatus = VALID_STATUS_VALUES.has(rawStatus) ? rawStatus : "Aktif";
-  const initialDomisili = VALID_DOMISILI_VALUES.has(rawDomisili)
-    ? rawDomisili
-    : "Semua Domisili";
-  const initialRw = /^\d{2}$/.test(rawRw) ? rawRw : "";
-  const initialRt = /^\d{2}$/.test(rawRt) ? rawRt : "";
+  if (VALID_SASARAN_VALUES.has(rawSasaran)) {
+    params.set("sasaran", rawSasaran);
+  }
+  if (VALID_STATUS_VALUES.has(rawStatus)) {
+    params.set("status", rawStatus);
+  }
+  if (VALID_DOMISILI_VALUES.has(rawDomisili)) {
+    params.set("domisili", rawDomisili);
+  }
+  if (/^\d{2}$/.test(rawRw)) {
+    params.set("rw", rawRw);
+  }
+  if (/^\d{2}$/.test(rawRt)) {
+    params.set("rt", rawRt);
+  }
 
-  const [initialWargaResult, initialAturanStatusUsia] = await Promise.all([
-    listWargaPaginated({
-      sasaran_individu: initialSasaran || undefined,
-      status_keaktifan_warga: initialStatus,
-      domisili:
-        initialDomisili !== "Semua Domisili" ? initialDomisili : undefined,
-      rw: initialRw || undefined,
-      rt: initialRt || undefined,
-      sort: "a-z",
-      offset: 0,
-      limit: DOWNLOAD_SASARAN_PAGE_SIZE,
-    }),
-    getAturanStatusUsiaAktif(),
-  ]);
-
-  return (
-    <DownloadSasaranContainer
-      title="Download Sasaran"
-      pageSize={DOWNLOAD_SASARAN_PAGE_SIZE}
-      initialWargaResult={initialWargaResult}
-      initialAturanStatusUsia={initialAturanStatusUsia}
-      initialSasaran={initialSasaran}
-      initialStatus={initialStatus}
-      initialDomisili={initialDomisili}
-      initialRw={initialRw}
-      initialRt={initialRt}
-    />
-  );
+  const queryString = params.toString();
+  if (queryString) {
+    redirect(`/bidan/master-warga/sasaran?${queryString}`);
+  }
+  redirect("/bidan/master-warga/sasaran");
 }

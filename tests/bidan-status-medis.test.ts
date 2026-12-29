@@ -581,8 +581,8 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
         bidanLayout.indexOf('label: "Aturan Status Usia"') <
           bidanLayout.indexOf('label: "Warga Belum Skrining"') &&
         bidanLayout.indexOf('label: "Warga Belum Skrining"') <
-          bidanLayout.indexOf('label: "Rekap Sasaran"') &&
-        bidanLayout.indexOf('label: "Rekap Sasaran"') <
+          bidanLayout.indexOf('label: "Laporan Sasaran"') &&
+        bidanLayout.indexOf('label: "Laporan Sasaran"') <
           bidanLayout.indexOf('label: "Hasil Skrining"') &&
         bidanLayout.indexOf('label: "Hasil Skrining"') <
           bidanLayout.indexOf('label: "Laporan"'),

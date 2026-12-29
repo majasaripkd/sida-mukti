@@ -6,11 +6,13 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   Clock,
   HeartPulse,
   History,
+  Info,
   Loader2,
   RefreshCw,
 } from "lucide-react";
@@ -34,6 +36,13 @@ import {
   getAmbangUsia,
   type AturanStatusUsiaItem,
 } from "@/lib/status-usia-config";
+import {
+  formatTanggalPendekId,
+  getTodayJakartaYmd,
+  hitungPratinjauInputTanggal,
+  type StatusMedisAktifLabel,
+  type StatusMedisPeriodeSummary,
+} from "@/lib/status-medis-periode";
 
 const NONE_VALUE = "__NONE__";
 
@@ -89,6 +98,39 @@ function getStatusBadgeClass(status: string | null | undefined): string {
   }
 }
 
+function getSumberBadgeClass(periode: StatusMedisPeriodeSummary): string {
+  if (periode.is_nonaktif) {
+    return "bg-amber-50 text-amber-700 border-amber-200";
+  }
+  if (periode.sumber_kategori === "KLINIS_MANUAL") {
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  }
+  return "bg-gray-50 text-gray-600 border-gray-200";
+}
+
+function formatEpisodeRangeText(item: RiwayatStatusMedisItem): string | null {
+  const startText = item.tanggal_mulai_efektif
+    ? formatTanggalPendekId(item.tanggal_mulai_efektif)
+    : null;
+  const endText = item.berakhir_pada
+    ? formatTanggalPendekId(item.berakhir_pada)
+    : null;
+
+  if (item.status_medis_baru === null) {
+    return endText ? `Ditutup ${endText}` : null;
+  }
+  if (startText && endText) {
+    return `${startText} – ${endText}`;
+  }
+  if (startText) {
+    return `Mulai ${startText}`;
+  }
+  if (endText) {
+    return `s.d. ${endText}`;
+  }
+  return null;
+}
+
 export function StatusMedisModal({
   isOpen,
   warga,
@@ -99,6 +141,9 @@ export function StatusMedisModal({
 }: StatusMedisModalProps) {
   const ambang = getAmbangUsia(aturanStatusUsia);
   const [selectedValue, setSelectedValue] = useState<string>(NONE_VALUE);
+  const [hphtInput, setHphtInput] = useState<string>("");
+  const [tanggalBersalinInput, setTanggalBersalinInput] = useState<string>("");
+  const [catatanInput, setCatatanInput] = useState<string>("");
   const [riwayat, setRiwayat] = useState<RiwayatStatusMedisItem[]>([]);
   const [isLoadingRiwayat, setIsLoadingRiwayat] = useState<boolean>(false);
   const [riwayatError, setRiwayatError] = useState<string | null>(null);
@@ -170,12 +215,20 @@ export function StatusMedisModal({
       setSubmitError(null);
       setRiwayatError(null);
       setRiwayat([]);
+      setHphtInput("");
+      setTanggalBersalinInput("");
+      setCatatanInput("");
       setIsSubmitting(false);
       isSubmittingRef.current = false;
       return;
     }
 
     setSelectedValue(warga.status_medis ?? NONE_VALUE);
+    setHphtInput(warga.periode_status?.hpht_prefill ?? "");
+    setTanggalBersalinInput(
+      warga.periode_status?.tanggal_bersalin_prefill ?? "",
+    );
+    setCatatanInput(warga.periode_status?.catatan_status ?? "");
     setSubmitError(null);
     setShowSuccessPopup(false);
     setIsSubmitting(false);
@@ -189,11 +242,57 @@ export function StatusMedisModal({
 
   if (!isOpen || !warga) return null;
 
+  const todayWib = getTodayJakartaYmd();
+  const periode = warga.periode_status ?? null;
   const currentValue = warga.status_medis ?? NONE_VALUE;
   const isUnchanged = selectedValue === currentValue;
   const isIneligible = warga.status_medis_disabled_reason !== null;
+
+  const initialHpht = periode?.hpht_prefill ?? "";
+  const initialTanggalBersalin = periode?.tanggal_bersalin_prefill ?? "";
+  const initialCatatan = periode?.catatan_status ?? "";
+
+  const isSelectedHamil = selectedValue === "Ibu Hamil";
+  const isSelectedNifasMenyusui =
+    selectedValue === "Ibu Nifas" || selectedValue === "Ibu Menyusui";
+
+  const activeDateInput = isSelectedHamil
+    ? hphtInput.trim()
+    : isSelectedNifasMenyusui
+      ? tanggalBersalinInput.trim()
+      : "";
+  const datePreview =
+    !isIneligible &&
+    selectedValue !== NONE_VALUE &&
+    activeDateInput !== ""
+      ? hitungPratinjauInputTanggal({
+          statusMedis: selectedValue as StatusMedisAktifLabel,
+          tanggalYmd: activeDateInput,
+          todayYmd: todayWib,
+        })
+      : null;
+
+  const dateValidationError =
+    datePreview && !datePreview.isValid ? datePreview.error ?? null : null;
+
+  const isHphtChanged = isSelectedHamil && hphtInput.trim() !== initialHpht;
+  const isTglBersalinChanged =
+    isSelectedNifasMenyusui &&
+    tanggalBersalinInput.trim() !== initialTanggalBersalin;
+  const isCatatanChanged = catatanInput.trim() !== initialCatatan;
+
+  const isMetadataUpdateOnly =
+    !isIneligible &&
+    isUnchanged &&
+    selectedValue !== NONE_VALUE &&
+    (isHphtChanged || isTglBersalinChanged || isCatatanChanged);
+
   const isPilihDisabled =
-    isSubmitting || isUnchanged || isIneligible || showSuccessPopup;
+    isSubmitting ||
+    isIneligible ||
+    showSuccessPopup ||
+    Boolean(dateValidationError) ||
+    (isUnchanged && !isMetadataUpdateOnly);
 
   const handleCloseEdit = () => {
     if (isSubmittingRef.current) return;
@@ -219,10 +318,46 @@ export function StatusMedisModal({
         ? null
         : (selectedValue as "Ibu Hamil" | "Ibu Nifas" | "Ibu Menyusui");
 
+    const trimmedCatatan = catatanInput.trim();
+    const payload: {
+      status_medis: "Ibu Hamil" | "Ibu Nifas" | "Ibu Menyusui" | null;
+      hpht?: string | null;
+      tanggal_bersalin?: string | null;
+      catatan_status?: string | null;
+    } = { status_medis: payloadStatusMedis };
+
+    if (selectedValue === "Ibu Hamil") {
+      if (isUnchanged) {
+        if (isHphtChanged) {
+          payload.hpht = hphtInput.trim() || null;
+        }
+        if (isCatatanChanged) {
+          payload.catatan_status = trimmedCatatan || null;
+        }
+      } else {
+        if (hphtInput.trim()) payload.hpht = hphtInput.trim();
+        if (trimmedCatatan) payload.catatan_status = trimmedCatatan;
+      }
+    } else if (isSelectedNifasMenyusui) {
+      if (isUnchanged) {
+        if (isTglBersalinChanged) {
+          payload.tanggal_bersalin = tanggalBersalinInput.trim() || null;
+        }
+        if (isCatatanChanged) {
+          payload.catatan_status = trimmedCatatan || null;
+        }
+      } else {
+        if (tanggalBersalinInput.trim()) {
+          payload.tanggal_bersalin = tanggalBersalinInput.trim();
+        }
+        if (trimmedCatatan) payload.catatan_status = trimmedCatatan;
+      }
+    } else if (trimmedCatatan && !isUnchanged) {
+      payload.catatan_status = trimmedCatatan;
+    }
+
     try {
-      const result = await updateStatusMedisAction(warga.id, {
-        status_medis: payloadStatusMedis,
-      });
+      const result = await updateStatusMedisAction(warga.id, payload);
 
       if (!result.success || !result.data) {
         throw new Error(
@@ -289,7 +424,7 @@ export function StatusMedisModal({
                 disabled={isPilihDisabled}
                 className="text-xs px-5 shadow-sm"
               >
-                <span>Pilih</span>
+                <span>{isMetadataUpdateOnly ? "Simpan Periode" : "Pilih"}</span>
               </Button>
             </div>
           }
@@ -335,6 +470,161 @@ export function StatusMedisModal({
               </div>
             </div>
 
+            {/* Lapis 2a: Blok Periode Status Saat Ini (hanya bila status medis aktif/tersimpan) */}
+            {warga.status_medis !== null && periode && (
+              <div className="rounded-xl border border-gray-100 bg-white p-3.5 shadow-xs space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 font-semibold text-gray-800">
+                    <CalendarDays className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                    <span>Periode Status Saat Ini</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={cn(
+                        "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-tight",
+                        getSumberBadgeClass(periode),
+                      )}
+                    >
+                      {periode.sumber_label}
+                    </span>
+                    {periode.perlu_tinjau && (
+                      <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold leading-tight text-amber-700">
+                        Perlu tinjau
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {periode.is_nonaktif ? (
+                  <p className="text-[11px] text-amber-800 bg-amber-50/70 border border-amber-100 rounded-lg px-2.5 py-2 leading-relaxed">
+                    Status medis ini tersimpan sebagai data non-aktif ({periode.label_nonaktif}) sehingga tidak dihitung sebagai periode aktif berjalan.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-1 border-t border-gray-100">
+                      <div>
+                        <p className="text-[10.5px] text-gray-500">Tanggal Mulai</p>
+                        <p className="font-semibold text-gray-800 mt-0.5 break-words">
+                          {periode.tanggal_mulai_label}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10.5px] text-gray-500">Durasi Berjalan</p>
+                        <p className="font-semibold text-gray-800 mt-0.5 break-words">
+                          {periode.durasi_label ?? "-"}
+                        </p>
+                      </div>
+
+                      {periode.sumber_kategori === "KLINIS_MANUAL" &&
+                        periode.status_medis === "Ibu Hamil" && (
+                          <>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">Estimasi HPL</p>
+                              <p className="font-semibold text-gray-800 mt-0.5">
+                                {formatTanggalPendekId(periode.estimasi_selesai)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">
+                                {periode.is_melewati_estimasi ? "Lewat Waktu" : "Sisa Waktu"}
+                              </p>
+                              <p
+                                className={cn(
+                                  "font-semibold mt-0.5",
+                                  periode.is_melewati_estimasi
+                                    ? "text-amber-700"
+                                    : "text-gray-800",
+                                )}
+                              >
+                                {periode.sisa_atau_lewat_label ?? "-"}
+                              </p>
+                            </div>
+                          </>
+                        )}
+
+                      {periode.sumber_kategori === "KLINIS_MANUAL" &&
+                        periode.status_medis === "Ibu Nifas" && (
+                          <>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">
+                                Estimasi Selesai (42 hr)
+                              </p>
+                              <p className="font-semibold text-gray-800 mt-0.5">
+                                {formatTanggalPendekId(periode.estimasi_selesai)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">
+                                {periode.is_melewati_estimasi ? "Lewat Waktu" : "Sisa Waktu"}
+                              </p>
+                              <p
+                                className={cn(
+                                  "font-semibold mt-0.5",
+                                  periode.is_melewati_estimasi
+                                    ? "text-amber-700"
+                                    : "text-gray-800",
+                                )}
+                              >
+                                {periode.sisa_atau_lewat_label ?? "-"}
+                              </p>
+                            </div>
+                          </>
+                        )}
+
+                      {periode.sumber_kategori === "KLINIS_MANUAL" &&
+                        periode.status_medis === "Ibu Menyusui" && (
+                          <>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">
+                                ASI Eksklusif (6 bln)
+                              </p>
+                              <p className="font-semibold text-gray-800 mt-0.5">
+                                s.d. {formatTanggalPendekId(periode.milestone_asi_eksklusif)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10.5px] text-gray-500">
+                                Menyusui Lanjutan (24 bln)
+                              </p>
+                              <p
+                                className={cn(
+                                  "font-semibold mt-0.5",
+                                  periode.is_melewati_estimasi
+                                    ? "text-amber-700"
+                                    : "text-gray-800",
+                                )}
+                              >
+                                s.d. {formatTanggalPendekId(periode.milestone_menyusui_lanjutan)}
+                              </p>
+                            </div>
+                          </>
+                        )}
+                    </div>
+
+                    {periode.catatan_status && (
+                      <p className="text-[11px] text-gray-600 bg-gray-50 rounded-lg px-2.5 py-1.5 border border-gray-100 break-words">
+                        <span className="font-semibold text-gray-700">Catatan:</span>{" "}
+                        {periode.catatan_status}
+                      </p>
+                    )}
+
+                    {periode.sumber_kategori !== "KLINIS_MANUAL" ? (
+                      <p className="flex items-start gap-1.5 text-[11px] text-gray-500 leading-relaxed">
+                        <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-gray-400" />
+                        <span>
+                          Tanggal klinis belum diisi. Anda dapat melengkapinya di bawah tanpa harus mengganti status saat ini.
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="text-[10.5px] text-gray-400 leading-relaxed">
+                        Estimasi bersifat informatif dan tidak mengubah status warga secara otomatis.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Pesan Error */}
             {submitError && (
               <div
@@ -378,6 +668,137 @@ export function StatusMedisModal({
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
               </div>
+
+              {/* Lapis 2b: Input Tanggal & Catatan Opsional Kontekstual */}
+              {!isIneligible && selectedValue !== NONE_VALUE && (
+                <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3 space-y-2.5 mt-1">
+                  {isSelectedHamil && (
+                    <div className="flex flex-col space-y-1">
+                      <label
+                        htmlFor="input-hpht-status-medis"
+                        className="text-[11px] font-semibold text-gray-700"
+                      >
+                        HPHT / Tanggal Mulai Hamil{" "}
+                        <span className="font-normal text-gray-400">(Opsional)</span>
+                      </label>
+                      <input
+                        id="input-hpht-status-medis"
+                        type="date"
+                        max={todayWib}
+                        value={hphtInput}
+                        disabled={isSubmitting}
+                        onChange={(e) => {
+                          setHphtInput(e.target.value);
+                          if (submitError) setSubmitError(null);
+                        }}
+                        className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-800 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20 disabled:bg-gray-100 disabled:text-gray-500"
+                      />
+                      {datePreview?.isValid && datePreview.summaryText && (
+                        <p className="text-[11px] font-medium text-emerald-700 leading-snug">
+                          {datePreview.summaryText}
+                        </p>
+                      )}
+                      {dateValidationError && (
+                        <p className="text-[11px] font-medium text-red-600 leading-snug">
+                          {dateValidationError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {isSelectedNifasMenyusui && (
+                    <div className="flex flex-col space-y-1">
+                      <label
+                        htmlFor="input-tanggal-bersalin-status-medis"
+                        className="text-[11px] font-semibold text-gray-700"
+                      >
+                        Tanggal Bersalin{" "}
+                        <span className="font-normal text-gray-400">(Opsional)</span>
+                      </label>
+                      <input
+                        id="input-tanggal-bersalin-status-medis"
+                        type="date"
+                        max={todayWib}
+                        value={tanggalBersalinInput}
+                        disabled={isSubmitting}
+                        onChange={(e) => {
+                          setTanggalBersalinInput(e.target.value);
+                          if (submitError) setSubmitError(null);
+                        }}
+                        className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-800 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20 disabled:bg-gray-100 disabled:text-gray-500"
+                      />
+                      {periode?.tanggal_bersalin_dari_siklus &&
+                        tanggalBersalinInput.trim() === initialTanggalBersalin &&
+                        initialTanggalBersalin !== "" && (
+                          <p className="text-[10.5px] text-gray-500">
+                            Terisi otomatis dari data siklus aktif — ubah bila perlu.
+                          </p>
+                        )}
+                      {datePreview?.isValid && datePreview.summaryText && (
+                        <p className="text-[11px] font-medium text-emerald-700 leading-snug">
+                          {datePreview.summaryText}
+                        </p>
+                      )}
+                      {dateValidationError && (
+                        <p className="text-[11px] font-medium text-red-600 leading-snug">
+                          {dateValidationError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col space-y-1">
+                    <label
+                      htmlFor="input-catatan-status-medis"
+                      className="text-[11px] font-semibold text-gray-700"
+                    >
+                      Catatan Singkat{" "}
+                      <span className="font-normal text-gray-400">(Opsional)</span>
+                    </label>
+                    <input
+                      id="input-catatan-status-medis"
+                      type="text"
+                      maxLength={255}
+                      value={catatanInput}
+                      disabled={isSubmitting}
+                      placeholder="Contoh: Kontrol Bidan / rujukan / kelahiran prematur"
+                      onChange={(e) => {
+                        setCatatanInput(e.target.value);
+                        if (submitError) setSubmitError(null);
+                      }}
+                      className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-800 placeholder:text-gray-400 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {!isIneligible && selectedValue === NONE_VALUE && !isUnchanged && (
+                <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3 mt-1">
+                  <div className="flex flex-col space-y-1">
+                    <label
+                      htmlFor="input-catatan-status-medis"
+                      className="text-[11px] font-semibold text-gray-700"
+                    >
+                      Catatan Penutupan Status{" "}
+                      <span className="font-normal text-gray-400">(Opsional)</span>
+                    </label>
+                    <input
+                      id="input-catatan-status-medis"
+                      type="text"
+                      maxLength={255}
+                      value={catatanInput}
+                      disabled={isSubmitting}
+                      placeholder="Contoh: Selesai masa nifas / selesai menyusui"
+                      onChange={(e) => {
+                        setCatatanInput(e.target.value);
+                        if (submitError) setSubmitError(null);
+                      }}
+                      className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-800 placeholder:text-gray-400 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isIneligible ? (
                 <div
                   role="note"
@@ -388,6 +809,10 @@ export function StatusMedisModal({
                     {`Status medis tidak dapat diperbarui bagi warga berusia < ${ambang.statusMedisMinTahun} tahun atau ≥ ${ambang.lansiaMinTahun} tahun, berstatus Meninggal/Pindah, maupun yang sedang berada dalam antrean hari ini (belum berstatus Selesai).`}
                   </p>
                 </div>
+              ) : isMetadataUpdateOnly ? (
+                <p className="text-[11px] text-emerald-700">
+                  Menyimpan perubahan tanggal atau catatan pada periode aktif saat ini tanpa menambah baris transisi status baru.
+                </p>
               ) : (
                 isUnchanged && (
                   <p className="text-[11px] text-gray-500">
@@ -444,42 +869,75 @@ export function StatusMedisModal({
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-                  {riwayat.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-gray-100 bg-white p-3 shadow-xs space-y-1.5"
-                    >
-                      <div className="flex items-center flex-wrap gap-1.5 text-[11px]">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full border px-2 py-0.5 font-medium",
-                            getStatusBadgeClass(item.status_medis_lama),
+                  {riwayat.map((item) => {
+                    const rangeText = formatEpisodeRangeText(item);
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-gray-100 bg-white p-3 shadow-xs space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px]">
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full border px-2 py-0.5 font-medium",
+                                getStatusBadgeClass(item.status_medis_lama),
+                              )}
+                            >
+                              {formatStatusLabel(item.status_medis_lama)}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full border px-2 py-0.5 font-semibold",
+                                getStatusBadgeClass(item.status_medis_baru),
+                              )}
+                            >
+                              {formatStatusLabel(item.status_medis_baru)}
+                            </span>
+                          </div>
+                          {item.durasi_label && (
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap",
+                                item.masih_berlangsung
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-gray-200 bg-gray-50 text-gray-600",
+                              )}
+                            >
+                              {item.durasi_label}
+                            </span>
                           )}
-                        >
-                          {formatStatusLabel(item.status_medis_lama)}
-                        </span>
-                        <ArrowRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full border px-2 py-0.5 font-semibold",
-                            getStatusBadgeClass(item.status_medis_baru),
-                          )}
-                        >
-                          {formatStatusLabel(item.status_medis_baru)}
-                        </span>
-                      </div>
+                        </div>
 
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px] text-gray-500">
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Clock className="h-3 w-3 text-gray-400 shrink-0" />
-                          <span>{formatWibDateTime(item.diperbarui_pada)}</span>
-                        </span>
-                        <span className="truncate font-medium text-gray-600">
-                          {item.diubah_oleh_modul} • {item.nama_aktor_snapshot}
-                        </span>
+                        {(rangeText || item.catatan_status) && (
+                          <div className="flex flex-col gap-0.5 text-[10.5px] text-gray-500">
+                            {rangeText && (
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <CalendarDays className="h-3 w-3 text-gray-400 shrink-0" />
+                                <span>{rangeText}</span>
+                              </span>
+                            )}
+                            {item.catatan_status && (
+                              <p className="text-gray-600 break-words leading-snug">
+                                Catatan: {item.catatan_status}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px] text-gray-500">
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="h-3 w-3 text-gray-400 shrink-0" />
+                            <span>{formatWibDateTime(item.diperbarui_pada)}</span>
+                          </span>
+                          <span className="truncate font-medium text-gray-600">
+                            {item.diubah_oleh_modul} • {item.nama_aktor_snapshot}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

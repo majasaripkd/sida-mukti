@@ -60,6 +60,24 @@ import { getOperationalDate } from "@/server/queue";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import {
+  DURASI_HAMIL_HARI,
+  DURASI_NIFAS_HARI,
+  MENYUSUI_LANJUTAN_BULAN,
+  addCalendarDays,
+  addCalendarMonths,
+  dbDateToYmd,
+  enrichRiwayatStatusMedisEpisodes,
+  getTodayJakartaYmd,
+  hitungPeriodeStatusAktif,
+  normalizeStatusMedisLabel,
+  ymdToDbDate,
+  type EnrichedRiwayatStatusMedisItem,
+  type RiwayatStatusMedisRawInput,
+  type SiklusReproduksiPeriodeInput,
+  type StatusMedisPeriodeSummary,
+  type SumberTanggalKode,
+} from "@/lib/status-medis-periode";
+import {
   assertRtRwSelectable,
   buildExactRtRwFieldFilter,
   getWilayahOptions,
@@ -185,6 +203,7 @@ export interface StatusMedisWargaItem extends WargaWithDerived {
   sedang_dalam_antrean: boolean;
   status_antrean_hari_ini: string | null;
   status_medis_disabled_reason: StatusMedisDisabledReason | null;
+  periode_status: StatusMedisPeriodeSummary | null;
 }
 
 export interface PaginatedStatusMedisResult {
@@ -195,15 +214,7 @@ export interface PaginatedStatusMedisResult {
   aturan_status_usia?: AturanStatusUsiaItem[];
 }
 
-export interface RiwayatStatusMedisItem {
-  id: number;
-  warga_id: number;
-  status_medis_lama: string | null;
-  status_medis_baru: string | null;
-  diubah_oleh_modul: string;
-  nama_aktor_snapshot: string;
-  diperbarui_pada: string;
-}
+export type RiwayatStatusMedisItem = EnrichedRiwayatStatusMedisItem;
 
 // ─── Enum Mappers ─────────────────────────────────────────────────────────────
 
@@ -502,6 +513,30 @@ export async function createWarga(
         data: {
           warga_id: row.id,
           is_active: true,
+        },
+      });
+
+      let actorModule = "Bidan";
+      let namaAktorSnapshot = "Bidan Desa";
+      if (payload.sumber === "MEJA_PENDAFTARAN") {
+        actorModule = "Meja Pendaftaran";
+        namaAktorSnapshot = "Petugas Meja Pendaftaran";
+      } else {
+        const activeBidan = await tx.bidan.findFirst({
+          orderBy: { id: "asc" },
+          select: { nama_bidan: true },
+        });
+        namaAktorSnapshot = activeBidan?.nama_bidan?.trim() || "Bidan Desa";
+      }
+
+      await tx.riwayat_status_medis.create({
+        data: {
+          warga_id: row.id,
+          status_medis_lama: null,
+          status_medis_baru: statusMedisVal,
+          diubah_oleh_modul: actorModule,
+          nama_aktor_snapshot: namaAktorSnapshot,
+          sumber_tanggal_mulai: "REKAM_STATUS",
         },
       });
     }
@@ -1644,13 +1679,116 @@ export async function listStatusMedisWargaPaginated(
     getAturanStatusUsiaAktif(),
   ]);
 
-  const activeQueueMap = await getActiveQueueMapForWargaIds(
-    result.warga.map((w) => w.id),
-  );
+  const wargaIds = result.warga.map((w) => w.id);
+  const activeStatusWargaIds = result.warga
+    .filter((w) => w.status_medis !== null)
+    .map((w) => w.id);
+
+  const [activeQueueMap, activeCycles, riwayatRows, profilRows] =
+    await Promise.all([
+      getActiveQueueMapForWargaIds(wargaIds),
+      activeStatusWargaIds.length > 0
+        ? prisma.siklus_reproduksi.findMany({
+            where: {
+              warga_id: { in: activeStatusWargaIds },
+              is_active: true,
+            },
+            orderBy: [{ created_at: "desc" }],
+            select: {
+              warga_id: true,
+              hpht: true,
+              hpl_estimasi: true,
+              tanggal_kunjungan_pertama: true,
+              usia_kehamilan_awal: true,
+              created_at: true,
+            },
+          })
+        : Promise.resolve([]),
+      activeStatusWargaIds.length > 0
+        ? prisma.riwayat_status_medis.findMany({
+            where: {
+              warga_id: { in: activeStatusWargaIds },
+            },
+            orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
+            select: {
+              id: true,
+              warga_id: true,
+              status_medis_lama: true,
+              status_medis_baru: true,
+              tanggal_mulai_efektif: true,
+              estimasi_selesai: true,
+              sumber_tanggal_mulai: true,
+              catatan_status: true,
+              diubah_oleh_modul: true,
+              nama_aktor_snapshot: true,
+              diperbarui_pada: true,
+            },
+          })
+        : Promise.resolve([]),
+      activeStatusWargaIds.length > 0
+        ? prisma.profil_riwayat_skrining_warga.findMany({
+            where: {
+              warga_id: { in: activeStatusWargaIds },
+            },
+            select: {
+              warga_id: true,
+              data_awal_ibu_nifas_menyusui: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+  const cycleByWargaId = new Map<number, SiklusReproduksiPeriodeInput>();
+  for (const cycle of activeCycles) {
+    if (!cycleByWargaId.has(cycle.warga_id)) {
+      cycleByWargaId.set(cycle.warga_id, cycle);
+    }
+  }
+
+  const riwayatByWargaId = new Map<number, RiwayatStatusMedisRawInput[]>();
+  for (const row of riwayatRows) {
+    const list = riwayatByWargaId.get(row.warga_id) ?? [];
+    list.push({
+      id: row.id,
+      warga_id: row.warga_id,
+      status_medis_lama: normalizeStatusMedisLabel(row.status_medis_lama),
+      status_medis_baru: normalizeStatusMedisLabel(row.status_medis_baru),
+      diubah_oleh_modul: row.diubah_oleh_modul,
+      nama_aktor_snapshot: row.nama_aktor_snapshot,
+      diperbarui_pada: row.diperbarui_pada,
+      tanggal_mulai_efektif: row.tanggal_mulai_efektif,
+      estimasi_selesai: row.estimasi_selesai,
+      sumber_tanggal_mulai: row.sumber_tanggal_mulai,
+      catatan_status: row.catatan_status,
+    });
+    riwayatByWargaId.set(row.warga_id, list);
+  }
+
+  const profilByWargaId = new Map<number, unknown>();
+  for (const profil of profilRows) {
+    profilByWargaId.set(profil.warga_id, profil.data_awal_ibu_nifas_menyusui);
+  }
+
+  const ambang = getAmbangUsia(aturanAktif);
+  const todayYmd = getTodayJakartaYmd();
 
   const enriched: StatusMedisWargaItem[] = result.warga.map((warga) => {
     const queueStatus = activeQueueMap.get(warga.id) ?? null;
     const sedangDalamAntrean = queueStatus !== null;
+    const isLansia = warga.usia > ambang.statusMedisMaxTahun;
+    const periodeStatus =
+      warga.status_medis !== null
+        ? hitungPeriodeStatusAktif({
+            statusMedis: warga.status_medis,
+            statusKeaktifanWarga: warga.status_keaktifan_warga,
+            isLansia,
+            activeCycle: cycleByWargaId.get(warga.id) ?? null,
+            riwayatRowsDesc: riwayatByWargaId.get(warga.id) ?? [],
+            profilDataAwalNifasMenyusui: profilByWargaId.get(warga.id) ?? null,
+            todayYmd,
+          })
+        : null;
+
     return {
       ...warga,
       sedang_dalam_antrean: sedangDalamAntrean,
@@ -1660,6 +1798,7 @@ export async function listStatusMedisWargaPaginated(
         sedangDalamAntrean,
         aturanAktif,
       ),
+      periode_status: periodeStatus,
     };
   });
 
@@ -1671,29 +1810,143 @@ export async function listStatusMedisWargaPaginated(
 }
 
 /**
- * Mengambil riwayat perubahan status medis per warga secara kronologis (terbaru ke terlama).
+ * Mengambil riwayat perubahan status medis per warga secara kronologis (terbaru ke terlama),
+ * dilengkapi tanggal mulai efektif, tanggal berakhir, durasi episode, dan catatan opsional.
  */
 export async function getRiwayatStatusMedisByWargaId(
   wargaId: number,
 ): Promise<RiwayatStatusMedisItem[]> {
-  const rows = await prisma.riwayat_status_medis.findMany({
-    where: { warga_id: wargaId },
-    orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
-  });
+  const [wargaRow, rows, aturanAktif] = await Promise.all([
+    prisma.master_warga.findUnique({
+      where: { id: wargaId },
+      select: {
+        status_keaktifan_warga: true,
+        tanggal_meninggal: true,
+        tanggal_lahir: true,
+        status_medis: true,
+      },
+    }),
+    prisma.riwayat_status_medis.findMany({
+      where: { warga_id: wargaId },
+      orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
+    }),
+    getAturanStatusUsiaAktif(),
+  ]);
 
-  return rows.map((row) => ({
+  if (rows.length === 0) return [];
+
+  const statusKeaktifanWarga =
+    wargaRow?.status_keaktifan_warga === "MENINGGAL"
+      ? "Meninggal"
+      : wargaRow?.status_keaktifan_warga === "PINDAH"
+        ? "Pindah"
+        : "Aktif";
+
+  const ambang = getAmbangUsia(aturanAktif);
+  const usia = wargaRow
+    ? hitungUsia(wargaRow.tanggal_lahir, getRefDate(wargaRow.tanggal_meninggal))
+    : 0;
+  const isLansia = Boolean(wargaRow && usia > ambang.statusMedisMaxTahun);
+
+  const rawRows: RiwayatStatusMedisRawInput[] = rows.map((row) => ({
     id: row.id,
     warga_id: row.warga_id,
-    status_medis_lama: row.status_medis_lama
-      ? (fromPrismaStatusMedis[row.status_medis_lama] ?? row.status_medis_lama)
-      : null,
-    status_medis_baru: row.status_medis_baru
-      ? (fromPrismaStatusMedis[row.status_medis_baru] ?? row.status_medis_baru)
-      : null,
+    status_medis_lama: normalizeStatusMedisLabel(row.status_medis_lama),
+    status_medis_baru: normalizeStatusMedisLabel(row.status_medis_baru),
     diubah_oleh_modul: row.diubah_oleh_modul,
     nama_aktor_snapshot: row.nama_aktor_snapshot,
-    diperbarui_pada: row.diperbarui_pada.toISOString(),
+    diperbarui_pada: row.diperbarui_pada,
+    tanggal_mulai_efektif: row.tanggal_mulai_efektif,
+    estimasi_selesai: row.estimasi_selesai,
+    sumber_tanggal_mulai: row.sumber_tanggal_mulai,
+    catatan_status: row.catatan_status,
   }));
+
+  return enrichRiwayatStatusMedisEpisodes({
+    rowsDesc: rawRows,
+    statusKeaktifanWarga,
+    tanggalMeninggal: wargaRow?.tanggal_meninggal ?? null,
+    isLansia,
+    todayYmd: getTodayJakartaYmd(),
+  });
+}
+
+function resolveStatusPeriodMetadataInput(
+  targetStatus: string | null,
+  validated: UpdateStatusMedisInput,
+): {
+  hasAnyMetadataKey: boolean;
+  hasExplicitStartKey: boolean;
+  hasExplicitCatatanKey: boolean;
+  startYmd: string | null;
+  estimasiSelesaiYmd: string | null;
+  sumberKode: SumberTanggalKode | null;
+  catatanStatus: string | null | undefined;
+} {
+  const hasExplicitCatatanKey = validated.catatan_status !== undefined;
+  const catatanStatus =
+    validated.catatan_status === undefined ? undefined : (validated.catatan_status ?? null);
+
+  if (targetStatus === "Ibu Hamil") {
+    const hasExplicitStartKey =
+      validated.hpht !== undefined || validated.tanggal_mulai_efektif !== undefined;
+    const startYmd =
+      validated.hpht ?? validated.tanggal_mulai_efektif ?? null;
+    const sumberKode: SumberTanggalKode | null = validated.hpht
+      ? "MANUAL_HPHT"
+      : validated.tanggal_mulai_efektif
+        ? "MANUAL_TANGGAL_MULAI"
+        : null;
+    const estimasiSelesaiYmd = startYmd
+      ? addCalendarDays(startYmd, DURASI_HAMIL_HARI)
+      : null;
+    return {
+      hasAnyMetadataKey: hasExplicitStartKey || hasExplicitCatatanKey,
+      hasExplicitStartKey,
+      hasExplicitCatatanKey,
+      startYmd,
+      estimasiSelesaiYmd,
+      sumberKode,
+      catatanStatus,
+    };
+  }
+
+  if (targetStatus === "Ibu Nifas" || targetStatus === "Ibu Menyusui") {
+    const hasExplicitStartKey =
+      validated.tanggal_bersalin !== undefined ||
+      validated.tanggal_mulai_efektif !== undefined;
+    const startYmd =
+      validated.tanggal_bersalin ?? validated.tanggal_mulai_efektif ?? null;
+    const sumberKode: SumberTanggalKode | null = validated.tanggal_bersalin
+      ? "MANUAL_TANGGAL_BERSALIN"
+      : validated.tanggal_mulai_efektif
+        ? "MANUAL_TANGGAL_MULAI"
+        : null;
+    const estimasiSelesaiYmd = startYmd
+      ? targetStatus === "Ibu Nifas"
+        ? addCalendarDays(startYmd, DURASI_NIFAS_HARI)
+        : addCalendarMonths(startYmd, MENYUSUI_LANJUTAN_BULAN)
+      : null;
+    return {
+      hasAnyMetadataKey: hasExplicitStartKey || hasExplicitCatatanKey,
+      hasExplicitStartKey,
+      hasExplicitCatatanKey,
+      startYmd,
+      estimasiSelesaiYmd,
+      sumberKode,
+      catatanStatus,
+    };
+  }
+
+  return {
+    hasAnyMetadataKey: hasExplicitCatatanKey,
+    hasExplicitStartKey: false,
+    hasExplicitCatatanKey,
+    startYmd: null,
+    estimasiSelesaiYmd: null,
+    sumberKode: null,
+    catatanStatus,
+  };
 }
 
 /**
@@ -1702,9 +1955,10 @@ export async function getRiwayatStatusMedisByWargaId(
  * Backend wajib:
  *   1. Mengambil data warga terkini di dalam transaksi atomik (jenis_kelamin, tanggal_lahir, status_keaktifan_warga).
  *   2. Menghitung usia terkini & menolak jika Meninggal, Pindah, atau sedang dalam antrean hari ini.
- *   3. Menerapkan superRefine: tolak jika laki-laki, usia < 10, ATAU usia ≥ 60.
+ *   3. Menerapkan superRefine: tolak jika laki-laki, usia < 10, ATAU usia ≥ 60, serta validasi lintas field tanggal.
  *      Untuk modul Bidan, syarat Perempuan usia 10–59 wajib berlaku termasuk saat reset ke null.
- *   4. Menyimpan perubahan master_warga, siklus_reproduksi, snapshot bulan berjalan, dan riwayat_status_medis.
+ *   4. Jika status berubah: simpan perubahan master_warga, siklus_reproduksi, snapshot bulan berjalan, dan riwayat_status_medis.
+ *      Jika status sama tetapi metadata periode/catatan dikirim pada status aktif: perbarui periode aktif tanpa baris transisi duplikat.
  *   5. Jika aktor = "Bidan": jangan kirim notifikasi ke Bidan sendiri, cukup catat log aktivitas.
  *      Jika aktor = "Meja Pendaftaran": kirim notifikasi ke Bidan dan catat log aktivitas satu kali.
  */
@@ -1744,11 +1998,12 @@ export async function updateStatusMedis(
       }
     }
 
-    // Terapkan superRefine backend (§1.17) mengikuti aturan aktif
+    // Terapkan superRefine backend (§1.17) mengikuti aturan aktif + validasi tanggal lintas field
     const refinedSchema = createStatusMedisRefinedSchema(
       warga.jenis_kelamin,
       warga.usia,
       aturanAktif,
+      warga.tanggal_lahir,
     );
     const validated = refinedSchema.parse(payload);
 
@@ -1762,15 +2017,147 @@ export async function updateStatusMedis(
 
     const oldStatus = warga.status_medis ?? "NULL";
     const newStatus = validated.status_medis ?? "NULL";
+    const meta = resolveStatusPeriodMetadataInput(
+      validated.status_medis,
+      validated,
+    );
 
-    // Jika status medis baru sama dengan status saat ini, proses idempoten selesai
+    const resolveActorSnapshot = async (): Promise<string> => {
+      const explicit = options.namaAktorSnapshot?.trim() || "";
+      if (explicit) return explicit;
+      if (actorModule === "Bidan") {
+        const activeBidan = await tx.bidan.findFirst({
+          orderBy: { id: "asc" },
+          select: { nama_bidan: true },
+        });
+        return activeBidan?.nama_bidan?.trim() || "Bidan Desa";
+      }
+      return "Petugas Meja Pendaftaran";
+    };
+
+    // Jika status medis baru sama dengan status saat ini:
+    // - Bila tidak ada metadata periode / status adalah NULL → idempoten no-op.
+    // - Bila status aktif (non-NULL) dan ada metadata periode/catatan → perbarui periode aktif
+    //   tanpa membuat baris transisi duplikat yang menyesatkan di riwayat_status_medis.
     if (oldStatus === newStatus) {
+      if (newStatus === "NULL" || !meta.hasAnyMetadataKey) {
+        return {
+          updated: warga,
+          changed: false,
+          metadataOnly: false,
+          statusLamaText: oldStatus === "NULL" ? "Tidak ada" : oldStatus,
+          statusBaruText: newStatus === "NULL" ? "Tidak ada" : newStatus,
+          namaAktorSnapshot: "",
+        };
+      }
+
+      const newestRow = await tx.riwayat_status_medis.findFirst({
+        where: { warga_id: id },
+        orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
+      });
+
+      let activeCycle = await tx.siklus_reproduksi.findFirst({
+        where: { warga_id: id, is_active: true },
+        orderBy: { created_at: "desc" },
+      });
+
+      let cycleUpdated = false;
+      if (newStatus === "Ibu Hamil" && meta.hasExplicitStartKey) {
+        const nextHpht = ymdToDbDate(meta.startYmd);
+        const nextHpl = ymdToDbDate(meta.estimasiSelesaiYmd);
+        if (!activeCycle) {
+          if (meta.startYmd !== null) {
+            activeCycle = await tx.siklus_reproduksi.create({
+              data: {
+                warga_id: id,
+                is_active: true,
+                hpht: nextHpht,
+                hpl_estimasi: nextHpl,
+              },
+            });
+            cycleUpdated = true;
+          }
+        } else {
+          const prevHphtYmd = dbDateToYmd(activeCycle.hpht);
+          if (prevHphtYmd !== meta.startYmd) {
+            await tx.siklus_reproduksi.update({
+              where: { id_sesi_kehamilan: activeCycle.id_sesi_kehamilan },
+              data: { hpht: nextHpht, hpl_estimasi: nextHpl },
+            });
+            cycleUpdated = true;
+          }
+        }
+      }
+
+      const namaAktorSnapshot = await resolveActorSnapshot();
+      let riwayatUpdated = false;
+
+      if (newestRow && newestRow.status_medis_baru === rawWarga.status_medis) {
+        const nextData: Prisma.riwayat_status_medisUpdateInput = {};
+        if (meta.hasExplicitStartKey) {
+          const prevStartYmd = dbDateToYmd(newestRow.tanggal_mulai_efektif);
+          const prevEstYmd = dbDateToYmd(newestRow.estimasi_selesai);
+          if (
+            prevStartYmd !== meta.startYmd ||
+            prevEstYmd !== meta.estimasiSelesaiYmd ||
+            (newestRow.sumber_tanggal_mulai ?? null) !== meta.sumberKode
+          ) {
+            nextData.tanggal_mulai_efektif = ymdToDbDate(meta.startYmd);
+            nextData.estimasi_selesai = ymdToDbDate(meta.estimasiSelesaiYmd);
+            nextData.sumber_tanggal_mulai = meta.sumberKode;
+          }
+        }
+        if (meta.hasExplicitCatatanKey) {
+          const prevCatatan = newestRow.catatan_status ?? null;
+          if (prevCatatan !== (meta.catatanStatus ?? null)) {
+            nextData.catatan_status = meta.catatanStatus ?? null;
+          }
+        }
+
+        if (Object.keys(nextData).length > 0) {
+          await tx.riwayat_status_medis.update({
+            where: { id: newestRow.id },
+            data: nextData,
+          });
+          riwayatUpdated = true;
+        }
+      } else {
+        // Warga lama yang belum memiliki baris riwayat sama sekali (pra-24 Des 2026):
+        // buat 1 baris pencatatan periode awal tanpa memalsukan transisi status sebelumnya.
+        await tx.riwayat_status_medis.create({
+          data: {
+            warga_id: id,
+            status_medis_lama: null,
+            status_medis_baru: rawWarga.status_medis,
+            tanggal_mulai_efektif: ymdToDbDate(meta.startYmd),
+            estimasi_selesai: ymdToDbDate(meta.estimasiSelesaiYmd),
+            sumber_tanggal_mulai: meta.sumberKode ?? "REKAM_STATUS",
+            catatan_status: meta.catatanStatus ?? null,
+            diubah_oleh_modul: actorModule,
+            nama_aktor_snapshot: namaAktorSnapshot,
+          },
+        });
+        riwayatUpdated = true;
+      }
+
+      if (!cycleUpdated && !riwayatUpdated) {
+        return {
+          updated: warga,
+          changed: false,
+          metadataOnly: true,
+          statusLamaText: oldStatus,
+          statusBaruText: newStatus,
+          namaAktorSnapshot: "",
+        };
+      }
+
       return {
         updated: warga,
-        changed: false,
-        statusLamaText: oldStatus === "NULL" ? "Tidak ada" : oldStatus,
-        statusBaruText: newStatus === "NULL" ? "Tidak ada" : newStatus,
-        namaAktorSnapshot: "",
+        changed: true,
+        metadataOnly: true,
+        statusLamaText: oldStatus,
+        statusBaruText: newStatus,
+        namaAktorSnapshot,
       };
     }
 
@@ -1809,12 +2196,20 @@ export async function updateStatusMedis(
         data: {
           warga_id: id,
           is_active: true,
+          ...(newStatus === "Ibu Hamil" && meta.startYmd
+            ? {
+                hpht: ymdToDbDate(meta.startYmd),
+                hpl_estimasi: ymdToDbDate(meta.estimasiSelesaiYmd),
+              }
+            : {}),
         },
       });
     } else if (newStatus !== "NULL") {
       // Pertahankan kesinambungan rantai siklus: jika belum ada siklus aktif (misal data historis), buatkan sesi aktif baru
       const existingActive = await tx.siklus_reproduksi.findFirst({
         where: { warga_id: id, is_active: true },
+        orderBy: { created_at: "desc" },
+        select: { id_sesi_kehamilan: true },
       });
       if (!existingActive) {
         await tx.siklus_reproduksi.create({
@@ -1823,6 +2218,50 @@ export async function updateStatusMedis(
             is_active: true,
           },
         });
+      }
+    }
+
+    // Jika transisi Ibu Nifas <-> Ibu Menyusui dan caller tidak mengirim tanggal_bersalin eksplisit,
+    // warisi tanggal_bersalin valid dari episode sebelumnya dalam siklus aktif yang sama.
+    let finalStartYmd = meta.startYmd;
+    let finalEstimasiYmd = meta.estimasiSelesaiYmd;
+    let finalSumberKode: SumberTanggalKode | null = meta.sumberKode;
+
+    if (
+      !meta.hasExplicitStartKey &&
+      ((oldStatus === "Ibu Nifas" && newStatus === "Ibu Menyusui") ||
+        (oldStatus === "Ibu Menyusui" && newStatus === "Ibu Nifas"))
+    ) {
+      const recentRows = await tx.riwayat_status_medis.findMany({
+        where: { warga_id: id },
+        orderBy: [{ diperbarui_pada: "desc" }, { id: "desc" }],
+        take: 10,
+        select: {
+          status_medis_baru: true,
+          sumber_tanggal_mulai: true,
+          tanggal_mulai_efektif: true,
+        },
+      });
+      // Ambil tanggal bersalin manual terakhir dalam rantai Nifas/Menyusui kontigu
+      // (berhenti bila menemui NULL atau Ibu Hamil agar tidak mengambil persalinan lama).
+      const todayYmdNow = getTodayJakartaYmd();
+      for (const r of recentRows) {
+        const st = normalizeStatusMedisLabel(r.status_medis_baru);
+        if (st === null || st === "Ibu Hamil") break;
+        const tgl = dbDateToYmd(r.tanggal_mulai_efektif);
+        if (
+          tgl &&
+          r.sumber_tanggal_mulai === "MANUAL_TANGGAL_BERSALIN" &&
+          tgl <= todayYmdNow
+        ) {
+          finalStartYmd = tgl;
+          finalSumberKode = "MANUAL_TANGGAL_BERSALIN";
+          finalEstimasiYmd =
+            newStatus === "Ibu Nifas"
+              ? addCalendarDays(tgl, DURASI_NIFAS_HARI)
+              : addCalendarMonths(tgl, MENYUSUI_LANJUTAN_BULAN);
+          break;
+        }
       }
     }
 
@@ -1839,25 +2278,18 @@ export async function updateStatusMedis(
     });
 
     // Tentukan snapshot aktor di server berdasarkan modul sesi
-    let namaAktorSnapshot = options.namaAktorSnapshot?.trim() || "";
-    if (!namaAktorSnapshot) {
-      if (actorModule === "Bidan") {
-        const activeBidan = await tx.bidan.findFirst({
-          orderBy: { id: "asc" },
-          select: { nama_bidan: true },
-        });
-        namaAktorSnapshot = activeBidan?.nama_bidan?.trim() || "Bidan Desa";
-      } else {
-        namaAktorSnapshot = "Petugas Meja Pendaftaran";
-      }
-    }
+    const namaAktorSnapshot = await resolveActorSnapshot();
 
-    // Rekam riwayat perubahan status medis secara atomik
+    // Rekam riwayat perubahan status medis secara atomik beserta metadata periode opsional
     await tx.riwayat_status_medis.create({
       data: {
         warga_id: id,
         status_medis_lama: rawWarga.status_medis,
         status_medis_baru: nextStatusMedisEnum,
+        tanggal_mulai_efektif: ymdToDbDate(finalStartYmd),
+        estimasi_selesai: ymdToDbDate(finalEstimasiYmd),
+        sumber_tanggal_mulai: finalSumberKode,
+        catatan_status: meta.catatanStatus ?? null,
         diubah_oleh_modul: actorModule,
         nama_aktor_snapshot: namaAktorSnapshot,
       },
@@ -1880,6 +2312,7 @@ export async function updateStatusMedis(
     return {
       updated: withDerived(row, undefined, aturanAktif),
       changed: true,
+      metadataOnly: false,
       statusLamaText,
       statusBaruText,
       namaAktorSnapshot,
@@ -1893,10 +2326,12 @@ export async function updateStatusMedis(
     invalidateSasaranCache();
     await recordLogAktivitas({
       kategori_aktivitas: "Data Warga",
-      jenis_ikon_status: "Warning",
+      jenis_ikon_status: txResult.metadataOnly ? "Info" : "Warning",
       nama_aktor_snapshot: txResult.namaAktorSnapshot,
       jabatan_aktor_snapshot: actorModule,
-      deskripsi_aktivitas: `Mengubah Status Medis warga ${txResult.updated.nama} dari ${txResult.statusLamaText} menjadi ${txResult.statusBaruText}`,
+      deskripsi_aktivitas: txResult.metadataOnly
+        ? `Memperbarui periode status medis ${txResult.statusBaruText} warga ${txResult.updated.nama}`
+        : `Mengubah Status Medis warga ${txResult.updated.nama} dari ${txResult.statusLamaText} menjadi ${txResult.statusBaruText}`,
     });
   }
 
@@ -1948,10 +2383,12 @@ export async function updateStatusKeaktifan(
     };
 
     if (targetStatus === "Meninggal") {
+      const tglMeninggal = new Date(validated.tanggal_meninggal!);
+
       // Atomic: isi tanggal_meninggal + reset status_medis → null (§1.19)
       updateData = {
         ...updateData,
-        tanggal_meninggal: new Date(validated.tanggal_meninggal!),
+        tanggal_meninggal: tglMeninggal,
         status_medis: null,
       };
 
@@ -1960,6 +2397,28 @@ export async function updateStatusKeaktifan(
         where: { warga_id: id, is_active: true },
         data: { is_active: false },
       });
+
+      // Catat baris penutup pada riwayat_status_medis bila warga sebelumnya memiliki status medis aktif
+      if (warga.status_medis !== null) {
+        const activeBidan = await tx.bidan.findFirst({
+          orderBy: { id: "asc" },
+          select: { nama_bidan: true },
+        });
+        const namaAktorSnapshot = activeBidan?.nama_bidan?.trim() || "Bidan Desa";
+
+        await tx.riwayat_status_medis.create({
+          data: {
+            warga_id: id,
+            status_medis_lama: warga.status_medis,
+            status_medis_baru: null,
+            diubah_oleh_modul: "Bidan",
+            nama_aktor_snapshot: namaAktorSnapshot,
+            diperbarui_pada: tglMeninggal,
+            sumber_tanggal_mulai: "PENUTUP_MENINGGAL",
+            catatan_status: "Status medis ditutup otomatis karena warga berstatus Meninggal.",
+          },
+        });
+      }
     } else if (targetStatus === "Aktif") {
       // Transition Pindah→Aktif atau Meninggal→Aktif:
       // reset tanggal_meninggal → null (§1.18, §1.19).

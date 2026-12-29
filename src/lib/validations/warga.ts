@@ -19,6 +19,15 @@
 
 import { z } from "zod";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
+import {
+  MAX_HAMIL_LOOKBACK_DAYS,
+  MAX_PERSALINAN_LOOKBACK_DAYS,
+  MIN_STATUS_MEDIS_DATE_YMD,
+  dbDateToYmd,
+  diffCalendarDays,
+  getTodayJakartaYmd,
+  isValidYmdString,
+} from "@/lib/status-medis-periode";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
 
 // ─── Helper: tanggal hari ini pada timezone Asia/Jakarta ─────────────────────
@@ -278,26 +287,63 @@ export type UpdateWargaInput = z.infer<typeof updateWargaSchema>;
  * superRefine diterapkan pada layer backend menggunakan
  * `createStatusMedisRefinement()` di bawah.
  */
+const optionalStatusDateYmdSchema = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+  z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal harus YYYY-MM-DD.")
+    .refine(isValidCalendarDate, {
+      message: "Tanggal harus merupakan tanggal kalender yang valid.",
+    })
+    .nullable()
+    .optional(),
+);
+
+const optionalCatatanStatusSchema = z.preprocess(
+  (val) => {
+    if (typeof val !== "string") return val;
+    const cleaned = val.replace(/[\u0000-\u001F\u007F]/g, " ").trim();
+    return cleaned === "" ? null : cleaned;
+  },
+  z
+    .string()
+    .max(255, "Catatan status maksimal 255 karakter.")
+    .nullable()
+    .optional(),
+);
+
 export const updateStatusMedisSchema = z.object({
   status_medis: z
     .enum(STATUS_MEDIS_VALUES)
     .nullable(),
+  hpht: optionalStatusDateYmdSchema,
+  tanggal_bersalin: optionalStatusDateYmdSchema,
+  tanggal_mulai_efektif: optionalStatusDateYmdSchema,
+  catatan_status: optionalCatatanStatusSchema,
 });
 
 export type UpdateStatusMedisInput = z.infer<typeof updateStatusMedisSchema>;
 
 /**
- * Membuat schema dengan superRefine untuk validasi backend status_medis (§1.17).
+ * Membuat schema dengan superRefine untuk validasi backend status_medis (§1.17)
+ * termasuk validasi lintas field untuk metadata tanggal periode status medis.
  *
  * @param jenisKelaminWarga  Nilai dari master_warga.jenis_kelamin (DB label)
  * @param usiaWarga          Usia terkini warga (dari hitungUsia)
+ * @param aturan             Konfigurasi aturan status usia aktif (opsional)
+ * @param tanggalLahirWarga  Tanggal lahir warga untuk mencegah tanggal mulai < tanggal lahir (opsional)
  */
 export function createStatusMedisRefinedSchema(
   jenisKelaminWarga: string,
   usiaWarga: number,
   aturan?: readonly AturanStatusUsiaItem[] | null,
+  tanggalLahirWarga?: Date | string | null,
 ) {
   const ambang = getAmbangUsia(aturan);
+  const todayYmd = getTodayJakartaYmd();
+  const birthYmd = tanggalLahirWarga ? dbDateToYmd(tanggalLahirWarga) : null;
+
   return updateStatusMedisSchema.superRefine((data, ctx) => {
     if (data.status_medis != null) {
       if (jenisKelaminWarga === "Laki-laki") {
@@ -321,6 +367,102 @@ export function createStatusMedisRefinedSchema(
           message: `Status medis tidak berlaku untuk warga berusia ${ambang.lansiaMinTahun} tahun atau lebih.`,
           path: ["status_medis"],
         });
+      }
+    }
+
+    const validateStartDate = (
+      field: "hpht" | "tanggal_bersalin" | "tanggal_mulai_efektif",
+      value: string,
+      label: string,
+      maxPastDays: number,
+    ) => {
+      if (!isValidYmdString(value)) return;
+      if (value > todayYmd) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${label} tidak boleh berada di masa depan (WIB).`,
+          path: [field],
+        });
+        return;
+      }
+      if (value < MIN_STATUS_MEDIS_DATE_YMD) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${label} tidak valid (minimal tahun 2000).`,
+          path: [field],
+        });
+        return;
+      }
+      if (birthYmd && value < birthYmd) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${label} tidak boleh lebih awal daripada tanggal lahir warga.`,
+          path: [field],
+        });
+        return;
+      }
+      if (diffCalendarDays(value, todayYmd) > maxPastDays) {
+        const maxYearsLabel = maxPastDays === MAX_HAMIL_LOOKBACK_DAYS ? "2 tahun" : "5 tahun";
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${label} terlalu lampau (maksimal ${maxYearsLabel} sebelum hari ini).`,
+          path: [field],
+        });
+      }
+    };
+
+    if (data.hpht != null) {
+      if (data.status_medis !== "Ibu Hamil") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "HPHT hanya berlaku untuk status Ibu Hamil.",
+          path: ["hpht"],
+        });
+      } else {
+        validateStartDate("hpht", data.hpht, "HPHT", MAX_HAMIL_LOOKBACK_DAYS);
+      }
+    }
+
+    if (data.tanggal_bersalin != null) {
+      if (
+        data.status_medis !== "Ibu Nifas" &&
+        data.status_medis !== "Ibu Menyusui"
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Tanggal bersalin hanya berlaku untuk status Ibu Nifas atau Ibu Menyusui.",
+          path: ["tanggal_bersalin"],
+        });
+      } else {
+        validateStartDate(
+          "tanggal_bersalin",
+          data.tanggal_bersalin,
+          "Tanggal bersalin",
+          MAX_PERSALINAN_LOOKBACK_DAYS,
+        );
+      }
+    }
+
+    if (data.tanggal_mulai_efektif != null) {
+      if (data.status_medis === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Tanggal mulai tidak berlaku untuk status None (Status Usia).",
+          path: ["tanggal_mulai_efektif"],
+        });
+      } else {
+        const maxDays =
+          data.status_medis === "Ibu Hamil"
+            ? MAX_HAMIL_LOOKBACK_DAYS
+            : MAX_PERSALINAN_LOOKBACK_DAYS;
+        validateStartDate(
+          "tanggal_mulai_efektif",
+          data.tanggal_mulai_efektif,
+          "Tanggal mulai status",
+          maxDays,
+        );
       }
     }
   });

@@ -296,14 +296,19 @@ model profil_riwayat_skrining_warga {
 //
 // Tabel riwayat perubahan status medis per warga (non-destructive additive table).
 // Hanya merekam perubahan sejak fitur submenu Status Medis diaktifkan.
+// Kolom periode/tanggal/catatan bersifat opsional (nullable) & informatif.
 model riwayat_status_medis {
-  id                  Int           @id @default(autoincrement())
-  warga_id            Int
-  status_medis_lama   status_medis?
-  status_medis_baru   status_medis?
-  diubah_oleh_modul   String        @db.VarChar(50)
-  nama_aktor_snapshot String        @db.VarChar(100)
-  diperbarui_pada     DateTime      @default(now())
+  id                    Int           @id @default(autoincrement())
+  warga_id              Int
+  status_medis_lama     status_medis?
+  status_medis_baru     status_medis?
+  tanggal_mulai_efektif DateTime?     @db.Date
+  estimasi_selesai      DateTime?     @db.Date
+  sumber_tanggal_mulai  String?       @db.VarChar(30)
+  catatan_status        String?       @db.VarChar(255)
+  diubah_oleh_modul     String        @db.VarChar(50)
+  nama_aktor_snapshot   String        @db.VarChar(100)
+  diperbarui_pada       DateTime      @default(now())
 
   master_warga master_warga @relation(fields: [warga_id], references: [id], onDelete: Cascade)
 
@@ -607,6 +612,8 @@ model siklus_reproduksi {
   is_active                 Boolean   @default(true)
   tanggal_kunjungan_pertama DateTime? @db.Date
   usia_kehamilan_awal       Int?      @db.SmallInt
+  hpht                      DateTime? @db.Date
+  hpl_estimasi              DateTime? @db.Date
   created_at                DateTime  @default(now())
 
   master_warga   master_warga     @relation(fields: [warga_id], references: [id])

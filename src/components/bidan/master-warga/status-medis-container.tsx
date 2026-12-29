@@ -832,18 +832,46 @@ export function StatusMedisContainer({
                       </div>
 
                       {/* Sasaran / Status Medis */}
-                      <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                        <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
-                          Status Medis
-                        </span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full border px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[10.5px] font-semibold leading-tight truncate max-w-[125px] sm:max-w-[140px]",
-                            getStatusMedisPillClass(warga.status_medis),
-                          )}
-                        >
-                          {warga.status_medis ?? warga.sasaran_individu}
-                        </span>
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+                          <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                            Status Medis
+                          </span>
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full border px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[10.5px] font-semibold leading-tight truncate max-w-[125px] sm:max-w-[140px]",
+                              getStatusMedisPillClass(warga.status_medis),
+                            )}
+                          >
+                            {warga.status_medis ?? warga.sasaran_individu}
+                          </span>
+                        </div>
+                        {warga.status_medis !== null && warga.periode_status && (
+                          <div className="flex items-center justify-end gap-1 flex-wrap min-w-0">
+                            {warga.periode_status.is_nonaktif ? (
+                              <span
+                                title={warga.periode_status.label_nonaktif ?? undefined}
+                                className="text-[10px] sm:text-[10.5px] font-medium text-amber-700 leading-tight truncate max-w-full text-right"
+                              >
+                                {warga.periode_status.label_nonaktif}
+                              </span>
+                            ) : (
+                              <>
+                                <span
+                                  title={warga.periode_status.ringkasan_card}
+                                  className="text-[10px] sm:text-[10.5px] text-gray-500 leading-tight truncate max-w-full text-right"
+                                >
+                                  {warga.periode_status.ringkasan_card}
+                                </span>
+                                {warga.periode_status.perlu_tinjau && (
+                                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-amber-700 whitespace-nowrap shrink-0">
+                                    Perlu tinjau
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Status Keaktifan */}

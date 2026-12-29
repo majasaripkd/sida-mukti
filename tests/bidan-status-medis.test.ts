@@ -38,8 +38,22 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     listStatusMedisWargaPaginated,
     getRiwayatStatusMedisByWargaId,
     updateStatusMedis,
+    updateStatusKeaktifan,
     resolveStatusMedisDisabledReason,
   } = await import("../src/server/warga");
+  const {
+    addCalendarDays,
+    addCalendarMonths,
+    dbDateToYmd,
+    enrichRiwayatStatusMedisEpisodes,
+    getTodayJakartaYmd,
+    hitungPeriodeStatusAktif,
+    timestampToJakartaYmd,
+  } = await import("../src/lib/status-medis-periode");
+  const {
+    createStatusMedisRefinedSchema,
+    updateStatusMedisSchema,
+  } = await import("../src/lib/validations/warga");
   const { getOperationalDate } = await import("../src/server/queue");
 
   const runToken = String(Date.now()).slice(-8);
@@ -680,6 +694,523 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     assert.ok(pendaftaranContainer.includes("/api/meja-pendaftaran/warga?id="));
   });
 
+  await t.test("5b. Unit test helper periode WIB, prioritas sumber, estimasi, dan validasi Zod lintas field", () => {
+    // 1. Batas kalender WIB vs UTC (2026-12-28 20:00 UTC = 2026-12-29 03:00 WIB)
+    assert.equal(timestampToJakartaYmd("2026-12-28T20:00:00.000Z"), "2026-12-29");
+    assert.equal(dbDateToYmd(new Date("2026-12-28T00:00:00.000Z")), "2026-12-28");
+
+    // 2. Normalisasi akhir bulan & tahun kabisat
+    assert.equal(addCalendarMonths("2026-08-31", 6), "2027-02-28");
+    assert.equal(addCalendarMonths("2027-08-31", 6), "2028-02-29");
+
+    const refToday = "2026-12-29";
+
+    // 3. Ibu Hamil normal (HPHT) & post-term (> 40 mgg tanpa angka negatif)
+    const hamilNormal = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Hamil",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { hpht: "2026-07-14", created_at: "2026-08-01T00:00:00.000Z" },
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.ok(hamilNormal);
+    assert.equal(hamilNormal.sumber_kategori, "KLINIS_MANUAL");
+    assert.equal(hamilNormal.sumber_kode, "MANUAL_HPHT");
+    assert.equal(hamilNormal.durasi_hari, 168); // 24 mgg tepat
+    assert.equal(hamilNormal.trimester, "TM II");
+    assert.equal(hamilNormal.estimasi_selesai, addCalendarDays("2026-07-14", 280));
+    assert.equal(hamilNormal.perlu_tinjau, false);
+    assert.equal(hamilNormal.ringkasan_card, "24 mgg • Est. Apr 2027");
+
+    // Estimasi dari skrining K2 (tanggal_kunjungan_pertama + usia_kehamilan_awal) -> prefix ±
+    const hamilEstK2 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Hamil",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: {
+        tanggal_kunjungan_pertama: "2026-12-01",
+        usia_kehamilan_awal: 20,
+        created_at: "2026-12-01T00:00:00.000Z",
+      },
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.ok(hamilEstK2);
+    assert.equal(hamilEstK2.is_estimasi_klinis, true);
+    assert.equal(hamilEstK2.sumber_kode, "DATA_KLINIS_K2");
+    assert.ok(hamilEstK2.ringkasan_card.startsWith("±24 mgg"));
+
+    // Post-term 41 minggu tepat (287 hari) -> format positif + Perlu tinjau
+    const hamilPostTerm = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Hamil",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { hpht: addCalendarDays(refToday, -287), created_at: "2026-04-01T00:00:00.000Z" },
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.ok(hamilPostTerm);
+    assert.equal(hamilPostTerm.perlu_tinjau, true);
+    assert.equal(hamilPostTerm.ringkasan_card, "41 mgg (melewati HPL)");
+    assert.ok(!hamilPostTerm.ringkasan_card.includes("-"));
+    assert.ok(!hamilPostTerm.sisa_atau_lewat_label?.includes("-"));
+
+    // 4. Ibu Nifas: hari ke-18 normal, tepat 42 normal, 43 perlu tinjau
+    const nifas18 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Nifas",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-12-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 1,
+          warga_id: 1,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Nifas",
+          tanggal_mulai_efektif: addCalendarDays(refToday, -18),
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-12-11T05:00:00.000Z",
+        },
+      ],
+      todayYmd: refToday,
+    });
+    assert.equal(nifas18?.perlu_tinjau, false);
+    assert.ok(nifas18?.ringkasan_card.startsWith("Hari ke-18"));
+
+    const nifas42 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Nifas",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-10-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 1,
+          warga_id: 1,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Nifas",
+          tanggal_mulai_efektif: addCalendarDays(refToday, -42),
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-11-18T05:00:00.000Z",
+        },
+      ],
+      todayYmd: refToday,
+    });
+    assert.equal(nifas42?.perlu_tinjau, false);
+
+    const nifas45 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Nifas",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-10-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 1,
+          warga_id: 1,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Nifas",
+          tanggal_mulai_efektif: addCalendarDays(refToday, -45),
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-11-15T05:00:00.000Z",
+        },
+      ],
+      todayYmd: refToday,
+    });
+    assert.equal(nifas45?.perlu_tinjau, true);
+    assert.equal(nifas45?.ringkasan_card, "Hari ke-45 • Lewat 3 hr");
+
+    // 5. Ibu Menyusui: ASI Eksklusif (< 6 bln), Lanjutan (6-24 bln), > 24 bln Perlu tinjau
+    const menyusui4 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Menyusui",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-08-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 1,
+          warga_id: 1,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Menyusui",
+          tanggal_mulai_efektif: "2026-08-15",
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-08-15T05:00:00.000Z",
+        },
+      ],
+      todayYmd: refToday,
+    });
+    assert.equal(menyusui4?.fase_menyusui, "ASI Eksklusif");
+    assert.equal(menyusui4?.perlu_tinjau, false);
+    assert.equal(menyusui4?.ringkasan_card, "4 bln • ASI Eks. s.d. Feb 2027");
+
+    const menyusui26 = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Menyusui",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2024-09-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 1,
+          warga_id: 1,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Menyusui",
+          tanggal_mulai_efektif: "2024-10-01",
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2024-10-01T05:00:00.000Z",
+        },
+      ],
+      todayYmd: refToday,
+    });
+    assert.equal(menyusui26?.fase_menyusui, "Melewati 24 bulan");
+    assert.equal(menyusui26?.perlu_tinjau, true);
+
+    // 6. Fallback administratif vs belum tercatat vs tidak menganggap siklus_reproduksi.created_at sebagai mulai Nifas
+    const nifasAdminFallback = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Nifas",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-03-01T00:00:00.000Z" },
+      riwayatRowsDesc: [
+        {
+          id: 2,
+          warga_id: 1,
+          status_medis_lama: "Ibu Hamil",
+          status_medis_baru: "Ibu Nifas",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-12-12T03:00:00.000Z",
+        },
+      ],
+      profilDataAwalNifasMenyusui: { tanggal_bersalin: "2024-05-01" }, // stale dari anak sebelumnya!
+      todayYmd: refToday,
+    });
+    assert.equal(nifasAdminFallback?.sumber_kategori, "ADMINISTRATIF");
+    assert.equal(nifasAdminFallback?.tanggal_mulai, "2026-12-12");
+    assert.equal(nifasAdminFallback?.ringkasan_card, "Tercatat sejak 12 Des 2026");
+    assert.equal(nifasAdminFallback?.tanggal_bersalin_prefill, null);
+    assert.equal(nifasAdminFallback?.perlu_tinjau, false);
+
+    const legacyTanpaRiwayat = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Hamil",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: false,
+      activeCycle: { created_at: "2026-09-01T00:00:00.000Z" },
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.equal(legacyTanpaRiwayat?.sumber_kategori, "BELUM_TERCATAT");
+    assert.equal(legacyTanpaRiwayat?.ringkasan_card, "Tanggal mulai belum tercatat");
+
+    // 7. Non-aktif Pindah & Lansia
+    const pindahSummary = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Hamil",
+      statusKeaktifanWarga: "Pindah",
+      isLansia: false,
+      activeCycle: { hpht: "2026-01-01", created_at: "2026-01-15T00:00:00.000Z" },
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.equal(pindahSummary?.is_nonaktif, true);
+    assert.equal(pindahSummary?.label_nonaktif, "Non-aktif • Pindah");
+    assert.equal(pindahSummary?.perlu_tinjau, false);
+
+    const lansiaSummary = hitungPeriodeStatusAktif({
+      statusMedis: "Ibu Menyusui",
+      statusKeaktifanWarga: "Aktif",
+      isLansia: true,
+      activeCycle: null,
+      riwayatRowsDesc: [],
+      todayYmd: refToday,
+    });
+    assert.equal(lansiaSummary?.is_nonaktif, true);
+    assert.equal(lansiaSummary?.label_nonaktif, "Non-aktif • Usia Lansia");
+    assert.equal(lansiaSummary?.perlu_tinjau, false);
+
+    // 8. Enrich riwayat: Ibu Nifas -> Ibu Menyusui tidak 0 hari walau membawa tanggal_bersalin sama,
+    //    dan data meninggal lama tanpa baris penutup terkunci di tanggal_meninggal.
+    const enrichedChain = enrichRiwayatStatusMedisEpisodes({
+      rowsDesc: [
+        {
+          id: 2,
+          warga_id: 99,
+          status_medis_lama: "Ibu Nifas",
+          status_medis_baru: "Ibu Menyusui",
+          tanggal_mulai_efektif: "2026-11-01",
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-12-13T05:00:00.000Z",
+        },
+        {
+          id: 1,
+          warga_id: 99,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Nifas",
+          tanggal_mulai_efektif: "2026-11-01",
+          sumber_tanggal_mulai: "MANUAL_TANGGAL_BERSALIN",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-11-02T05:00:00.000Z",
+        },
+      ],
+      statusKeaktifanWarga: "Aktif",
+      todayYmd: refToday,
+    });
+    assert.equal(enrichedChain[1]?.durasi_hari, 42);
+    assert.equal(enrichedChain[1]?.durasi_label, "Berlangsung 42 hr");
+    assert.equal(enrichedChain[0]?.masih_berlangsung, true);
+
+    const enrichedLegacyDeceased = enrichRiwayatStatusMedisEpisodes({
+      rowsDesc: [
+        {
+          id: 1,
+          warga_id: 100,
+          status_medis_lama: null,
+          status_medis_baru: "Ibu Hamil",
+          tanggal_mulai_efektif: "2026-06-01",
+          sumber_tanggal_mulai: "MANUAL_HPHT",
+          diubah_oleh_modul: "Bidan",
+          nama_aktor_snapshot: "Bidan",
+          diperbarui_pada: "2026-07-01T05:00:00.000Z",
+        },
+      ],
+      statusKeaktifanWarga: "Meninggal",
+      tanggalMeninggal: "2026-09-09T05:00:00.000Z",
+      todayYmd: refToday,
+    });
+    assert.equal(enrichedLegacyDeceased[0]?.masih_berlangsung, false);
+    assert.equal(enrichedLegacyDeceased[0]?.berakhir_pada, "2026-09-09");
+    assert.equal(enrichedLegacyDeceased[0]?.durasi_hari, 100);
+
+    // 9. Validasi Zod: kompatibel ke belakang + lintas field
+    assert.equal(updateStatusMedisSchema.safeParse({ status_medis: "Ibu Hamil" }).success, true);
+    assert.equal(updateStatusMedisSchema.safeParse({ status_medis: null }).success, true);
+
+    const parsedCatatan = updateStatusMedisSchema.parse({
+      status_medis: "Ibu Hamil",
+      catatan_status: "  Kontrol\u0000rutin  ",
+    });
+    assert.equal(parsedCatatan.catatan_status, "Kontrol rutin");
+
+    const refined = createStatusMedisRefinedSchema(
+      "Perempuan",
+      28,
+      null,
+      new Date("1998-01-15T00:00:00.000Z"),
+    );
+    const todayWib = getTodayJakartaYmd();
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Hamil", hpht: addCalendarDays(todayWib, 1) }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Hamil", hpht: "2026-02-30" }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Hamil", hpht: "1999-05-01" }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Hamil", hpht: addCalendarDays(todayWib, -800) }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Nifas", hpht: addCalendarDays(todayWib, -10) }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Hamil", tanggal_bersalin: addCalendarDays(todayWib, -10) }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: null, tanggal_mulai_efektif: addCalendarDays(todayWib, -10) }).success,
+      false,
+    );
+    assert.equal(
+      refined.safeParse({ status_medis: "Ibu Nifas", tanggal_bersalin: addCalendarDays(todayWib, -1900) }).success,
+      false,
+    );
+  });
+
+  await t.test("5c. Integrasi DB: kolom migrasi baru, edit periode tanpa transisi duplikat, profil valid/stale, non-aktif, dan penutup Meninggal", async () => {
+    // 1. Verifikasi seluruh kolom aditif baru sudah ada dan nullable
+    const newColumns = await prisma.$queryRaw<
+      Array<{ table_name: string; column_name: string; is_nullable: string }>
+    >`
+      SELECT table_name, column_name, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND (
+          (table_name = 'riwayat_status_medis' AND column_name IN ('tanggal_mulai_efektif', 'estimasi_selesai', 'sumber_tanggal_mulai', 'catatan_status'))
+          OR (table_name = 'siklus_reproduksi' AND column_name IN ('hpht', 'hpl_estimasi'))
+        )
+      ORDER BY table_name, column_name
+    `;
+    assert.equal(newColumns.length, 6, "Seluruh 6 kolom baru wajib tersedia di sida_mukti_test");
+    for (const col of newColumns) {
+      assert.equal(col.is_nullable, "YES", `Kolom ${col.table_name}.${col.column_name} wajib nullable`);
+    }
+
+    const todayWib = getTodayJakartaYmd();
+    const createExtraWarga = async (
+      suffix: string,
+      nama: string,
+      age: number,
+      status: status_keaktifan_warga = status_keaktifan_warga.AKTIF,
+    ) => {
+      const row = await prisma.master_warga.create({
+        data: {
+          nik: `3398${runToken}${suffix}`.slice(0, 16),
+          nama: `${testPrefix} ${nama}`,
+          jenis_kelamin: jenis_kelamin.PEREMPUAN,
+          tanggal_lahir: makeYearsAgoDate(age),
+          no_kk: testNoKk,
+          status_keluarga: status_keluarga.ISTRI,
+          status_pernikahan: status_pernikahan.KAWIN,
+          rt_rw: "01/01",
+          domisili: domisili.WARGA_ASLI,
+          status_keaktifan_warga: status,
+        },
+      });
+      createdWargaIds.push(row.id);
+      return row.id;
+    };
+
+    // 2. Warga baru: simpan HPHT + edit periode di status aktif yang sama tanpa membuat baris transisi ganda
+    const wargaPeriodeId = await createExtraWarga("0101", "Intan Periode", 27);
+    const hpht1 = addCalendarDays(todayWib, -140); // 20 minggu lalu
+    const hpht2 = addCalendarDays(todayWib, -168); // koreksi 24 minggu lalu
+
+    await updateStatusMedis(
+      wargaPeriodeId,
+      { status_medis: "Ibu Hamil", hpht: hpht1, catatan_status: "Kunjungan awal" },
+      { actorModule: "Bidan" },
+    );
+
+    const cycleAfterHamil = await prisma.siklus_reproduksi.findFirst({
+      where: { warga_id: wargaPeriodeId, is_active: true },
+    });
+    assert.equal(dbDateToYmd(cycleAfterHamil?.hpht), hpht1);
+    assert.equal(dbDateToYmd(cycleAfterHamil?.hpl_estimasi), addCalendarDays(hpht1, 280));
+
+    // Koreksi HPHT pada status aktif yang sama -> TIDAK boleh menambah baris riwayat kedua
+    await updateStatusMedis(
+      wargaPeriodeId,
+      { status_medis: "Ibu Hamil", hpht: hpht2, catatan_status: "Koreksi HPHT" },
+      { actorModule: "Bidan" },
+    );
+
+    const riwayatSetelahKoreksi = await getRiwayatStatusMedisByWargaId(wargaPeriodeId);
+    assert.equal(riwayatSetelahKoreksi.length, 1, "Koreksi periode pada status yang sama dilarang membuat baris transisi duplikat");
+    assert.equal(riwayatSetelahKoreksi[0]?.tanggal_mulai_efektif, hpht2);
+    assert.equal(riwayatSetelahKoreksi[0]?.catatan_status, "Koreksi HPHT");
+
+    const listPeriode = await listStatusMedisWargaPaginated({ query: `${testPrefix} Intan`, limit: 10 });
+    assert.equal(listPeriode.warga[0]?.periode_status?.sumber_kode, "MANUAL_HPHT");
+    assert.equal(listPeriode.warga[0]?.periode_status?.durasi_hari, 168);
+
+    // Transisi Ibu Hamil -> Ibu Nifas (tanggal bersalin hari ini) -> Ibu Menyusui (mewarisi otomatis)
+    const tglBersalin = addCalendarDays(todayWib, -5);
+    await updateStatusMedis(
+      wargaPeriodeId,
+      { status_medis: "Ibu Nifas", tanggal_bersalin: tglBersalin },
+      { actorModule: "Bidan" },
+    );
+    await updateStatusMedis(
+      wargaPeriodeId,
+      { status_medis: "Ibu Menyusui" },
+      { actorModule: "Bidan" },
+    );
+
+    const listMenyusui = await listStatusMedisWargaPaginated({ query: `${testPrefix} Intan`, limit: 10 });
+    assert.equal(listMenyusui.warga[0]?.periode_status?.tanggal_mulai, tglBersalin);
+    assert.equal(listMenyusui.warga[0]?.periode_status?.sumber_kode, "MANUAL_TANGGAL_BERSALIN");
+
+    // 3. Transisi updateStatusKeaktifan -> Meninggal wajib mencatat baris penutup riwayat_status_medis
+    const tglMeninggalIso = new Date().toISOString();
+    await updateStatusKeaktifan(wargaPeriodeId, {
+      status_keaktifan_warga: "Meninggal",
+      tanggal_meninggal: tglMeninggalIso,
+    });
+    const riwayatMeninggal = await getRiwayatStatusMedisByWargaId(wargaPeriodeId);
+    assert.equal(riwayatMeninggal[0]?.status_medis_lama, "Ibu Menyusui");
+    assert.equal(riwayatMeninggal[0]?.status_medis_baru, null);
+    assert.equal(riwayatMeninggal[0]?.sumber_tanggal_mulai, "PENUTUP_MENINGGAL");
+    assert.equal(riwayatMeninggal[1]?.masih_berlangsung, false);
+
+    // 4. Warga lama tanpa riwayat + Pindah + Lansia dengan status_medis tersimpan
+    const wargaLegacyId = await createExtraWarga("0102", "Jeni Legacy", 29);
+    await prisma.master_warga.update({
+      where: { id: wargaLegacyId },
+      data: { status_medis: "IBU_HAMIL" },
+    });
+    const listLegacy = await listStatusMedisWargaPaginated({ query: `${testPrefix} Jeni`, limit: 10 });
+    assert.equal(listLegacy.warga[0]?.periode_status?.ringkasan_card, "Tanggal mulai belum tercatat");
+
+    // Lengkapi HPHT untuk warga lama tanpa wajib ganti status
+    await updateStatusMedis(
+      wargaLegacyId,
+      { status_medis: "Ibu Hamil", hpht: hpht1 },
+      { actorModule: "Bidan" },
+    );
+    const listLegacyUpdated = await listStatusMedisWargaPaginated({ query: `${testPrefix} Jeni`, limit: 10 });
+    assert.equal(listLegacyUpdated.warga[0]?.periode_status?.sumber_kode, "MANUAL_HPHT");
+    const riwayatLegacy = await getRiwayatStatusMedisByWargaId(wargaLegacyId);
+    assert.equal(riwayatLegacy.length, 1);
+    assert.equal(riwayatLegacy[0]?.status_medis_lama, null);
+    assert.equal(riwayatLegacy[0]?.status_medis_baru, "Ibu Hamil");
+
+    // Stale vs valid profil_riwayat_skrining_warga.data_awal_ibu_nifas_menyusui
+    const wargaStaleProfilId = await createExtraWarga("0103", "Kiki Stale", 31);
+    await prisma.master_warga.update({
+      where: { id: wargaStaleProfilId },
+      data: { status_medis: "IBU_NIFAS" },
+    });
+    await prisma.siklus_reproduksi.create({
+      data: { warga_id: wargaStaleProfilId, is_active: true },
+    });
+    await prisma.profil_riwayat_skrining_warga.create({
+      data: {
+        warga_id: wargaStaleProfilId,
+        data_awal_ibu_nifas_menyusui: { tanggal_bersalin: "2024-01-10" }, // lebih lama dari cycle.created_at!
+      },
+    });
+    const listStale = await listStatusMedisWargaPaginated({ query: `${testPrefix} Kiki`, limit: 10 });
+    assert.equal(listStale.warga[0]?.periode_status?.sumber_kategori, "BELUM_TERCATAT");
+    assert.equal(listStale.warga[0]?.periode_status?.tanggal_bersalin_prefill, null);
+
+    // Valid tanggal_bersalin (>= activeCycle.created_at) harus otomatis terpakai
+    await prisma.profil_riwayat_skrining_warga.update({
+      where: { warga_id: wargaStaleProfilId },
+      data: { data_awal_ibu_nifas_menyusui: { tanggal_bersalin: todayWib } },
+    });
+    const listValidProfil = await listStatusMedisWargaPaginated({ query: `${testPrefix} Kiki`, limit: 10 });
+    assert.equal(listValidProfil.warga[0]?.periode_status?.sumber_kode, "DATA_KLINIS_K2");
+    assert.equal(listValidProfil.warga[0]?.periode_status?.tanggal_bersalin_prefill, todayWib);
+
+    // Non-aktif Pindah & Lansia dengan status_medis tersimpan di DB
+    const wargaPindahAktifSmId = await createExtraWarga("0104", "Lila Pindah", 26, status_keaktifan_warga.PINDAH);
+    const wargaLansiaAktifSmId = await createExtraWarga("0105", "Mina Lansia", 63, status_keaktifan_warga.AKTIF);
+    await prisma.master_warga.updateMany({
+      where: { id: { in: [wargaPindahAktifSmId, wargaLansiaAktifSmId] } },
+      data: { status_medis: "IBU_HAMIL" },
+    });
+    const listNonaktif = await listStatusMedisWargaPaginated({ query: testPrefix, limit: 50 });
+    const nonaktifMap = new Map(listNonaktif.warga.map((w) => [w.id, w]));
+    assert.equal(nonaktifMap.get(wargaPindahAktifSmId)?.periode_status?.label_nonaktif, "Non-aktif • Pindah");
+    assert.equal(nonaktifMap.get(wargaLansiaAktifSmId)?.periode_status?.label_nonaktif, "Non-aktif • Usia Lansia");
+  });
+
   await t.test("6. Cleanup seluruh data uji di sida_mukti_test", async () => {
     if (createdAntreanIds.length > 0) {
       await prisma.antrean.deleteMany({ where: { id: { in: createdAntreanIds } } });
@@ -690,6 +1221,9 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
       });
     }
     if (createdWargaIds.length > 0) {
+      await prisma.profil_riwayat_skrining_warga.deleteMany({
+        where: { warga_id: { in: createdWargaIds } },
+      });
       await prisma.riwayat_status_medis.deleteMany({
         where: { warga_id: { in: createdWargaIds } },
       });

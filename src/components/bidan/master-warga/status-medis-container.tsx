@@ -9,6 +9,7 @@ import {
   Home,
   MapPin,
   PencilLine,
+  Search,
   Target,
   UserX,
 } from "lucide-react";
@@ -454,27 +455,27 @@ export function StatusMedisContainer({
         {/* ── Area Pencarian & Filter (selaras dengan Data Warga) ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.controls)}
-          className="op-reveal flex flex-col space-y-4 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm transition-[box-shadow,border-color] duration-300 ease-in-out"
+          className="op-reveal flex flex-col space-y-4 lg:grid lg:grid-cols-12 lg:gap-x-2.5 lg:gap-y-3 lg:space-y-0 lg:items-end rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm transition-[box-shadow,border-color] duration-300 ease-in-out"
         >
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="w-full sm:max-w-md min-w-0">
-              <SearchInput
-                id="status-medis-search-input"
-                onDebouncedChange={setSearchQuery}
-                placeholder="Cari nama atau NIK warga perempuan"
-                className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
-              />
-            </div>
-
-            <div className="inline-flex items-center gap-1.5 rounded-xl bg-pink-50/70 border border-pink-100 px-3 py-1.5 text-[11px] font-medium text-pink-700 self-start sm:self-center shrink-0">
-              <HeartPulse className="h-3.5 w-3.5 shrink-0" />
-              <span>Khusus Warga Perempuan</span>
-            </div>
+          <div className="w-full min-w-0 flex flex-col lg:space-y-1 lg:col-span-6 lg:order-1">
+            <label
+              htmlFor="status-medis-search-input"
+              className="hidden lg:flex text-xs font-medium text-gray-500 items-center justify-center gap-1.5 text-center w-full"
+            >
+              <Search className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <span>Pencarian</span>
+            </label>
+            <SearchInput
+              id="status-medis-search-input"
+              onDebouncedChange={setSearchQuery}
+              placeholder="Cari nama atau NIK warga perempuan"
+              className="h-9 text-xs md:text-xs placeholder:text-xs w-full"
+            />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-gray-100">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 border-t border-gray-100 lg:contents">
             {/* 1. Domisili */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="flex flex-col space-y-1 min-w-0 lg:col-span-3 lg:order-4">
               <label
                 htmlFor="status-medis-dropdown-domisili"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
@@ -516,7 +517,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 2. Wilayah RW */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="flex flex-col space-y-1 min-w-0 lg:col-span-3 lg:order-5">
               <label
                 htmlFor="status-medis-dropdown-rw"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
@@ -557,7 +558,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 3. Wilayah RT (Berjenjang mengikuti Wilayah RW) */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="flex flex-col space-y-1 min-w-0 lg:col-span-3 lg:order-6">
               <label
                 htmlFor="status-medis-dropdown-rt"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
@@ -598,7 +599,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 3. Sasaran (Semua Sasaran, Ibu Hamil, Ibu Nifas, Ibu Menyusui) */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="flex flex-col space-y-1 min-w-0 lg:col-span-3 lg:order-7">
               <label
                 htmlFor="status-medis-dropdown-sasaran"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
@@ -639,7 +640,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 4. Status Keaktifan (default: Semua Status) */}
-            <div className="flex flex-col space-y-1 min-w-0 col-span-2 sm:col-span-1">
+            <div className="flex flex-col space-y-1 min-w-0 col-span-2 sm:col-span-1 lg:col-span-3 lg:order-2">
               <label
                 htmlFor="status-medis-dropdown-keaktifan"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
@@ -681,7 +682,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 5. Sorting */}
-            <div className="flex flex-col space-y-1 min-w-0 col-span-2 sm:col-span-1">
+            <div className="flex flex-col space-y-1 min-w-0 col-span-2 sm:col-span-1 lg:col-span-3 lg:order-3">
               <label
                 htmlFor="status-medis-dropdown-sorting"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"

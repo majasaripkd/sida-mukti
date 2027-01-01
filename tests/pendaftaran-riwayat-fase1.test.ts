@@ -15,7 +15,6 @@ import {
   jenis_kelamin,
   status_keluarga,
   status_pernikahan,
-  kategori_pelayanan_skrining,
 } from "@prisma/client";
 
 /**
@@ -51,7 +50,6 @@ test("Meja Pendaftaran — Menu Riwayat Pendaftaran (Fase 1) Test Suite", async 
     getRegistrationArchiveQueues,
     allocateQueueReceipt,
     confirmQueueReceipt,
-    getOperationalDate,
   } = await import("../src/server/queue");
   const { RIWAYAT_PENDAFTARAN_TABS } = await import(
     "../src/components/pendaftaran/riwayat-pendaftaran-container"
@@ -82,24 +80,24 @@ test("Meja Pendaftaran — Menu Riwayat Pendaftaran (Fase 1) Test Suite", async 
   });
 
   await t.test(
-    "§1.1 & _Global/01.md §15.4: Struktur Navigasi Tabbed Interface memiliki tepat 3 Tab Canonical",
+    "Struktur Navigasi Tabbed Interface memiliki tepat 2 Tab Canonical (Data Pendaftaran & Antrean Dilewati)",
     async () => {
       assert.equal(
         RIWAYAT_PENDAFTARAN_TABS.length,
-        3,
-        "Wajib terdiri atas tepat 3 tab",
+        2,
+        "Wajib terdiri atas tepat 2 tab setelah penggabungan",
       );
 
       assert.deepEqual(
         RIWAYAT_PENDAFTARAN_TABS.map((t) => t.id),
-        ["antrean-hari-ini", "antrean-dilewati", "arsip-pendaftaran"],
-        "ID Tab canonical wajib: antrean-hari-ini, antrean-dilewati, arsip-pendaftaran",
+        ["data-pendaftaran", "antrean-dilewati"],
+        "ID Tab canonical wajib: data-pendaftaran, antrean-dilewati",
       );
 
       assert.deepEqual(
         RIWAYAT_PENDAFTARAN_TABS.map((t) => t.label),
-        ["Antrean Hari Ini", "Antrean Dilewati", "Arsip Pendaftaran"],
-        "Label Tab canonical wajib: Antrean Hari Ini, Antrean Dilewati, Arsip Pendaftaran",
+        ["Data Pendaftaran", "Antrean Dilewati"],
+        "Label Tab canonical wajib: Data Pendaftaran, Antrean Dilewati",
       );
     },
   );
@@ -166,6 +164,7 @@ test("Meja Pendaftaran — Menu Riwayat Pendaftaran (Fase 1) Test Suite", async 
 
       const archiveList = await getRegistrationArchiveQueues({
         search: "B-099",
+        periode: "SEMUA",
       });
 
       assert.ok(archiveList.length > 0, "Data arsip historis harus dapat ditemukan");

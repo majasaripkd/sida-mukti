@@ -1,20 +1,11 @@
-import { RiwayatPendaftaranContainer } from "@/components/pendaftaran/riwayat-pendaftaran-container";
-import { MenuPage } from "@/components/menu-page";
-import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function ArsipPendaftaranPage() {
-  const initialAturanStatusUsia = await getAturanStatusUsiaAktif();
-
-  return (
-    <MenuPage title="Arsip Pendaftaran">
-      <RiwayatPendaftaranContainer
-        activeTab="arsip-pendaftaran"
-        hideTabBar
-        initialAturanStatusUsia={initialAturanStatusUsia}
-      />
-    </MenuPage>
-  );
+/**
+ * Redirect aman dari rute lama Arsip Pendaftaran ke Data Pendaftaran dengan filter periode MTD.
+ */
+export default function ArsipPendaftaranRedirectPage() {
+  redirect("/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran?periode=MTD");
 }

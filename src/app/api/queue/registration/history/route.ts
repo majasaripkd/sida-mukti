@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { getRegistrationQueues, getRegistrationArchiveQueues } from "@/server/queue";
+import {
+  getRegistrationQueues,
+  getRegistrationArchiveQueues,
+  type PendaftaranPeriodeFilter,
+} from "@/server/queue";
 import {
   normalizeRtFilterValue,
   normalizeRwFilterValue,
@@ -28,9 +32,11 @@ const ALLOWED_SASARAN_MAP = new Map<string, string>([
 const ALLOWED_ARCHIVE_SORT = new Set(["terbaru", "terlama", "nomor", "nama-az"]);
 
 function parseIsoDateParam(raw: string | null): Date | undefined {
-  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return undefined;
-  const parsed = new Date(`${raw.trim()}T00:00:00.000Z`);
+  const trimmed = raw?.trim() ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return undefined;
+  const parsed = new Date(`${trimmed}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return undefined;
+  if (!parsed.toISOString().startsWith(trimmed)) return undefined;
   return parsed;
 }
 
@@ -38,11 +44,32 @@ function whitelistArchiveStatus(
   raw: string | undefined,
 ): status_antrean | "ALL" | undefined {
   const normalized = raw?.trim().toUpperCase() ?? "";
-  if (normalized === "SELESAI" || normalized === "DILEWATI") {
+  if (
+    normalized === "MENUNGGU" ||
+    normalized === "DIPANGGIL" ||
+    normalized === "SEDANG_DIPERIKSA" ||
+    normalized === "SELESAI" ||
+    normalized === "DILEWATI"
+  ) {
     return normalized as status_antrean;
   }
   if (normalized === "ALL" || normalized === "SEMUA") {
     return "ALL";
+  }
+  return undefined;
+}
+
+function whitelistPeriodeParam(
+  raw: string | null,
+): PendaftaranPeriodeFilter | undefined {
+  const normalized = raw?.trim().toUpperCase() ?? "";
+  if (
+    normalized === "HARI_INI" ||
+    normalized === "MTD" ||
+    normalized === "YTD" ||
+    normalized === "SEMUA"
+  ) {
+    return normalized as PendaftaranPeriodeFilter;
   }
   return undefined;
 }
@@ -86,26 +113,44 @@ export async function GET(request: Request) {
   const authorization = await requireRegistrationDesk();
   if (authorization instanceof NextResponse) return authorization;
 
-  let isArchiveTab = false;
+  let errorScope: "today" | "archive" | "data-pendaftaran" = "today";
 
   try {
     const { searchParams } = new URL(request.url);
     const tab = searchParams.get("tab");
-    isArchiveTab = tab === "arsip";
+    const periodeParam = whitelistPeriodeParam(searchParams.get("periode"));
+    // §8.2: Filter rentang tanggal — menggunakan tanggal operasional Asia/Jakarta
+    const tanggalDari = parseIsoDateParam(searchParams.get("tanggal_dari"));
+    const tanggalSampai = parseIsoDateParam(searchParams.get("tanggal_sampai"));
+    const hasCustomDateRange = Boolean(tanggalDari || tanggalSampai);
     const search = searchParams.get("search")?.trim() || undefined;
     const statusParam = searchParams.get("status") ?? undefined;
 
+    const shouldUseOperationalToday =
+      periodeParam === "HARI_INI" && !hasCustomDateRange;
+    const shouldUseHistoricalQuery =
+      !shouldUseOperationalToday &&
+      (tab === "arsip" ||
+        periodeParam === "MTD" ||
+        periodeParam === "YTD" ||
+        periodeParam === "SEMUA" ||
+        hasCustomDateRange);
+
     if (tab === "arsip") {
-      // §8.2: Filter rentang tanggal — menggunakan tanggal operasional Asia/Jakarta
-      const tanggalDari = parseIsoDateParam(searchParams.get("tanggal_dari"));
-      const tanggalSampai = parseIsoDateParam(searchParams.get("tanggal_sampai"));
+      errorScope = "archive";
+    } else if (tab === "data-pendaftaran" || periodeParam !== undefined || hasCustomDateRange) {
+      errorScope = "data-pendaftaran";
+    } else {
+      errorScope = "today";
+    }
+
+    if (shouldUseHistoricalQuery) {
       // §8.3: Filter sasaran menggunakan snapshot sasaran_saat_daftar
       const sasaranRaw = searchParams.get("sasaran")?.trim().toLowerCase() ?? "";
       const sasaran = ALLOWED_SASARAN_MAP.get(sasaranRaw);
-      const periodeRaw = searchParams.get("periode")?.toUpperCase();
-      const periode =
-        periodeRaw === "MTD" || periodeRaw === "YTD" || periodeRaw === "SEMUA"
-          ? (periodeRaw as "MTD" | "YTD" | "SEMUA")
+      const periode: "MTD" | "YTD" | "SEMUA" | undefined =
+        periodeParam === "MTD" || periodeParam === "YTD" || periodeParam === "SEMUA"
+          ? periodeParam
           : undefined;
 
       // Filter tambahan: RW/RT snapshot, kluster/jalur antrean, domisili, dan sorting
@@ -167,12 +212,16 @@ export async function GET(request: Request) {
       "[GET /api/queue/registration/history] Gagal memuat riwayat antrean pendaftaran:",
       error,
     );
+    const message =
+      errorScope === "archive"
+        ? "Data Arsip Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi."
+        : errorScope === "data-pendaftaran"
+          ? "Data Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi."
+          : "Data Antrean Hari Ini belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.";
     return NextResponse.json(
       {
         code: "INTERNAL_ERROR",
-        message: isArchiveTab
-          ? "Data Arsip Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi."
-          : "Data Antrean Hari Ini belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
+        message,
       },
       {
         status: 500,

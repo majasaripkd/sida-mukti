@@ -135,7 +135,15 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       ["src/app/bidan/user/page.tsx", "/bidan/user/data-kader"],
       [
         "src/app/meja-pendaftaran/riwayat-pendaftaran/page.tsx",
-        "/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini",
+        "/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran",
+      ],
+      [
+        "src/app/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini/page.tsx",
+        "/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran?periode=HARI_INI",
+      ],
+      [
+        "src/app/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran/page.tsx",
+        "/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran?periode=MTD",
       ],
       [
         "src/app/meja-pendaftaran/operasional/page.tsx",
@@ -201,9 +209,8 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
       ["src/app/bidan/user/account/page.tsx", ['title="Account"', 'activeTab="account"', "hideTabBar"]],
       ["src/app/bidan/user/profile/page.tsx", ['title="Profile"', 'activeTab="profile"', "hideTabBar"]],
       ["src/app/bidan/user/log-aktivitas/page.tsx", ['title="Log Aktivitas"', 'activeTab="log-aktivitas"', "hideTabBar"]],
-      ["src/app/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini/page.tsx", ['title="Antrean Hari Ini"', 'activeTab="antrean-hari-ini"', "hideTabBar"]],
+      ["src/app/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran/page.tsx", ['title="Data Pendaftaran"', 'activeTab="data-pendaftaran"', "initialPeriode={initialPeriode}", "hideTabBar"]],
       ["src/app/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati/page.tsx", ['title="Antrean Dilewati"', 'activeTab="antrean-dilewati"', "hideTabBar"]],
-      ["src/app/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran/page.tsx", ['title="Arsip Pendaftaran"', 'activeTab="arsip-pendaftaran"', "hideTabBar"]],
     ];
 
     for (const [file, tokens] of pages) {
@@ -352,9 +359,13 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     );
 
     const pendaftaranLayout = readRepoFile("src/app/meja-pendaftaran/layout.tsx");
-    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini"));
+    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran"));
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati"));
-    assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran"));
+    assert.ok(pendaftaranLayout.includes('label: "Data Pendaftaran"'));
+    assert.ok(pendaftaranLayout.includes('label: "Antrean Dilewati"'));
+    assert.ok(!pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/antrean-hari-ini"));
+    assert.ok(!pendaftaranLayout.includes("/meja-pendaftaran/riwayat-pendaftaran/arsip-pendaftaran"));
+    assert.ok(!pendaftaranLayout.includes("Arsip"), "Label submenu Meja Pendaftaran tidak boleh lagi memakai kata Arsip");
     assert.ok(pendaftaranLayout.includes('label: "Operasional"'));
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/operasional/printer"));
     assert.ok(pendaftaranLayout.includes("/meja-pendaftaran/operasional/layar-publik"));
@@ -439,8 +450,8 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
 
     const riwayatSrc = readRepoFile("src/components/pendaftaran/riwayat-pendaftaran-container.tsx");
     assert.ok(
-      riwayatSrc.includes("Ringkasan jumlah data riwayat pendaftaran"),
-      "RiwayatPendaftaranContainer wajib tetap menampilkan indikator jumlah data saat bar tab disembunyikan"
+      riwayatSrc.includes("Ringkasan periode data pendaftaran"),
+      "RiwayatPendaftaranContainer wajib menampilkan ringkasan periode data pendaftaran saat bar tab disembunyikan"
     );
   });
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import {
   Printer,
   Search,
@@ -21,6 +22,7 @@ import {
   MapPin,
   Home,
   Layers,
+  Info,
 } from "lucide-react";
 
 /**
@@ -81,7 +83,7 @@ import {
   readJsonSafely,
   safeAbortController,
 } from "@/lib/fetch-client";
-import { cn } from "@/lib/utils";
+import { cn, getTodayJakartaDateString } from "@/lib/utils";
 import {
   buildSasaranFilterOptions,
   type AturanStatusUsiaItem,
@@ -179,16 +181,14 @@ function CardActionButton({
 }
 
 /**
- * 3 Tab Canonical Meja Pendaftaran — Menu Riwayat Pendaftaran
- * Dokumen Spesifik §1.1, _Global/01.md §15.4:
- * 1. Antrean Hari Ini
- * 2. Antrean Dilewati
- * 3. Arsip Pendaftaran
+ * 2 Tab Canonical Meja Pendaftaran — Menu Riwayat Pendaftaran
+ * Selaras dengan pola penggabungan Data Riwayat K2 / K3:
+ * 1. Data Pendaftaran (gabungan Antrean Hari Ini + histori pendaftaran dengan filter Periode)
+ * 2. Antrean Dilewati (khusus operasional Panggil Ulang hari berjalan)
  */
 export const RIWAYAT_PENDAFTARAN_TABS: readonly TabNavigationItem[] = [
-  { id: "antrean-hari-ini", label: "Antrean Hari Ini" },
+  { id: "data-pendaftaran", label: "Data Pendaftaran" },
   { id: "antrean-dilewati", label: "Antrean Dilewati" },
-  { id: "arsip-pendaftaran", label: "Arsip Pendaftaran" },
 ] as const;
 
 export const STATUS_FILTER_LABELS: Record<string, string> = {
@@ -200,8 +200,31 @@ export const STATUS_FILTER_LABELS: Record<string, string> = {
   DILEWATI: "Dilewati",
 };
 
+/**
+ * Mendukung ID tab kanonik baru sekaligus nilai lama untuk kompatibilitas mundur.
+ */
 export type RiwayatPendaftaranTabId =
-  (typeof RIWAYAT_PENDAFTARAN_TABS)[number]["id"];
+  | "data-pendaftaran"
+  | "antrean-dilewati"
+  | "antrean-hari-ini"
+  | "arsip-pendaftaran";
+
+export type PendaftaranPeriodeFilter = "HARI_INI" | "MTD" | "YTD" | "SEMUA";
+
+function resolveEffectiveTab(
+  tab: RiwayatPendaftaranTabId,
+): "data-pendaftaran" | "antrean-dilewati" {
+  return tab === "antrean-dilewati" ? "antrean-dilewati" : "data-pendaftaran";
+}
+
+function resolveInitialPeriode(
+  rawTab: RiwayatPendaftaranTabId,
+  initialPeriode?: PendaftaranPeriodeFilter,
+): PendaftaranPeriodeFilter {
+  if (initialPeriode) return initialPeriode;
+  if (rawTab === "arsip-pendaftaran") return "MTD";
+  return "HARI_INI";
+}
 
 const TODAY_STATUS_OPTIONS = [
   { value: "ALL", label: "Semua" },
@@ -209,6 +232,15 @@ const TODAY_STATUS_OPTIONS = [
   { value: "DIPANGGIL", label: "Dipanggil" },
   { value: "SEDANG_DIPERIKSA", label: "Sedang Diperiksa" },
   { value: "SELESAI", label: "Selesai" },
+] as const;
+
+const HISTORICAL_STATUS_OPTIONS = [
+  { value: "ALL", label: "Semua" },
+  { value: "MENUNGGU", label: "Menunggu" },
+  { value: "DIPANGGIL", label: "Dipanggil" },
+  { value: "SEDANG_DIPERIKSA", label: "Sedang Diperiksa" },
+  { value: "SELESAI", label: "Selesai" },
+  { value: "DILEWATI", label: "Dilewati" },
 ] as const;
 
 const KLUSTER_FILTER_OPTIONS = [
@@ -322,7 +354,7 @@ export interface FilterArsipSafeguardOptions {
   tanggalDari?: string;
   tanggalSampai?: string;
   search?: string;
-  periode?: "MTD" | "YTD" | "SEMUA";
+  periode?: PendaftaranPeriodeFilter;
   rw?: string;
   rt?: string;
   kluster?: string;
@@ -331,21 +363,25 @@ export interface FilterArsipSafeguardOptions {
 }
 
 export const PERIODE_PENDAFTARAN_OPTIONS = [
+  { value: "HARI_INI", label: "Hari Ini" },
   { value: "MTD", label: "MTD (Month-to-Date)" },
   { value: "YTD", label: "YTD (Year-to-Date)" },
   { value: "SEMUA", label: "Semua" },
 ] as const;
 
 /**
- * Client-side safeguard filtering untuk Tab Arsip Pendaftaran.
- * Memastikan presisi penyaringan instan di memori browser:
- * 1. Filter status: Jika status !== "ALL", hanya data dengan status sesuai yang lolos.
- * 2. Filter sasaran: Jika sasaran terisi, hanya data dengan sasaranIndividu yang cocok persis (exact match) yang lolos.
+ * Client-side safeguard filtering untuk Data Pendaftaran (historis & lintas hari).
+ * Memastikan presisi penyaringan instan di memori browser dengan batas atas inklusif
+ * sampai hari operasional berjalan (<= todayStr zona Asia/Jakarta):
+ * 1. Filter status:
+ *    - Jika status spesifik dipilih, hanya data dengan status sesuai yang lolos (status aktif dibatasi hari ini).
+ *    - Jika status = "ALL", hari sebelumnya hanya meloloskan SELESAI/DILEWATI, sedangkan hari ini meloloskan semua status.
+ * 2. Filter sasaran: Exact match case-insensitive terhadap snapshot sasaranIndividu.
  * 3. Filter RW/RT: Pencocokan presisi terhadap snapshot rtRw (bukan substring longgar).
  * 4. Filter kluster/jalur antrean: Prefix nomor antrean A (Kluster 2) / B (Kluster 3).
  * 5. Filter domisili: Warga Asli / Warga Luar (exact match ternormalisasi).
  * 6. Filter rentang tanggal: Prioritas rentang tanggal kustom (tanggalDari/tanggalSampai).
- *    Jika kosong, saring berdasarkan pilihan periode aktif (MTD, YTD, atau Semua).
+ *    Jika kosong, saring berdasarkan pilihan periode aktif (HARI_INI, MTD, YTD, atau SEMUA) inklusif hari ini.
  * 7. Filter search: Awalan (startsWith) nomor antrean / nama warga, contains untuk NIK / KK.
  * 8. Pengurutan opsional selaras dengan backend bila `sort` diberikan.
  */
@@ -361,13 +397,7 @@ export function filterArsipClientSafeguard(
   const targetDomisili = normalizeDomisiliFilterValue(filters.domisili);
   const { tanggalDari, tanggalSampai, periode, rw, rt } = filters;
 
-  const todayStr = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-
+  const todayStr = getTodayJakartaDateString();
   const currentYear = todayStr.substring(0, 4);
   const currentMonth = todayStr.substring(5, 7);
   const startOfMonthStr = `${currentYear}-${currentMonth}-01`;
@@ -377,9 +407,29 @@ export function filterArsipClientSafeguard(
     if (seenIds.has(item.id)) return false;
     seenIds.add(item.id);
 
-    // Safeguard 1: Status akhir (SELESAI atau DILEWATI)
+    const itemDate =
+      (item.tanggalDaftar && /^\d{4}-\d{2}-\d{2}/.test(item.tanggalDaftar)
+        ? item.tanggalDaftar.substring(0, 10)
+        : null) ||
+      (item.waktuDaftar && /^\d{4}-\d{2}-\d{2}/.test(item.waktuDaftar)
+        ? item.waktuDaftar.substring(0, 10)
+        : null);
+
+    // Safeguard 1: Status adaptif (hari sebelumnya hanya SELESAI/DILEWATI; hari ini semua status)
     if (statusFilter && statusFilter !== "ALL") {
       if (item.status !== statusFilter) {
+        return false;
+      }
+      if (
+        (statusFilter === "MENUNGGU" ||
+          statusFilter === "DIPANGGIL" ||
+          statusFilter === "SEDANG_DIPERIKSA") &&
+        itemDate !== todayStr
+      ) {
+        return false;
+      }
+    } else if (itemDate && itemDate < todayStr) {
+      if (item.status !== "SELESAI" && item.status !== "DILEWATI") {
         return false;
       }
     }
@@ -420,37 +470,23 @@ export function filterArsipClientSafeguard(
       }
     }
 
-    // Safeguard 6: Rentang tanggal pendaftaran (YYYY-MM-DD)
-    const itemDate =
-      (item.tanggalDaftar && /^\d{4}-\d{2}-\d{2}/.test(item.tanggalDaftar)
-        ? item.tanggalDaftar.substring(0, 10)
-        : null) ||
-      (item.waktuDaftar && /^\d{4}-\d{2}-\d{2}/.test(item.waktuDaftar)
-        ? item.waktuDaftar.substring(0, 10)
-        : null);
-
-    // Interaksi: Kotak tanggal manual diprioritaskan jika diisi
+    // Safeguard 6: Rentang tanggal pendaftaran (YYYY-MM-DD) — inklusif hari operasional berjalan (<= todayStr)
     if (tanggalDari || tanggalSampai) {
-      if (itemDate) {
-        if (tanggalDari && itemDate < tanggalDari) return false;
-        if (tanggalSampai && itemDate > tanggalSampai) return false;
-        if (itemDate >= todayStr) return false;
-      } else {
-        return false;
-      }
+      if (!itemDate) return false;
+      if (tanggalDari && itemDate < tanggalDari) return false;
+      if (tanggalSampai && itemDate > tanggalSampai) return false;
+      if (itemDate > todayStr) return false;
     } else if (periode) {
-      // Jika tanggal kustom kosong/dihapus, filter otomatis sesuai periode aktif (MTD, YTD, SEMUA)
-      if (itemDate) {
-        if (itemDate >= todayStr) return false;
-        if (periode === "MTD") {
-          if (itemDate < startOfMonthStr) return false;
-        } else if (periode === "YTD") {
-          if (itemDate < startOfYearStr) return false;
-        }
-        // SEMUA: data historis < todayStr
-      } else {
-        return false;
+      if (!itemDate) return false;
+      if (itemDate > todayStr) return false;
+      if (periode === "HARI_INI") {
+        if (itemDate !== todayStr) return false;
+      } else if (periode === "MTD") {
+        if (itemDate < startOfMonthStr) return false;
+      } else if (periode === "YTD") {
+        if (itemDate < startOfYearStr) return false;
       }
+      // SEMUA: seluruh data historis dan hari ini (<= todayStr)
     }
 
     // Safeguard 7: Prefix match (Nomor Antrean & Nama Warga), substring match (NIK & KK)
@@ -579,12 +615,16 @@ export const RIWAYAT_HISTORY_ERROR_MESSAGES = {
     "Data Antrean Hari Ini belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
   SERVER_ERROR_ARCHIVE:
     "Data Arsip Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
+  SERVER_ERROR_DATA_PENDAFTARAN:
+    "Data Pendaftaran belum dapat dimuat karena gangguan sementara pada server. Silakan coba beberapa saat lagi.",
   GATEWAY_UNAVAILABLE:
     "Server sedang sibuk atau dalam proses pemulihan. Sistem akan mencoba memuat ulang secara otomatis.",
   FALLBACK_TODAY:
     "Data Antrean Hari Ini belum dapat dimuat saat ini. Silakan coba tekan tombol Muat Ulang.",
   FALLBACK_ARCHIVE:
     "Data Arsip Pendaftaran belum dapat dimuat saat ini. Silakan coba tekan tombol Muat Ulang.",
+  FALLBACK_DATA_PENDAFTARAN:
+    "Data Pendaftaran belum dapat dimuat saat ini. Silakan coba tekan tombol Muat Ulang.",
 } as const;
 
 export interface HistoryErrorPayload {
@@ -616,7 +656,7 @@ export class RegistrationHistoryHttpError extends Error {
 export function mapRegistrationHistoryHttpError(
   status: number,
   payload: unknown,
-  scope: "today" | "archive" = "today",
+  scope: "today" | "archive" | "data-pendaftaran" = "today",
 ): MappedHistoryError {
   const record =
     payload && typeof payload === "object"
@@ -651,7 +691,9 @@ export function mapRegistrationHistoryHttpError(
       message:
         scope === "archive"
           ? RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_ARCHIVE
-          : RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_TODAY,
+          : scope === "data-pendaftaran"
+            ? RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_DATA_PENDAFTARAN
+            : RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_TODAY,
       errorKey: `http:500:${scope}`,
     };
   }
@@ -668,7 +710,9 @@ export function mapRegistrationHistoryHttpError(
     message:
       scope === "archive"
         ? RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_ARCHIVE
-        : RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
+        : scope === "data-pendaftaran"
+          ? RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_DATA_PENDAFTARAN
+          : RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
     errorKey: `http:${status}:fallback:${scope}`,
   };
 }
@@ -737,10 +781,12 @@ export function shouldTriggerPollingErrorToast(
 }
 
 export interface RiwayatPendaftaranContainerProps {
-  /** Tab awal saat mode tidak terkontrol (default: "antrean-hari-ini"). */
+  /** Tab awal saat mode tidak terkontrol (default: "data-pendaftaran"). */
   initialTab?: RiwayatPendaftaranTabId;
   /** Tab aktif saat mode terkontrol oleh rute submenu. */
   activeTab?: RiwayatPendaftaranTabId;
+  /** Periode awal pada halaman Data Pendaftaran (default: "HARI_INI"). */
+  initialPeriode?: PendaftaranPeriodeFilter;
   /** Sembunyikan bar tab horizontal saat dirender sebagai halaman submenu. */
   hideTabBar?: boolean;
   /** Aturan status usia aktif dari server untuk menyusun opsi dropdown Sasaran dinamis. */
@@ -748,21 +794,52 @@ export interface RiwayatPendaftaranContainerProps {
 }
 
 export function RiwayatPendaftaranContainer({
-  initialTab = "antrean-hari-ini",
+  initialTab = "data-pendaftaran",
   activeTab: controlledActiveTab,
+  initialPeriode,
   hideTabBar = false,
   initialAturanStatusUsia,
 }: Readonly<RiwayatPendaftaranContainerProps> = {}) {
   const [internalActiveTab, setInternalActiveTab] =
     useState<RiwayatPendaftaranTabId>(initialTab);
-  const activeTab = controlledActiveTab ?? internalActiveTab;
-  const activeTabRef = useRef<RiwayatPendaftaranTabId>(activeTab);
+  const rawActiveTab = controlledActiveTab ?? internalActiveTab;
+  const activeTab = resolveEffectiveTab(rawActiveTab);
+  const isSkippedView = activeTab === "antrean-dilewati";
+  const activeTabRef = useRef<"data-pendaftaran" | "antrean-dilewati">(activeTab);
   activeTabRef.current = activeTab;
+  const isSkippedViewRef = useRef<boolean>(isSkippedView);
+  isSkippedViewRef.current = isSkippedView;
 
-  // Opsi dinamis Sasaran & Wilayah RT/RW (Arsip menyertakan pasangan historis nonaktif)
-  const { wilayah: wilayahOptions } = useWilayahOptions({
-    includeHistorical: activeTab === "arsip-pendaftaran",
-  });
+  // Periode & Rentang Tanggal Kustom untuk halaman terpadu Data Pendaftaran
+  const [periodeFilter, setPeriodeFilter] = useState<PendaftaranPeriodeFilter>(
+    () => resolveInitialPeriode(rawActiveTab, initialPeriode),
+  );
+  const [arsipTanggalDari, setArsipTanggalDari] = useState<string>("");
+  const [arsipTanggalSampai, setArsipTanggalSampai] = useState<string>("");
+
+  const hasCustomDateRange = Boolean(arsipTanggalDari || arsipTanggalSampai);
+  const isHistoricalMode =
+    !isSkippedView && (periodeFilter !== "HARI_INI" || hasCustomDateRange);
+  const isRealtimeTodayMode =
+    !isSkippedView && periodeFilter === "HARI_INI" && !hasCustomDateRange;
+  const shouldPollRealtime = isSkippedView || isRealtimeTodayMode;
+
+  const isHistoricalModeRef = useRef<boolean>(isHistoricalMode);
+  isHistoricalModeRef.current = isHistoricalMode;
+  const shouldPollRealtimeRef = useRef<boolean>(shouldPollRealtime);
+  shouldPollRealtimeRef.current = shouldPollRealtime;
+
+  // Tanggal operasional hari ini (WIB) — dievaluasi segar setiap render & diperbarui setiap fetch
+  const [, setTodayWibRevision] = useState<string>(() =>
+    getTodayJakartaDateString(),
+  );
+  const activeTodayWib = getTodayJakartaDateString();
+
+  // Opsi dinamis Sasaran & Wilayah RT/RW (mode historis/lintas hari menyertakan wilayah nonaktif)
+  const { wilayah: wilayahOptions, isLoading: isWilayahLoading } =
+    useWilayahOptions({
+      includeHistorical: isHistoricalMode,
+    });
   const sasaranFilterOptions = useMemo(
     () => buildSasaranFilterOptions(initialAturanStatusUsia),
     [initialAturanStatusUsia],
@@ -784,9 +861,9 @@ export function RiwayatPendaftaranContainer({
     [wilayahOptions],
   );
 
-  // State antrean hari ini & dilewati
+  // State antrean operasional hari ini & dilewati
   const [queues, setQueues] = useState<QueueDeskEntry[]>([]);
-  // State arsip pendaftaran (read-only audit trail §10.1, §12.2)
+  // State data historis/lintas hari (MTD, YTD, SEMUA, atau rentang tanggal kustom)
   const [archiveQueues, setArchiveQueues] = useState<QueueDeskEntry[]>([]);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -802,7 +879,7 @@ export function RiwayatPendaftaranContainer({
   const [isToastPaused, setIsToastPaused] = useState<boolean>(false);
   const [pendingRecallId, setPendingRecallId] = useState<string | null>(null);
 
-  // Search & Filter State (§1.2, §12.1)
+  // Search & Filter State Bersama
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -812,17 +889,9 @@ export function RiwayatPendaftaranContainer({
   const [onlyRecalled, setOnlyRecalled] = useState<boolean>(false);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Filter Interaktif Khusus Tab Arsip Pendaftaran (§8.1, §8.2, §8.3)
-  const [arsipPeriodeFilter, setArsipPeriodeFilter] = useState<
-    "MTD" | "YTD" | "SEMUA"
-  >("MTD");
-  const [arsipTanggalDari, setArsipTanggalDari] = useState<string>("");
-  const [arsipTanggalSampai, setArsipTanggalSampai] = useState<string>("");
-  const [arsipSasaran, setArsipSasaran] = useState<string>("");
-  const [arsipStatusFilter, setArsipStatusFilter] = useState<string>("ALL");
+  // Filter Tambahan Khusus Mode Historis / Lintas Hari
   const [arsipRw, setArsipRw] = useState<string>("");
   const [arsipRt, setArsipRt] = useState<string>("");
-  const [arsipKluster, setArsipKluster] = useState<string>("");
   const [arsipDomisili, setArsipDomisili] = useState<string>("");
   const [arsipSortOrder, setArsipSortOrder] =
     useState<ArchiveSortOrder>("terbaru");
@@ -836,7 +905,7 @@ export function RiwayatPendaftaranContainer({
     [wilayahOptions, arsipRw],
   );
 
-  // Reset otomatis RT arsip bila RW berubah sehingga RT tidak lagi valid
+  // Reset otomatis RT historis bila RW berubah sehingga RT tidak lagi valid
   const handleArsipRwChange = useCallback(
     (nextRw: string) => {
       setArsipRw(nextRw);
@@ -849,10 +918,14 @@ export function RiwayatPendaftaranContainer({
     [arsipRt, wilayahOptions],
   );
 
-  // Jaga keselarasan filter wilayah bila daftar wilayah diperbarui dari server
+  // Jaga keselarasan filter wilayah bila daftar wilayah aktual telah selesai dimuat dari server
   useEffect(() => {
+    if (isWilayahLoading) return;
     if (rtFilter && !operationalRtOptions.some((opt) => opt.value === rtFilter)) {
       setRtFilter("");
+    }
+    if (!isHistoricalMode || !wilayahOptions.include_historical) {
+      return;
     }
     if (
       arsipRw &&
@@ -869,14 +942,23 @@ export function RiwayatPendaftaranContainer({
     if (arsipRt && !arsipRtOptions.some((opt) => opt.value === arsipRt)) {
       setArsipRt("");
     }
-  }, [wilayahOptions, rtFilter, operationalRtOptions, arsipRw, arsipRt, arsipRtOptions]);
+  }, [
+    isWilayahLoading,
+    isHistoricalMode,
+    wilayahOptions,
+    rtFilter,
+    operationalRtOptions,
+    arsipRw,
+    arsipRt,
+    arsipRtOptions,
+  ]);
 
-  // Kontrol Pilihan Pengurutan Tab Antrean Hari Ini & Antrean Dilewati (§Poin 7)
+  // Kontrol Pilihan Pengurutan Mode HARI_INI & Antrean Dilewati
   const [sortOrder, setSortOrder] = useState<RiwayatSortOrder>("nomor");
 
   const activePeriodeLabel =
-    PERIODE_PENDAFTARAN_OPTIONS.find((opt) => opt.value === arsipPeriodeFilter)
-      ?.label || "MTD (Month-to-Date)";
+    PERIODE_PENDAFTARAN_OPTIONS.find((opt) => opt.value === periodeFilter)
+      ?.label || "Hari Ini";
 
   // Mekanisme pembatalan request (AbortController) & request sequencing arsip + polling
   const archiveAbortControllerRef = useRef<AbortController | null>(null);
@@ -987,11 +1069,114 @@ export function RiwayatPendaftaranContainer({
   // Cleanup abort controller saat unmount
   useEffect(() => {
     return () => {
-      if (archiveAbortControllerRef.current) {
-        archiveAbortControllerRef.current.abort();
-      }
+      safeAbortController(archiveAbortControllerRef.current);
+      safeAbortController(dataAbortControllerRef.current);
     };
   }, []);
+
+  // Sinkronisasi parameter ?periode=... pada URL agar refresh mempertahankan pilihan periode
+  const syncPeriodeToUrl = useCallback(
+    (nextPeriode: PendaftaranPeriodeFilter) => {
+      if (typeof window === "undefined") return;
+      if (!hideTabBar) return;
+      if (activeTabRef.current !== "data-pendaftaran") return;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("periode", nextPeriode);
+        const nextRelativeUrl = `${url.pathname}${url.search}${url.hash}`;
+        const currentRelativeUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (nextRelativeUrl !== currentRelativeUrl) {
+          window.history.replaceState(window.history.state, "", nextRelativeUrl);
+        }
+      } catch {
+        // Abaikan bila URL tidak dapat diserialisasi di lingkungan non-browser standar
+      }
+    },
+    [hideTabBar],
+  );
+
+  // Perpindahan pilihan dropdown Periode dengan reset otomatis filter yang tidak relevan
+  const handlePeriodeChange = useCallback(
+    (nextPeriode: PendaftaranPeriodeFilter) => {
+      const wasHistorical =
+        periodeFilter !== "HARI_INI" ||
+        Boolean(arsipTanggalDari || arsipTanggalSampai);
+      const willBeHistorical = nextPeriode !== "HARI_INI";
+
+      setPeriodeFilter(nextPeriode);
+      setArsipTanggalDari("");
+      setArsipTanggalSampai("");
+      syncPeriodeToUrl(nextPeriode);
+
+      if (wasHistorical !== willBeHistorical) {
+        setStatusFilter("ALL");
+        setOnlyRecalled(false);
+        setArsipRw("");
+        setArsipRt("");
+        setArsipDomisili("");
+        setRtFilter("");
+        if (willBeHistorical) {
+          setArsipSortOrder("terbaru");
+          safeAbortController(dataAbortControllerRef.current);
+          dataAbortControllerRef.current = null;
+          inFlightDataRef.current = false;
+        } else {
+          setSortOrder("nomor");
+          safeAbortController(archiveAbortControllerRef.current);
+          archiveAbortControllerRef.current = null;
+        }
+        lastPollErrorKeyRef.current = null;
+        forceNotifyOnOnlineRef.current = false;
+        dismissErrorToast();
+      }
+    },
+    [
+      periodeFilter,
+      arsipTanggalDari,
+      arsipTanggalSampai,
+      syncPeriodeToUrl,
+      dismissErrorToast,
+    ],
+  );
+
+  // Transisi otomatis mode saat rentang tanggal kustom diisi atau dikosongkan
+  const handleDateRangeChange = useCallback(
+    (nextDari: string, nextSampai: string) => {
+      const wasHistorical =
+        periodeFilter !== "HARI_INI" ||
+        Boolean(arsipTanggalDari || arsipTanggalSampai);
+      const willBeHistorical =
+        periodeFilter !== "HARI_INI" || Boolean(nextDari || nextSampai);
+
+      setArsipTanggalDari(nextDari);
+      setArsipTanggalSampai(nextSampai);
+
+      if (!wasHistorical && willBeHistorical) {
+        setOnlyRecalled(false);
+        setStatusFilter("ALL");
+        setRtFilter("");
+        setArsipSortOrder("terbaru");
+        safeAbortController(dataAbortControllerRef.current);
+        dataAbortControllerRef.current = null;
+        inFlightDataRef.current = false;
+        lastPollErrorKeyRef.current = null;
+        forceNotifyOnOnlineRef.current = false;
+        dismissErrorToast();
+      } else if (wasHistorical && !willBeHistorical) {
+        setArsipRw("");
+        setArsipRt("");
+        setArsipDomisili("");
+        setStatusFilter("ALL");
+        setSortOrder("nomor");
+        safeAbortController(archiveAbortControllerRef.current);
+        archiveAbortControllerRef.current = null;
+        lastPollErrorKeyRef.current = null;
+        forceNotifyOnOnlineRef.current = false;
+        dismissErrorToast();
+      }
+    },
+    [periodeFilter, arsipTanggalDari, arsipTanggalSampai, dismissErrorToast],
+  );
 
   // Paginasi bertahap / Infinite Scroll (§13.1, _Global/03.md §13.1)
   const [visibleCount, setVisibleCount] = useState<number>(16);
@@ -1035,9 +1220,14 @@ export function RiwayatPendaftaranContainer({
     };
   }, [searchQuery]);
 
-  // Fetch data antrean operasional hari berjalan (_Global/01.md §1.2)
+  // Fetch data antrean operasional hari berjalan (khusus mode HARI_INI & Antrean Dilewati)
+  // Tanpa memanggil endpoint arsip berulang setiap 3 detik.
   const fetchData = useCallback(
     async (isManualRefresh = false, isBackgroundPoll = false) => {
+      if (!shouldPollRealtimeRef.current) {
+        return;
+      }
+
       if (isBackgroundPoll && typeof navigator !== "undefined" && navigator.onLine === false) {
         return;
       }
@@ -1052,10 +1242,16 @@ export function RiwayatPendaftaranContainer({
       const controller = new AbortController();
       dataAbortControllerRef.current = controller;
       inFlightDataRef.current = true;
+      const errorScope: "today" | "data-pendaftaran" = isSkippedViewRef.current
+        ? "today"
+        : "data-pendaftaran";
 
       if (isManualRefresh) setIsRefreshing(true);
       try {
-        const responseToday = await fetchClient("/api/queue/registration/history", {
+        const requestUrl = isSkippedViewRef.current
+          ? "/api/queue/registration/history"
+          : "/api/queue/registration/history?periode=HARI_INI";
+        const responseToday = await fetchClient(requestUrl, {
           cache: "no-store",
           retries: isBackgroundPoll ? 0 : 1,
           timeoutMs: 10_000,
@@ -1067,7 +1263,7 @@ export function RiwayatPendaftaranContainer({
           const mappedError = mapRegistrationHistoryHttpError(
             responseToday.status,
             errPayload,
-            "today",
+            errorScope,
           );
           throw new RegistrationHistoryHttpError(
             responseToday.status,
@@ -1076,55 +1272,34 @@ export function RiwayatPendaftaranContainer({
           );
         }
         const dataToday = (await responseToday.json()) as QueueDeskEntry[];
-        if (!isMountedRef.current || controller.signal.aborted) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          isHistoricalModeRef.current
+        ) {
           return;
         }
         setQueues(dataToday);
-
-        // Fetch arsip jika bukan tab arsip aktif untuk counter badge awal.
-        // Menggunakan activeTabRef untuk mencegah penimpaan state arsip akibat stale closure.
-        if (activeTabRef.current !== "arsip-pendaftaran") {
-          const responseArchive = await fetchClient(
-            "/api/queue/registration/history?tab=arsip",
-            {
-              cache: "no-store",
-              retries: 0,
-              timeoutMs: 10_000,
-              signal: controller.signal,
-              errorContext: "RiwayatPendaftaran.fetchArchiveCounter",
-            },
-          );
-          if (
-            responseArchive.ok &&
-            !controller.signal.aborted &&
-            isMountedRef.current &&
-            activeTabRef.current !== "arsip-pendaftaran"
-          ) {
-            const dataArchive =
-              (await responseArchive.json()) as QueueDeskEntry[];
-            if (isMountedRef.current && activeTabRef.current !== "arsip-pendaftaran") {
-              setArchiveQueues(dataArchive);
-            }
-          }
-        }
+        setTodayWibRevision(getTodayJakartaDateString());
 
         consecutiveErrorCountRef.current = 0;
         backoffRef.current = POLLING_INTERVAL_MS;
         forceNotifyOnOnlineRef.current = false;
-        if (activeTabRef.current !== "arsip-pendaftaran") {
-          setIsOnline(true);
-          setLastSyncTime(formatHeaderSyncTimeWib());
-          lastPollErrorKeyRef.current = null;
-          dismissErrorToast();
-        }
+        setIsOnline(true);
+        setLastSyncTime(formatHeaderSyncTimeWib());
+        lastPollErrorKeyRef.current = null;
+        dismissErrorToast();
       } catch (err) {
-        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          isAbortError(err) ||
+          isHistoricalModeRef.current
+        ) {
           return;
         }
 
-        if (activeTabRef.current !== "arsip-pendaftaran") {
-          setIsOnline(false);
-        }
+        setIsOnline(false);
 
         consecutiveErrorCountRef.current += 1;
         backoffRef.current = Math.min(
@@ -1134,7 +1309,9 @@ export function RiwayatPendaftaranContainer({
 
         const resolvedError = resolveHistoryClientError(
           err,
-          RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
+          errorScope === "data-pendaftaran"
+            ? RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_DATA_PENDAFTARAN
+            : RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_TODAY,
           "RiwayatPendaftaran.fetchData",
         );
 
@@ -1171,7 +1348,7 @@ export function RiwayatPendaftaranContainer({
     [dismissErrorToast, presentErrorToast]
   );
 
-  // Fetch data arsip pendaftaran dengan filter khusus (§8.1, §8.2, §8.3)
+  // Fetch data pendaftaran historis/lintas hari (MTD, YTD, SEMUA, atau rentang tanggal kustom)
   const fetchArchiveData = useCallback(
     async (isManualRefresh = false) => {
       // Mekanisme pembatalan (AbortController) & request sequencing untuk mencegah race condition
@@ -1185,16 +1362,18 @@ export function RiwayatPendaftaranContainer({
       try {
         const params = new URLSearchParams({ tab: "arsip" });
         if (debouncedSearch) params.set("search", debouncedSearch);
-        if (arsipStatusFilter && arsipStatusFilter !== "ALL") {
-          params.set("status", arsipStatusFilter);
+        if (statusFilter && statusFilter !== "ALL") {
+          params.set("status", statusFilter);
         }
         if (arsipTanggalDari) params.set("tanggal_dari", arsipTanggalDari);
         if (arsipTanggalSampai) params.set("tanggal_sampai", arsipTanggalSampai);
-        if (arsipSasaran) params.set("sasaran", arsipSasaran);
-        if (arsipPeriodeFilter) params.set("periode", arsipPeriodeFilter);
+        if (sasaranFilter) params.set("sasaran", sasaranFilter);
+        if (!arsipTanggalDari && !arsipTanggalSampai && periodeFilter !== "HARI_INI") {
+          params.set("periode", periodeFilter);
+        }
         if (arsipRw) params.set("rw", arsipRw);
         if (arsipRt) params.set("rt", arsipRt);
-        if (arsipKluster) params.set("kluster", arsipKluster);
+        if (klusterFilter) params.set("kluster", klusterFilter);
         if (arsipDomisili) params.set("domisili", arsipDomisili);
         if (arsipSortOrder) params.set("sort", arsipSortOrder);
 
@@ -1213,7 +1392,7 @@ export function RiwayatPendaftaranContainer({
           const mappedError = mapRegistrationHistoryHttpError(
             responseArchive.status,
             errPayload,
-            "archive",
+            "data-pendaftaran",
           );
           throw new RegistrationHistoryHttpError(
             responseArchive.status,
@@ -1224,8 +1403,13 @@ export function RiwayatPendaftaranContainer({
         const dataArchive = (await responseArchive.json()) as QueueDeskEntry[];
 
         // Hanya request sequence terbaru yang diizinkan memperbarui state
-        if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
+        if (
+          isMountedRef.current &&
+          currentRequestId === archiveRequestIdRef.current &&
+          isHistoricalModeRef.current
+        ) {
           setArchiveQueues(dataArchive);
+          setTodayWibRevision(getTodayJakartaDateString());
           setIsOnline(true);
           setLastSyncTime(formatHeaderSyncTimeWib());
           forceNotifyOnOnlineRef.current = false;
@@ -1233,15 +1417,20 @@ export function RiwayatPendaftaranContainer({
           dismissErrorToast();
         }
       } catch (err) {
-        // Abaikan AbortError karena request sengaja dibatalkan saat filter berubah
-        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) {
+        // Abaikan AbortError karena request sengaja dibatalkan saat filter/mode berubah
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          isAbortError(err) ||
+          !isHistoricalModeRef.current
+        ) {
           return;
         }
         if (currentRequestId === archiveRequestIdRef.current) {
           setIsOnline(false);
           const resolvedError = resolveHistoryClientError(
             err,
-            RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_ARCHIVE,
+            RIWAYAT_HISTORY_ERROR_MESSAGES.FALLBACK_DATA_PENDAFTARAN,
             "RiwayatPendaftaran.fetchArchiveData",
           );
           lastPollErrorKeyRef.current = resolvedError.errorKey;
@@ -1250,20 +1439,21 @@ export function RiwayatPendaftaranContainer({
       } finally {
         if (isMountedRef.current && currentRequestId === archiveRequestIdRef.current) {
           setIsArchiveLoading(false);
+          setIsLoading(false);
           if (isManualRefresh) setIsRefreshing(false);
         }
       }
     },
     [
       debouncedSearch,
-      arsipStatusFilter,
+      statusFilter,
       arsipTanggalDari,
       arsipTanggalSampai,
-      arsipSasaran,
-      arsipPeriodeFilter,
+      sasaranFilter,
+      periodeFilter,
       arsipRw,
       arsipRt,
-      arsipKluster,
+      klusterFilter,
       arsipDomisili,
       arsipSortOrder,
       dismissErrorToast,
@@ -1271,17 +1461,38 @@ export function RiwayatPendaftaranContainer({
     ]
   );
 
-  // Trigger fetch data arsip saat tab arsip aktif atau filter arsip berubah
+  // Trigger fetch data historis saat mode historis aktif atau filternya berubah
   useEffect(() => {
-    if (activeTab === "arsip-pendaftaran") {
+    if (isHistoricalMode) {
       void fetchArchiveData();
     }
-  }, [activeTab, fetchArchiveData]);
+  }, [isHistoricalMode, fetchArchiveData]);
 
-  // Polling loop real-time untuk antrean operasional (_Global/01.md §1.2)
+  // Polling loop real-time HANYA saat mode HARI_INI (tanpa tanggal kustom) atau Antrean Dilewati
   useEffect(() => {
     isMountedRef.current = true;
+    const handleOnlineStatus = () => {
+      if (!isMountedRef.current) return;
+      setIsOnline(true);
+    };
+    const handleOfflineStatus = () => {
+      if (!isMountedRef.current) return;
+      setIsOnline(false);
+    };
+
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    window.addEventListener("offline", handleOfflineStatus);
+
+    if (!shouldPollRealtime) {
+      window.addEventListener("online", handleOnlineStatus);
+      return () => {
+        window.removeEventListener("online", handleOnlineStatus);
+        window.removeEventListener("offline", handleOfflineStatus);
+      };
+    }
+
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let isEffectActive = true;
 
     const clearPollTimer = () => {
       if (timeoutId !== null) {
@@ -1299,11 +1510,11 @@ export function RiwayatPendaftaranContainer({
 
     const scheduleNextPoll = () => {
       clearPollTimer();
-      if (!isMountedRef.current) return;
+      if (!isEffectActive || !isMountedRef.current || !shouldPollRealtimeRef.current) return;
       timeoutId = setTimeout(() => {
-        if (!isMountedRef.current) return;
+        if (!isEffectActive || !isMountedRef.current || !shouldPollRealtimeRef.current) return;
         void fetchData(false, true).then(() => {
-          if (isMountedRef.current) {
+          if (isEffectActive && isMountedRef.current && shouldPollRealtimeRef.current) {
             scheduleNextPoll();
           }
         });
@@ -1311,19 +1522,19 @@ export function RiwayatPendaftaranContainer({
     };
 
     void fetchData(false, false).then(() => {
-      if (isMountedRef.current) {
+      if (isEffectActive && isMountedRef.current && shouldPollRealtimeRef.current) {
         scheduleNextPoll();
       }
     });
 
     const handleVisibilityChange = () => {
-      if (!isMountedRef.current) return;
+      if (!isEffectActive || !isMountedRef.current || !shouldPollRealtimeRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
         consecutiveErrorCountRef.current = 0;
         backoffRef.current = POLLING_INTERVAL_MS;
         clearPollTimer();
         void fetchData(false, true).then(() => {
-          if (isMountedRef.current) {
+          if (isEffectActive && isMountedRef.current && shouldPollRealtimeRef.current) {
             scheduleNextPoll();
           }
         });
@@ -1333,43 +1544,45 @@ export function RiwayatPendaftaranContainer({
     };
 
     const handleOnline = () => {
-      if (!isMountedRef.current) return;
+      if (!isEffectActive || !isMountedRef.current) return;
       setIsOnline(true);
+      if (!shouldPollRealtimeRef.current) return;
       consecutiveErrorCountRef.current = 0;
       backoffRef.current = POLLING_INTERVAL_MS;
       lastPollErrorKeyRef.current = null;
       forceNotifyOnOnlineRef.current = true;
       clearPollTimer();
       void fetchData(false, true).then(() => {
-        if (isMountedRef.current) {
+        if (isEffectActive && isMountedRef.current && shouldPollRealtimeRef.current) {
           scheduleNextPoll();
         }
       });
     };
 
-    const handleOffline = () => {
-      if (!isMountedRef.current) return;
-      setIsOnline(false);
-    };
-
-    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
 
     return () => {
-      isMountedRef.current = false;
+      isEffectActive = false;
       clearPollTimer();
       safeAbortController(dataAbortControllerRef.current);
       dataAbortControllerRef.current = null;
       inFlightDataRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("offline", handleOfflineStatus);
     };
-  }, [fetchData]);
+  }, [shouldPollRealtime, fetchData]);
 
-  // Separate data for tabs
+  // Pastikan isMountedRef false saat unmount penuh
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Pemisahan data hari operasional berjalan (Antrean Dilewati tetap terpisah)
   const todayQueues = useMemo(
     () => queues.filter((q) => q.status !== "DILEWATI"),
     [queues]
@@ -1379,48 +1592,44 @@ export function RiwayatPendaftaranContainer({
     [queues]
   );
 
-  // Tab Navigation items with badges
+  // Navigasi 2 Tab Canonical (ketika dirender tanpa hideTabBar)
   const tabsWithBadges = useMemo<readonly TabNavigationItem[]>(() => {
     return [
       {
-        id: "antrean-hari-ini",
-        label: "Antrean Hari Ini",
-        badge: todayQueues.length,
+        id: "data-pendaftaran",
+        label: "Data Pendaftaran",
+        badge: isHistoricalMode ? archiveQueues.length : todayQueues.length,
       },
       {
         id: "antrean-dilewati",
         label: "Antrean Dilewati",
         badge: skippedQueues.length,
       },
-      {
-        id: "arsip-pendaftaran",
-        label: "Arsip Pendaftaran",
-        badge: archiveQueues.length,
-      },
     ];
-  }, [todayQueues.length, skippedQueues.length, archiveQueues.length]);
+  }, [isHistoricalMode, archiveQueues.length, todayQueues.length, skippedQueues.length]);
 
-  // Active dataset according to active tab
+  // Dataset aktif sesuai tampilan
   const activeDataset = useMemo(() => {
-    if (activeTab === "antrean-hari-ini") return todayQueues;
-    if (activeTab === "antrean-dilewati") return skippedQueues;
-    return archiveQueues;
-  }, [activeTab, todayQueues, skippedQueues, archiveQueues]);
+    if (isSkippedView) return skippedQueues;
+    if (isHistoricalMode) return archiveQueues;
+    return todayQueues;
+  }, [isSkippedView, isHistoricalMode, skippedQueues, archiveQueues, todayQueues]);
 
-  // Filtered dataset according to search & status filter
+  // Filtered dataset according to search & adaptive filter state
   const filteredDataset = useMemo(() => {
-    if (activeTab === "arsip-pendaftaran") {
+    if (isHistoricalMode) {
       // Client-side safeguard filtering untuk menjamin presisi absolut di memori browser
       return filterArsipClientSafeguard(archiveQueues, {
-        status: arsipStatusFilter,
-        sasaran: arsipSasaran,
+        status: statusFilter,
+        sasaran: sasaranFilter,
         tanggalDari: arsipTanggalDari,
         tanggalSampai: arsipTanggalSampai,
         search: debouncedSearch,
-        periode: arsipPeriodeFilter,
+        periode:
+          arsipTanggalDari || arsipTanggalSampai ? undefined : periodeFilter,
         rw: arsipRw,
         rt: arsipRt,
-        kluster: arsipKluster,
+        kluster: klusterFilter,
         domisili: arsipDomisili,
         sort: arsipSortOrder,
       });
@@ -1432,12 +1641,8 @@ export function RiwayatPendaftaranContainer({
       if (seenIds.has(item.id)) return false;
       seenIds.add(item.id);
 
-      // Status filter (khusus Antrean Hari Ini; Antrean Dilewati selalu berstatus DILEWATI)
-      if (
-        activeTab === "antrean-hari-ini" &&
-        statusFilter !== "ALL" &&
-        item.status !== statusFilter
-      ) {
+      // Status filter (khusus mode HARI_INI; Antrean Dilewati selalu berstatus DILEWATI)
+      if (!isSkippedView && statusFilter !== "ALL" && item.status !== statusFilter) {
         return false;
       }
 
@@ -1459,12 +1664,8 @@ export function RiwayatPendaftaranContainer({
         return false;
       }
 
-      // Filter "Hanya Panggilan Ulang" khusus Antrean Hari Ini
-      if (
-        activeTab === "antrean-hari-ini" &&
-        onlyRecalled &&
-        !Boolean(item.recalledAt)
-      ) {
+      // Filter "Hanya Panggilan Ulang" khusus mode HARI_INI
+      if (!isSkippedView && onlyRecalled && !Boolean(item.recalledAt)) {
         return false;
       }
 
@@ -1489,14 +1690,11 @@ export function RiwayatPendaftaranContainer({
       return true;
     });
 
-    // Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7)
-    if (activeTab === "antrean-hari-ini" || activeTab === "antrean-dilewati") {
-      return sortOperationalQueues(filtered, sortOrder);
-    }
-
-    return filtered;
+    // Kontrol Pengurutan Mode HARI_INI & Antrean Dilewati
+    return sortOperationalQueues(filtered, sortOrder);
   }, [
-    activeTab,
+    isHistoricalMode,
+    isSkippedView,
     activeDataset,
     archiveQueues,
     statusFilter,
@@ -1505,24 +1703,22 @@ export function RiwayatPendaftaranContainer({
     rtFilter,
     onlyRecalled,
     debouncedSearch,
-    arsipStatusFilter,
-    arsipSasaran,
     arsipTanggalDari,
     arsipTanggalSampai,
-    arsipPeriodeFilter,
+    periodeFilter,
     arsipRw,
     arsipRt,
-    arsipKluster,
     arsipDomisili,
     arsipSortOrder,
     sortOrder,
   ]);
 
-  // Reset visibleCount saat tab, query pencarian, filter, atau urutan berubah (§13.1)
+  // Reset visibleCount saat mode, query pencarian, filter, atau urutan berubah
   useEffect(() => {
     setVisibleCount(16);
   }, [
     activeTab,
+    isHistoricalMode,
     debouncedSearch,
     statusFilter,
     klusterFilter,
@@ -1531,12 +1727,9 @@ export function RiwayatPendaftaranContainer({
     onlyRecalled,
     arsipTanggalDari,
     arsipTanggalSampai,
-    arsipSasaran,
-    arsipStatusFilter,
-    arsipPeriodeFilter,
+    periodeFilter,
     arsipRw,
     arsipRt,
-    arsipKluster,
     arsipDomisili,
     arsipSortOrder,
     sortOrder,
@@ -1585,7 +1778,11 @@ export function RiwayatPendaftaranContainer({
   }, [visibleCount, filteredDataset.length, isLoadingMore]);
 
   // Handler Panggil Ulang Antrean Dilewati (§4.1, §4.3)
+  // Guardrail keras: tolak ID historis berawalan `rp-` karena endpoint recall menargetkan tabel `antrean`.
   async function handleRecall(queueId: string) {
+    if (!queueId || queueId.startsWith("rp-")) {
+      return;
+    }
     setPendingRecallId(queueId);
     try {
       const response = await fetchClient(`/api/queue/${queueId}/recall`, {
@@ -1649,25 +1846,24 @@ export function RiwayatPendaftaranContainer({
 
   // Handler manual muat ulang (terdaftar tunggal di navbar TopHeader)
   const handleManualRefresh = useCallback(() => {
-    if (activeTab === "arsip-pendaftaran") {
+    if (isHistoricalMode) {
       void fetchArchiveData(true);
     } else {
       void fetchData(true);
     }
-  }, [activeTab, fetchArchiveData, fetchData]);
+  }, [isHistoricalMode, fetchArchiveData, fetchData]);
 
-  const headerSyncButtonId =
-    activeTab === "arsip-pendaftaran"
-      ? "btn-refresh-riwayat-pendaftaran-arsip"
-      : activeTab === "antrean-dilewati"
-        ? "btn-refresh-riwayat-pendaftaran-dilewati"
-        : "btn-refresh-riwayat-pendaftaran";
+  const headerSyncButtonId = isSkippedView
+    ? "btn-refresh-riwayat-pendaftaran-dilewati"
+    : "btn-refresh-riwayat-pendaftaran-data";
 
   const headerSyncConnectionText = !isOnline
     ? "Terputus — Menyambungkan ulang..."
-    : activeTab === "arsip-pendaftaran"
-      ? "Tersinkron dengan data arsip pendaftaran terbaru."
-      : "Tersinkron dengan data riwayat pendaftaran terbaru secara real-time.";
+    : isSkippedView
+      ? "Tersinkron dengan data antrean dilewati terbaru secara real-time."
+      : isHistoricalMode
+        ? "Tersinkron dengan data pendaftaran terbaru."
+        : "Tersinkron dengan data pendaftaran terbaru secara real-time.";
 
   useRegisterHeaderSync({
     buttonId: headerSyncButtonId,
@@ -1675,26 +1871,60 @@ export function RiwayatPendaftaranContainer({
     isLoading: isRefreshing,
     isOnline,
     lastSyncTime,
-    refreshLabel: isRefreshing ? "Menyinkronkan data" : "Muat ulang data",
+    refreshLabel: isRefreshing
+      ? "Menyinkronkan data"
+      : isSkippedView
+        ? "Muat ulang antrean dilewati"
+        : "Muat ulang data pendaftaran",
     onRefresh: handleManualRefresh,
   });
 
-  // Cek apakah filter operasional sedang aktif (Antrean Hari Ini / Antrean Dilewati)
-  const hasActiveOperationalFilters = Boolean(
-    searchQuery ||
-      (activeTab === "antrean-hari-ini" && statusFilter !== "ALL") ||
-      klusterFilter ||
-      sasaranFilter ||
-      rtFilter ||
-      (activeTab === "antrean-hari-ini" && onlyRecalled) ||
-      sortOrder !== "nomor",
+  // Cek apakah filter Antrean Dilewati sedang aktif
+  const hasActiveSkippedFilters = Boolean(
+    searchQuery || klusterFilter || sasaranFilter || rtFilter || sortOrder !== "nomor",
   );
 
-  // Reset filter operasional (Antrean Hari Ini / Antrean Dilewati)
-  const handleResetOperationalFilters = () => {
+  // Reset filter Antrean Dilewati
+  const handleResetSkippedFilters = () => {
     if (searchTimeoutRef.current) {
       clearTimeout(searchTimeoutRef.current);
     }
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setKlusterFilter("");
+    setSasaranFilter("");
+    setRtFilter("");
+    setSortOrder("nomor");
+  };
+
+  // Cek apakah filter Data Pendaftaran sedang aktif (dibanding default HARI_INI bersih)
+  const hasActiveDataFilters = Boolean(
+    periodeFilter !== "HARI_INI" ||
+      arsipTanggalDari ||
+      arsipTanggalSampai ||
+      searchQuery ||
+      statusFilter !== "ALL" ||
+      klusterFilter ||
+      sasaranFilter ||
+      rtFilter ||
+      onlyRecalled ||
+      sortOrder !== "nomor" ||
+      arsipRw ||
+      arsipRt ||
+      arsipDomisili ||
+      arsipSortOrder !== "terbaru",
+  );
+
+  // Reset filter Data Pendaftaran kembali ke default HARI_INI
+  const handleResetDataFilters = () => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+    safeAbortController(archiveAbortControllerRef.current);
+    archiveAbortControllerRef.current = null;
+    setPeriodeFilter("HARI_INI");
+    setArsipTanggalDari("");
+    setArsipTanggalSampai("");
     setSearchQuery("");
     setDebouncedSearch("");
     setStatusFilter("ALL");
@@ -1703,54 +1933,41 @@ export function RiwayatPendaftaranContainer({
     setRtFilter("");
     setOnlyRecalled(false);
     setSortOrder("nomor");
-  };
-
-  // Cek apakah filter arsip sedang aktif
-  const hasActiveArsipFilters = Boolean(
-    arsipPeriodeFilter !== "MTD" ||
-      arsipTanggalDari ||
-      arsipTanggalSampai ||
-      arsipSasaran ||
-      arsipStatusFilter !== "ALL" ||
-      arsipRw ||
-      arsipRt ||
-      arsipKluster ||
-      arsipDomisili ||
-      arsipSortOrder !== "terbaru" ||
-      searchQuery,
-  );
-
-  // Reset filter khusus arsip
-  const handleResetArsipFilters = () => {
-    if (searchTimeoutRef.current) {
-      clearTimeout(searchTimeoutRef.current);
-    }
-    setArsipPeriodeFilter("MTD");
-    setArsipTanggalDari("");
-    setArsipTanggalSampai("");
-    setArsipSasaran("");
-    setArsipStatusFilter("ALL");
     setArsipRw("");
     setArsipRt("");
-    setArsipKluster("");
     setArsipDomisili("");
     setArsipSortOrder("terbaru");
-    setSearchQuery("");
-    setDebouncedSearch("");
+    syncPeriodeToUrl("HARI_INI");
+    lastPollErrorKeyRef.current = null;
+    forceNotifyOnOnlineRef.current = false;
+    dismissErrorToast();
   };
+
+  const formattedCustomDateLabel =
+    arsipTanggalDari && arsipTanggalSampai
+      ? `${arsipTanggalDari} s/d ${arsipTanggalSampai}`
+      : arsipTanggalDari
+        ? `Mulai ${arsipTanggalDari}`
+        : `Sampai ${arsipTanggalSampai}`;
 
   return (
     <div className="space-y-6">
-      {/* ─── Navigasi Tingkat Kedua: Tabbed Interface (_Global/03.md §5.4, §4.1) ─── */}
+      {/* ─── Navigasi Tingkat Kedua: Tabbed Interface (2 Tab Canonical) ─── */}
       {!hideTabBar && (
         <TabNavigation
           activeTab={activeTab}
           label="Navigasi Menu Riwayat Pendaftaran"
           onTabChange={(id) => {
-            setInternalActiveTab(id as RiwayatPendaftaranTabId);
+            const nextTab = resolveEffectiveTab(id as RiwayatPendaftaranTabId);
+            setInternalActiveTab(nextTab);
             if (searchTimeoutRef.current) {
               clearTimeout(searchTimeoutRef.current);
             }
+            safeAbortController(archiveAbortControllerRef.current);
+            archiveAbortControllerRef.current = null;
+            safeAbortController(dataAbortControllerRef.current);
+            dataAbortControllerRef.current = null;
+            inFlightDataRef.current = false;
             setSearchQuery("");
             setDebouncedSearch("");
             setStatusFilter("ALL");
@@ -1759,14 +1976,11 @@ export function RiwayatPendaftaranContainer({
             setRtFilter("");
             setOnlyRecalled(false);
             setSortOrder("nomor");
-            setArsipPeriodeFilter("MTD");
+            setPeriodeFilter("HARI_INI");
             setArsipTanggalDari("");
             setArsipTanggalSampai("");
-            setArsipSasaran("");
-            setArsipStatusFilter("ALL");
             setArsipRw("");
             setArsipRt("");
-            setArsipKluster("");
             setArsipDomisili("");
             setArsipSortOrder("terbaru");
             lastPollErrorKeyRef.current = null;
@@ -1777,21 +1991,21 @@ export function RiwayatPendaftaranContainer({
         />
       )}
 
-      {/* ─── Kontrol Navigasi: Kolom Pencarian & Filter Status (§1.2, §8.1, §8.2, §8.3, §12.1) ─── */}
+      {/* ─── Kontrol Navigasi: Kolom Pencarian, Periode & Filter Adaptif ─── */}
       <div
         style={revealStyle(OP_REVEAL_DELAY.banner)}
         className="op-reveal flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-4 shadow-xs"
       >
-        {/* Baris 1: Pencarian dan Filter Status / Periode */}
+        {/* Baris 1: Pencarian + Dropdown Periode & Rentang Tanggal (Data Pendaftaran) atau Urutkan (Antrean Dilewati) */}
         <div
-          className={`flex ${activeTab === "arsip-pendaftaran"
+          className={`flex ${!isSkippedView
             ? "flex-wrap items-center gap-2"
             : "flex-col gap-3 sm:flex-row sm:items-center"
             }`}
         >
-          {activeTab === "arsip-pendaftaran" ? (
+          {!isSkippedView ? (
             <>
-              {/* Kolom Pencarian Arsip Pendaftaran */}
+              {/* Kolom Pencarian Data Pendaftaran */}
               <div className="relative w-full sm:w-auto sm:flex-1 min-w-0">
                 <Search
                   size={14}
@@ -1817,14 +2031,35 @@ export function RiwayatPendaftaranContainer({
                 )}
               </div>
 
-              {/* 1. Dropdown Filter Periode baru (MTD / YTD / Semua) */}
-              <div className="group relative w-full sm:w-48 min-w-[180px] shrink-0">
+              {/* 1. Dropdown Filter Periode (Hari Ini default / MTD / YTD / Semua) */}
+              <div
+                className="group relative w-full sm:w-48 min-w-[180px] shrink-0"
+                title={
+                  hasCustomDateRange
+                    ? "Rentang tanggal kustom diprioritaskan — pilih periode untuk mereset tanggal kustom"
+                    : "Filter periode data pendaftaran"
+                }
+              >
                 <Calendar
                   size={14}
-                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  className={cn(
+                    "pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 z-10",
+                    hasCustomDateRange ? "text-muted-foreground/70" : "text-muted-foreground",
+                  )}
                 />
-                <div className="flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
-                  <span className="truncate">{activePeriodeLabel}</span>
+                <div
+                  className={cn(
+                    "flex items-center justify-center h-8 w-full rounded-md border pl-7 pr-6 text-xs font-roboto font-medium text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                    hasCustomDateRange
+                      ? "border-dashed border-border bg-muted/60 text-muted-foreground"
+                      : periodeFilter !== "HARI_INI"
+                        ? "border-primary/40 bg-primary/5 text-primary"
+                        : "border-input bg-background text-foreground",
+                  )}
+                >
+                  <span className="truncate">
+                    {hasCustomDateRange ? "Mengikuti Tanggal" : activePeriodeLabel}
+                  </span>
                 </div>
                 <ChevronDown
                   size={14}
@@ -1832,10 +2067,12 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id="filter-arsip-periode-select"
-                  value={arsipPeriodeFilter}
-                  onChange={(e) => setArsipPeriodeFilter(e.target.value as "MTD" | "YTD" | "SEMUA")}
+                  value={periodeFilter}
+                  onChange={(e) =>
+                    handlePeriodeChange(e.target.value as PendaftaranPeriodeFilter)
+                  }
                   aria-label="Filter periode pendaftaran"
-                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  style={{ fontFamily: "var(--font-roboto), Roboto, sans-serif", fontSize: "12px" }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
                 >
                   {PERIODE_PENDAFTARAN_OPTIONS.map((opt) => (
@@ -1843,7 +2080,11 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px', textAlign: 'center' }}
+                      style={{
+                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                        fontSize: "12px",
+                        textAlign: "center",
+                      }}
                     >
                       {opt.label}
                     </option>
@@ -1851,12 +2092,14 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 2. Kotak Filter Tanggal Dari s/d Tanggal Sampai */}
+              {/* 2. Rentang Tanggal Kustom (diprioritaskan di atas periode bila diisi) */}
               <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
                 <DatepickerDMY
                   id="filter-arsip-tanggal-dari"
                   value={arsipTanggalDari}
-                  onChange={(newVal) => setArsipTanggalDari(newVal)}
+                  onChange={(newVal) =>
+                    handleDateRangeChange(newVal, arsipTanggalSampai)
+                  }
                   max={arsipTanggalSampai || undefined}
                   className="w-full sm:w-36"
                   triggerClassName="h-8 text-xs rounded-md"
@@ -1867,7 +2110,9 @@ export function RiwayatPendaftaranContainer({
                 <DatepickerDMY
                   id="filter-arsip-tanggal-sampai"
                   value={arsipTanggalSampai}
-                  onChange={(newVal) => setArsipTanggalSampai(newVal)}
+                  onChange={(newVal) =>
+                    handleDateRangeChange(arsipTanggalDari, newVal)
+                  }
                   min={arsipTanggalDari || undefined}
                   className="w-full sm:w-36"
                   triggerClassName="h-8 text-xs rounded-md"
@@ -1878,7 +2123,7 @@ export function RiwayatPendaftaranContainer({
             </>
           ) : (
             <>
-              {/* Input Pencarian Tab Antrean Hari Ini & Dilewati */}
+              {/* Input Pencarian Antrean Dilewati */}
               <div className="relative w-full sm:flex-1 min-w-0">
                 <Search
                   size={14}
@@ -1904,175 +2149,124 @@ export function RiwayatPendaftaranContainer({
                 )}
               </div>
 
-              {/* Filter Status & Kontrol Pengurutan (Tab Antrean Hari Ini & Dilewati) */}
+              {/* Kontrol Pengurutan Antrean Dilewati */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {/* Dropdown Status hanya untuk Antrean Hari Ini (tanpa opsi Dilewati) */}
-                {activeTab === "antrean-hari-ini" && (
-                  <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[136px]">
-                    <Filter
-                      size={14}
-                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                    />
-                    <div
-                      className={cn(
-                        "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
-                        statusFilter !== "ALL" &&
-                          "border-primary/40 bg-primary/5 text-primary",
-                      )}
-                    >
-                      <span className="truncate">
-                        {STATUS_FILTER_LABELS[statusFilter] ?? "Semua"}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      size={14}
-                      className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                    />
-                    <select
-                      id="filter-status-select"
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      aria-label="Filter status antrean"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                      }}
-                      className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
-                    >
-                      {TODAY_STATUS_OPTIONS.map((opt) => (
-                        <option
-                          key={opt.value}
-                          value={opt.value}
-                          className="text-center font-roboto text-xs"
-                          style={{
-                            fontFamily:
-                              "var(--font-roboto), Roboto, sans-serif",
-                            fontSize: "12px",
-                            textAlign: "center",
-                          }}
-                        >
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[144px] shrink-0">
+                  <ArrowUpDown
+                    size={14}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <div
+                    className={cn(
+                      "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                      sortOrder !== "nomor" &&
+                        "border-primary/40 bg-primary/5 text-primary",
+                    )}
+                  >
+                    <span className="truncate">
+                      {sortOrder === "nomor"
+                        ? "Nomor Antrean"
+                        : sortOrder === "waktu-asc"
+                          ? "Terlama ke Terbaru"
+                          : sortOrder === "waktu-desc"
+                            ? "Terbaru ke Terlama"
+                            : "Nama A-Z"}
+                    </span>
                   </div>
-                )}
-
-                {/* Kontrol Pengurutan Antrean Hari Ini & Antrean Dilewati (§Poin 7) */}
-                {(activeTab === "antrean-hari-ini" ||
-                  activeTab === "antrean-dilewati") && (
-                  <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[144px] shrink-0">
-                    <ArrowUpDown
-                      size={14}
-                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                    />
-                    <div
-                      className={cn(
-                        "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
-                        sortOrder !== "nomor" &&
-                          "border-primary/40 bg-primary/5 text-primary",
-                      )}
-                    >
-                      <span className="truncate">
-                        {sortOrder === "nomor"
-                          ? "Nomor Antrean"
-                          : sortOrder === "waktu-asc"
-                            ? "Terlama ke Terbaru"
-                            : sortOrder === "waktu-desc"
-                              ? "Terbaru ke Terlama"
-                              : "Nama A-Z"}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      size={14}
-                      className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
-                    />
-                    <select
-                      id={
-                        activeTab === "antrean-hari-ini"
-                          ? "sort-antrean-hari-ini-select"
-                          : "sort-antrean-dilewati-select"
-                      }
-                      value={sortOrder}
-                      onChange={(e) =>
-                        setSortOrder(e.target.value as RiwayatSortOrder)
-                      }
-                      aria-label={
-                        activeTab === "antrean-hari-ini"
-                          ? "Pilihan urutan antrean hari ini"
-                          : "Pilihan urutan antrean dilewati"
-                      }
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                      }}
-                      className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
-                    >
-                      <option
-                        value="nomor"
-                        className="text-center font-roboto text-xs"
-                        style={{
-                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                          fontSize: "12px",
-                          textAlign: "center",
-                        }}
-                      >
-                        Nomor Antrean
-                      </option>
-                      <option
-                        value="waktu-asc"
-                        className="text-center font-roboto text-xs"
-                        style={{
-                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                          fontSize: "12px",
-                          textAlign: "center",
-                        }}
-                      >
-                        Terlama ke Terbaru
-                      </option>
-                      <option
-                        value="waktu-desc"
-                        className="text-center font-roboto text-xs"
-                        style={{
-                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                          fontSize: "12px",
-                          textAlign: "center",
-                        }}
-                      >
-                        Terbaru ke Terlama
-                      </option>
-                      <option
-                        value="nama-az"
-                        className="text-center font-roboto text-xs"
-                        style={{
-                          fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                          fontSize: "12px",
-                          textAlign: "center",
-                        }}
-                      >
-                        Nama A-Z
-                      </option>
-                    </select>
-                  </div>
-                )}
+                  <ChevronDown
+                    size={14}
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <select
+                    id="sort-antrean-dilewati-select"
+                    value={sortOrder}
+                    onChange={(e) =>
+                      setSortOrder(e.target.value as RiwayatSortOrder)
+                    }
+                    aria-label="Pilihan urutan antrean dilewati"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                    }}
+                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                  >
+                    <option value="nomor" className="text-center font-roboto text-xs">
+                      Nomor Antrean
+                    </option>
+                    <option value="waktu-asc" className="text-center font-roboto text-xs">
+                      Terlama ke Terbaru
+                    </option>
+                    <option value="waktu-desc" className="text-center font-roboto text-xs">
+                      Terbaru ke Terlama
+                    </option>
+                    <option value="nama-az" className="text-center font-roboto text-xs">
+                      Nama A-Z
+                    </option>
+                  </select>
+                </div>
               </div>
             </>
           )}
         </div>
 
-        {/* Baris 2: Filter Tambahan Tab Antrean Hari Ini & Antrean Dilewati */}
-        {(activeTab === "antrean-hari-ini" ||
-          activeTab === "antrean-dilewati") && (
-          <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+        {/* Baris 2: Filter Adaptif Mode HARI_INI & Antrean Dilewati */}
+        {(isRealtimeTodayMode || isSkippedView) && (
+          <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs">
             <div
               className={cn(
                 "grid grid-cols-2 gap-2 flex-1 min-w-0",
-                activeTab === "antrean-hari-ini"
-                  ? "sm:grid-cols-4"
+                isRealtimeTodayMode
+                  ? "sm:grid-cols-3 lg:grid-cols-6"
                   : "sm:grid-cols-3",
               )}
             >
-              {/* 1. Kluster / Jalur Antrean */}
+              {/* Status Antrean (khusus HARI_INI, tanpa opsi Dilewati) */}
+              {isRealtimeTodayMode && (
+                <div className="group relative w-full min-w-0">
+                  <Filter
+                    size={14}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <div
+                    className={cn(
+                      "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                      statusFilter !== "ALL" &&
+                        "border-primary/40 bg-primary/5 text-primary",
+                    )}
+                  >
+                    <span className="truncate">
+                      {STATUS_FILTER_LABELS[statusFilter] ?? "Semua"}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    size={14}
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <select
+                    id="filter-status-select"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label="Filter status antrean"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                    }}
+                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                  >
+                    {TODAY_STATUS_OPTIONS.map((opt) => (
+                      <option
+                        key={opt.value}
+                        value={opt.value}
+                        className="text-center font-roboto text-xs"
+                      >
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Kluster / Jalur Antrean */}
               <div className="group relative w-full min-w-0">
                 <Layers
                   size={14}
@@ -2097,7 +2291,7 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id={
-                    activeTab === "antrean-hari-ini"
+                    isRealtimeTodayMode
                       ? "filter-hari-ini-kluster-select"
                       : "filter-dilewati-kluster-select"
                   }
@@ -2115,11 +2309,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2127,7 +2316,7 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 2. Sasaran Saat Daftar (dinamis dari aturanStatusUsia) */}
+              {/* Sasaran Saat Daftar (dinamis dari aturanStatusUsia) */}
               <div className="group relative w-full min-w-0">
                 <Users
                   size={14}
@@ -2152,7 +2341,7 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id={
-                    activeTab === "antrean-hari-ini"
+                    isRealtimeTodayMode
                       ? "filter-hari-ini-sasaran-select"
                       : "filter-dilewati-sasaran-select"
                   }
@@ -2170,11 +2359,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2182,11 +2366,11 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 3. RT (dinamis tanpa filter RW karena kegiatan operasional 1 RW) */}
+              {/* RT (dinamis aktif tanpa RW karena operasional berlangsung 1 RW) */}
               <div
                 className={cn(
                   "group relative w-full min-w-0",
-                  activeTab === "antrean-dilewati" && "col-span-2 sm:col-span-1",
+                  isSkippedView && "col-span-2 sm:col-span-1",
                 )}
               >
                 <MapPin
@@ -2211,7 +2395,7 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id={
-                    activeTab === "antrean-hari-ini"
+                    isRealtimeTodayMode
                       ? "filter-hari-ini-rt-select"
                       : "filter-dilewati-rt-select"
                   }
@@ -2229,11 +2413,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2241,8 +2420,8 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 4. Toggle Hanya Panggilan Ulang (khusus Antrean Hari Ini) */}
-              {activeTab === "antrean-hari-ini" && (
+              {/* Toggle Hanya Panggilan Ulang (khusus mode HARI_INI) */}
+              {isRealtimeTodayMode && (
                 <button
                   id="toggle-hanya-panggilan-ulang"
                   type="button"
@@ -2259,32 +2438,119 @@ export function RiwayatPendaftaranContainer({
                   <span className="truncate">Hanya Panggilan Ulang</span>
                 </button>
               )}
+
+              {/* Kontrol Pengurutan Mode HARI_INI */}
+              {isRealtimeTodayMode && (
+                <div className="group relative w-full min-w-0">
+                  <ArrowUpDown
+                    size={14}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <div
+                    className={cn(
+                      "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
+                      sortOrder !== "nomor" &&
+                        "border-primary/40 bg-primary/5 text-primary",
+                    )}
+                  >
+                    <span className="truncate">
+                      {sortOrder === "nomor"
+                        ? "Nomor Antrean"
+                        : sortOrder === "waktu-asc"
+                          ? "Terlama ke Terbaru"
+                          : sortOrder === "waktu-desc"
+                            ? "Terbaru ke Terlama"
+                            : "Nama A-Z"}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    size={14}
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground z-10"
+                  />
+                  <select
+                    id="sort-antrean-hari-ini-select"
+                    value={sortOrder}
+                    onChange={(e) =>
+                      setSortOrder(e.target.value as RiwayatSortOrder)
+                    }
+                    aria-label="Pilihan urutan data pendaftaran hari ini"
+                    style={{
+                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                      fontSize: "12px",
+                    }}
+                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
+                  >
+                    <option value="nomor" className="text-center font-roboto text-xs">
+                      Nomor Antrean
+                    </option>
+                    <option value="waktu-asc" className="text-center font-roboto text-xs">
+                      Terlama ke Terbaru
+                    </option>
+                    <option value="waktu-desc" className="text-center font-roboto text-xs">
+                      Terbaru ke Terlama
+                    </option>
+                    <option value="nama-az" className="text-center font-roboto text-xs">
+                      Nama A-Z
+                    </option>
+                  </select>
+                </div>
+              )}
             </div>
 
-            {hasActiveOperationalFilters && (
-              <Button
-                id={
-                  activeTab === "antrean-hari-ini"
-                    ? "btn-reset-filter-hari-ini"
-                    : "btn-reset-filter-dilewati"
-                }
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleResetOperationalFilters}
-                className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center shrink-0 rounded-md"
-              >
-                <RotateCcw size={12} />
-                <span>Reset Filter</span>
-              </Button>
-            )}
+            {/* Baris Info Ringkas / Tautan Antrean Dilewati & Reset Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              {isRealtimeTodayMode ? (
+                <p className="inline-flex items-start sm:items-center gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                  <Info size={13} className="shrink-0 mt-0.5 sm:mt-0 text-primary" />
+                  <span>
+                    Antrean yang dilewati hari ini dikelola melalui submenu{" "}
+                    <Link
+                      href="/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati"
+                      className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80"
+                    >
+                      Antrean Dilewati
+                    </Link>{" "}
+                    (untuk aksi Panggil Ulang).
+                  </span>
+                </p>
+              ) : (
+                <span />
+              )}
+
+              {isRealtimeTodayMode && hasActiveDataFilters && (
+                <Button
+                  id="btn-reset-filter-data-pendaftaran"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResetDataFilters}
+                  className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center shrink-0 rounded-md"
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset Filter</span>
+                </Button>
+              )}
+
+              {isSkippedView && hasActiveSkippedFilters && (
+                <Button
+                  id="btn-reset-filter-dilewati"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResetSkippedFilters}
+                  className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center shrink-0 rounded-md"
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset Filter</span>
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Baris 2: Filter Interaktif Khusus Tab Arsip Pendaftaran (§8.2, §8.3) */}
-        {activeTab === "arsip-pendaftaran" && (
+        {/* Baris 2: Filter Interaktif Mode Historis / Lintas Hari (MTD, YTD, SEMUA, Tanggal Kustom) */}
+        {isHistoricalMode && (
           <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs">
-            {/* Grid Filter Presisi & Sorting: 4 kolom simetris (sm+), 2 kolom (mobile) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {/* 1. Filter RW (snapshot historis rt_rw_saat_daftar) */}
               <div className="group relative w-full min-w-0">
@@ -2324,11 +2590,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2374,11 +2635,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2395,13 +2651,13 @@ export function RiwayatPendaftaranContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
-                    arsipKluster !== "" &&
+                    klusterFilter !== "" &&
                       "border-primary/40 bg-primary/5 text-primary",
                   )}
                 >
                   <span className="truncate">
                     {KLUSTER_FILTER_OPTIONS.find(
-                      (opt) => opt.value === arsipKluster,
+                      (opt) => opt.value === klusterFilter,
                     )?.label || "Semua Kluster"}
                   </span>
                 </div>
@@ -2411,9 +2667,9 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id="filter-arsip-kluster-select"
-                  value={arsipKluster}
-                  onChange={(e) => setArsipKluster(e.target.value)}
-                  aria-label="Filter kluster atau jalur antrean arsip"
+                  value={klusterFilter}
+                  onChange={(e) => setKlusterFilter(e.target.value)}
+                  aria-label="Filter kluster atau jalur antrean"
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
                     fontSize: "12px",
@@ -2425,11 +2681,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2437,7 +2688,7 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 4. Filter Sasaran Individu Dinamis (Snapshot sasaran_saat_daftar §8.3) */}
+              {/* 4. Filter Sasaran Individu Dinamis (Snapshot sasaran_saat_daftar) */}
               <div className="group relative w-full min-w-0">
                 <Users
                   size={14}
@@ -2446,13 +2697,13 @@ export function RiwayatPendaftaranContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
-                    arsipSasaran !== "" &&
+                    sasaranFilter !== "" &&
                       "border-primary/40 bg-primary/5 text-primary",
                   )}
                 >
                   <span className="truncate">
                     {sasaranFilterOptions.find(
-                      (opt) => opt.value === arsipSasaran,
+                      (opt) => opt.value === sasaranFilter,
                     )?.label || "Semua Sasaran"}
                   </span>
                 </div>
@@ -2462,8 +2713,8 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id="filter-arsip-sasaran-select"
-                  value={arsipSasaran}
-                  onChange={(e) => setArsipSasaran(e.target.value)}
+                  value={sasaranFilter}
+                  onChange={(e) => setSasaranFilter(e.target.value)}
                   aria-label="Filter sasaran individu saat daftar"
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
@@ -2476,11 +2727,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2488,7 +2734,7 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 5. Filter Domisili (membaca nilai terkini master_warga.domisili) */}
+              {/* 5. Filter Domisili (nilai terkini master_warga.domisili) */}
               <div className="group relative w-full min-w-0">
                 <Home
                   size={14}
@@ -2515,7 +2761,7 @@ export function RiwayatPendaftaranContainer({
                   id="filter-arsip-domisili-select"
                   value={arsipDomisili}
                   onChange={(e) => setArsipDomisili(e.target.value)}
-                  aria-label="Filter domisili arsip"
+                  aria-label="Filter domisili pendaftaran"
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
                     fontSize: "12px",
@@ -2527,11 +2773,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2539,7 +2780,7 @@ export function RiwayatPendaftaranContainer({
                 </select>
               </div>
 
-              {/* 6. Filter Status Akhir: Selesai atau Dilewati (§8.2) */}
+              {/* 6. Filter Status Adaptif Lintas Hari (mencakup status aktif hari ini + Selesai & Dilewati) */}
               <div className="group relative w-full min-w-0">
                 <Filter
                   size={14}
@@ -2548,16 +2789,12 @@ export function RiwayatPendaftaranContainer({
                 <div
                   className={cn(
                     "flex items-center justify-center h-8 w-full rounded-md border border-input bg-background pl-7 pr-6 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all",
-                    arsipStatusFilter !== "ALL" &&
+                    statusFilter !== "ALL" &&
                       "border-primary/40 bg-primary/5 text-primary",
                   )}
                 >
                   <span className="truncate">
-                    {arsipStatusFilter === "SELESAI"
-                      ? "Selesai"
-                      : arsipStatusFilter === "DILEWATI"
-                        ? "Dilewati"
-                        : "Semua"}
+                    {STATUS_FILTER_LABELS[statusFilter] ?? "Semua"}
                   </span>
                 </div>
                 <ChevronDown
@@ -2566,52 +2803,28 @@ export function RiwayatPendaftaranContainer({
                 />
                 <select
                   id="filter-arsip-status-select"
-                  value={arsipStatusFilter}
-                  onChange={(e) => setArsipStatusFilter(e.target.value)}
-                  aria-label="Filter status akhir arsip"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label="Filter status data pendaftaran"
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
                     fontSize: "12px",
                   }}
                   className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-md focus:outline-none font-roboto text-xs"
                 >
-                  <option
-                    value="ALL"
-                    className="text-center font-roboto text-xs"
-                    style={{
-                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                      fontSize: "12px",
-                      textAlign: "center",
-                    }}
-                  >
-                    Semua
-                  </option>
-                  <option
-                    value="SELESAI"
-                    className="text-center font-roboto text-xs"
-                    style={{
-                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                      fontSize: "12px",
-                      textAlign: "center",
-                    }}
-                  >
-                    Selesai
-                  </option>
-                  <option
-                    value="DILEWATI"
-                    className="text-center font-roboto text-xs"
-                    style={{
-                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                      fontSize: "12px",
-                      textAlign: "center",
-                    }}
-                  >
-                    Dilewati
-                  </option>
+                  {HISTORICAL_STATUS_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
-              {/* 7. Sorting Arsip Pendaftaran (col-span-2 agar baris kedua penuh & simetris) */}
+              {/* 7. Sorting Data Lintas Hari (col-span-2 agar baris kedua simetris) */}
               <div className="col-span-2 sm:col-span-2 group relative w-full min-w-0">
                 <ArrowUpDown
                   size={14}
@@ -2640,7 +2853,7 @@ export function RiwayatPendaftaranContainer({
                   onChange={(e) =>
                     setArsipSortOrder(e.target.value as ArchiveSortOrder)
                   }
-                  aria-label="Urutkan arsip pendaftaran"
+                  aria-label="Urutkan data pendaftaran"
                   style={{
                     fontFamily: "var(--font-roboto), Roboto, sans-serif",
                     fontSize: "12px",
@@ -2652,11 +2865,6 @@ export function RiwayatPendaftaranContainer({
                       key={opt.value}
                       value={opt.value}
                       className="text-center font-roboto text-xs"
-                      style={{
-                        fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                        fontSize: "12px",
-                        textAlign: "center",
-                      }}
                     >
                       {opt.label}
                     </option>
@@ -2665,7 +2873,7 @@ export function RiwayatPendaftaranContainer({
               </div>
             </div>
 
-            {/* Baris Aksi Arsip: Muat Lebih Banyak & Reset Filter */}
+            {/* Baris Aksi Historis: Muat Lebih Banyak & Reset Filter */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="w-full sm:w-auto shrink-0 flex items-center">
                 <Button
@@ -2680,8 +2888,8 @@ export function RiwayatPendaftaranContainer({
                   className="h-8 w-full sm:w-auto gap-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors rounded-md border border-input shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
                   title={
                     visibleCount < filteredDataset.length
-                      ? `Muat data arsip berikutnya (${filteredDataset.length - visibleCount} tersisa)`
-                      : "Seluruh data arsip telah dimuat"
+                      ? `Muat data berikutnya (${filteredDataset.length - visibleCount} tersisa)`
+                      : "Seluruh data telah dimuat"
                   }
                 >
                   {isLoadingMore ? (
@@ -2703,13 +2911,13 @@ export function RiwayatPendaftaranContainer({
                 </Button>
               </div>
 
-              {hasActiveArsipFilters && (
+              {hasActiveDataFilters && (
                 <Button
-                  id="btn-reset-filter-arsip"
+                  id="btn-reset-filter-data-pendaftaran"
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={handleResetArsipFilters}
+                  onClick={handleResetDataFilters}
                   className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground self-end sm:self-center rounded-md"
                 >
                   <RotateCcw size={12} />
@@ -2723,7 +2931,7 @@ export function RiwayatPendaftaranContainer({
 
       {/* Loading Indicator Awal (Skeleton Shimmer Bertahap) */}
       {isLoading && (
-        <div className="space-y-4 min-h-[360px]" aria-busy="true" aria-label="Memuat data riwayat pendaftaran">
+        <div className="space-y-4 min-h-[360px]" aria-busy="true" aria-label="Memuat data pendaftaran">
           <div style={skeletonStaggerStyle(0)} className="skeleton-stagger h-4 w-56 rounded shimmer-soft" />
           <OperationalCardSkeleton
             count={8}
@@ -2735,10 +2943,10 @@ export function RiwayatPendaftaranContainer({
         </div>
       )}
 
-      {/* ─── TABEL / CARD VIEW KONTEN TAB (§1.1, §2.3, §3.2, §6.1, §9.1) ─── */}
+      {/* ─── CARD VIEW KONTEN ─── */}
       {!isLoading && (
-        <div key={activeTab} className="space-y-4 min-h-[360px]">
-          {/* Header Info Status Tab */}
+        <div key={`${activeTab}-${isHistoricalMode ? "hist" : "today"}`} className="space-y-4 min-h-[360px]">
+          {/* Header Info Status & Pill Ringkasan */}
           <div
             style={revealStyle(20)}
             className="op-reveal flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-muted-foreground"
@@ -2750,11 +2958,7 @@ export function RiwayatPendaftaranContainer({
               </strong>{" "}
               {hideTabBar ? "data pada halaman" : "data pada tab"}{" "}
               <strong className="font-semibold text-foreground">
-                {activeTab === "antrean-hari-ini"
-                  ? "Antrean Hari Ini"
-                  : activeTab === "antrean-dilewati"
-                    ? "Antrean Dilewati"
-                    : "Arsip Pendaftaran"}
+                {isSkippedView ? "Antrean Dilewati" : "Data Pendaftaran"}
               </strong>
               {isArchiveLoading && (
                 <Loader2 size={12} className="inline animate-spin text-primary ml-1.5 align-middle" />
@@ -2762,40 +2966,34 @@ export function RiwayatPendaftaranContainer({
             </p>
             {hideTabBar && (
               <div
-                aria-label="Ringkasan jumlah data riwayat pendaftaran"
+                aria-label={
+                  isSkippedView
+                    ? "Ringkasan jumlah antrean dilewati"
+                    : "Ringkasan periode data pendaftaran"
+                }
                 className="flex flex-wrap items-center gap-1.5"
               >
-                {tabsWithBadges.map((tab) => {
-                  const isCurrent = tab.id === activeTab;
-                  return (
-                    <span
-                      key={tab.id}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
-                        isCurrent
-                          ? "border-primary/30 bg-primary/10 text-primary"
-                          : "border-border/80 bg-background text-muted-foreground"
-                      )}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                          isCurrent
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-foreground"
-                        )}
-                      >
-                        {tab.badge}
-                      </span>
+                {isSkippedView ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary whitespace-nowrap">
+                    <span>Antrean Dilewati</span>
+                    <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">
+                      {skippedQueues.length}
                     </span>
-                  );
-                })}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
+                    <span>
+                      {hasCustomDateRange
+                        ? `Tanggal: ${formattedCustomDateLabel}`
+                        : `Periode: ${activePeriodeLabel}`}
+                    </span>
+                  </span>
+                )}
               </div>
             )}
           </div>
 
-          {activeTab === "arsip-pendaftaran" && isArchiveLoading && filteredDataset.length === 0 ? (
+          {isHistoricalMode && isArchiveLoading && filteredDataset.length === 0 ? (
             <OperationalCardSkeleton
               count={8}
               bodyRows={3}
@@ -2806,30 +3004,99 @@ export function RiwayatPendaftaranContainer({
           ) : filteredDataset.length === 0 ? (
             <div
               style={revealStyle(45)}
-              className="op-reveal flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-12 text-center"
+              className="op-reveal flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-12 text-center px-4"
             >
               <Clock3 size={36} className="text-muted-foreground/60 mb-2" />
               <p className="text-sm font-medium text-foreground">
-                Tidak ada data antrean yang sesuai.
+                Tidak ada data pendaftaran yang sesuai.
               </p>
-              <p className="text-xs text-muted-foreground mt-1">
-                {activeTab === "arsip-pendaftaran"
-                  ? hasActiveArsipFilters
+              <p className="text-xs text-muted-foreground mt-1 max-w-md">
+                {isSkippedView
+                  ? hasActiveSkippedFilters
                     ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
-                    : "Belum ada catatan antrean pada tab ini."
-                  : hasActiveOperationalFilters
-                    ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
-                    : "Belum ada catatan antrean pada tab ini."}
+                    : "Belum ada antrean yang dilewati hari ini."
+                  : isRealtimeTodayMode
+                    ? hasActiveDataFilters
+                      ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
+                      : "Belum ada data pendaftaran hari ini. Ubah filter Periode untuk melihat data sebelumnya."
+                    : hasActiveDataFilters
+                      ? "Coba sesuaikan kata kunci pencarian atau filter yang aktif."
+                      : "Belum ada catatan pendaftaran pada periode ini."}
               </p>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-2 lg:grid-cols-4">
-                {/* Grid: 2 kolom pada tablet dan mobile, 4 kolom pada desktop (_Global/03.md §13.2) */}
                 {displayedDataset.map((queue, cardIdx) => {
-                  const isSkippedTab = activeTab === "antrean-dilewati";
-                  const isArchiveTab = activeTab === "arsip-pendaftaran";
                   const isRecalled = Boolean(queue.recalledAt);
+                  const itemDateStr =
+                    (queue.tanggalDaftar && /^\d{4}-\d{2}-\d{2}/.test(queue.tanggalDaftar)
+                      ? queue.tanggalDaftar.substring(0, 10)
+                      : null) ||
+                    (queue.waktuDaftar && /^\d{4}-\d{2}-\d{2}/.test(queue.waktuDaftar)
+                      ? queue.waktuDaftar.substring(0, 10)
+                      : null);
+                  const isItemToday = itemDateStr === activeTodayWib;
+                  const isHistoricalRecordId = queue.id.startsWith("rp-");
+                  // Aksi kartu ditentukan per item berdasarkan tanggal aktual item (bukan nama periode)
+                  const canReprintReceipt =
+                    !isSkippedView && isItemToday && queue.status !== "DILEWATI";
+                  const canRecallQueue = isSkippedView && !isHistoricalRecordId;
+                  const isReadOnlyPastItem = !isSkippedView && !isItemToday;
+                  const isTodaySkippedInHistorical =
+                    !isSkippedView && isItemToday && queue.status === "DILEWATI";
+
+                  let timeLabelPrefix = "Daftar: ";
+                  let timeColorClass = "text-muted-foreground";
+                  let timeValue = queue.waktuDaftar
+                    ? new Date(queue.waktuDaftar).toLocaleTimeString("id-ID", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : queue.waktu ?? "-";
+
+                  if (queue.status === "SELESAI") {
+                    timeLabelPrefix = "Selesai: ";
+                    timeColorClass = "text-emerald-600";
+                    timeValue = queue.waktuSelesai
+                      ? new Date(queue.waktuSelesai).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "-";
+                  } else if (queue.status === "DILEWATI") {
+                    timeLabelPrefix = "Dilewati: ";
+                    timeColorClass = "text-destructive";
+                    timeValue = queue.waktuDilewati
+                      ? new Date(queue.waktuDilewati).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : queue.waktu ?? "-";
+                  } else if (queue.status === "DIPANGGIL") {
+                    timeLabelPrefix = "Dipanggil: ";
+                    timeColorClass = "text-amber-600";
+                    timeValue = queue.waktuDipanggil
+                      ? new Date(queue.waktuDipanggil).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : timeValue;
+                  } else if (queue.status === "SEDANG_DIPERIKSA") {
+                    timeLabelPrefix = "Diperiksa: ";
+                    timeColorClass = "text-primary";
+                    timeValue = queue.waktuDiperiksa
+                      ? new Date(queue.waktuDiperiksa).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : queue.waktuDipanggil
+                        ? new Date(queue.waktuDipanggil).toLocaleTimeString("id-ID", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : timeValue;
+                  }
 
                   return (
                     <div
@@ -2862,28 +3129,24 @@ export function RiwayatPendaftaranContainer({
                           <p className="text-base sm:text-xl font-bold tracking-tight text-primary whitespace-nowrap leading-none">
                             {queue.receiptNumber}
                           </p>
-                          {/* Badge Panggilan Ulang hanya bersifat visual UI (§4.6, §12.2) */}
-                          {isRecalled && !isSkippedTab && !isArchiveTab && (
-                            <Badge
-                              variant="outline"
-                              className="border-primary/30 bg-primary/10 text-primary text-[7.5px] sm:text-[8.5px] px-1 py-0.5 font-semibold shrink-0 leading-none whitespace-nowrap tracking-tight"
-                            >
-                              Panggilan Ulang
-                            </Badge>
-                          )}
+                          {/* Badge Panggilan Ulang hanya bersifat visual UI untuk hari berjalan non-dilewati */}
+                          {isRecalled &&
+                            isItemToday &&
+                            !isSkippedView &&
+                            queue.status !== "DILEWATI" && (
+                              <Badge
+                                variant="outline"
+                                className="border-primary/30 bg-primary/10 text-primary text-[7.5px] sm:text-[8.5px] px-1 py-0.5 font-semibold shrink-0 leading-none whitespace-nowrap tracking-tight"
+                              >
+                                Panggilan Ulang
+                              </Badge>
+                            )}
                         </div>
                       </div>
 
                       {/* ─── 5 Field Utama Tampilan Depan Kartu ─── */}
                       <div className="pt-2">
-                        {isArchiveTab ? (
-                          /* §9.1 Layout Card View Arsip Pendaftaran:
-                           * 1. Tanggal Pendaftaran
-                           * 2. NIK (dengan badge NIK Sementara jika prefix 99)
-                           * 3. Nama (dari master_warga)
-                           * 4. Sasaran Saat Daftar (Snapshot)
-                           * 5. Waktu Selesai/Dilewati (mengikuti §9.3 Logika Field Waktu)
-                           */
+                        {isHistoricalMode ? (
                           <div className="space-y-1.5 text-xs text-foreground">
                             {/* Field 1: Tanggal Pendaftaran */}
                             <div className="flex items-center gap-1.5 text-muted-foreground min-w-0 text-xs">
@@ -2904,7 +3167,7 @@ export function RiwayatPendaftaranContainer({
                                 </strong>
                               </span>
                             </div>
-                            {/* Field 2: NIK + NIK Sementara badge (_Global/03.md §21.1, §21.2) */}
+                            {/* Field 2: NIK + NIK Sementara badge */}
                             <div className="space-y-0.5">
                               <p className="truncate text-[10.5px] sm:text-xs text-muted-foreground">
                                 NIK: <span className="font-mono text-foreground font-medium">{queue.nik ?? "-"}</span>
@@ -2934,47 +3197,22 @@ export function RiwayatPendaftaranContainer({
                                 {queue.sasaranIndividu ?? "Umum"}
                               </p>
                             </div>
-                            {/* Field 5: Waktu Selesai / Dilewati (§9.3) */}
+                            {/* Field 5: Waktu sesuai status aktual */}
                             <div className="flex items-center gap-1.5 text-muted-foreground min-w-0 text-xs">
                               <Clock
                                 size={12}
-                                className={`shrink-0 ${queue.status === "SELESAI"
-                                  ? "text-emerald-600"
-                                  : "text-destructive"
-                                  }`}
+                                className={cn("shrink-0", timeColorClass)}
                               />
                               <span className="truncate">
-                                {queue.status === "SELESAI"
-                                  ? "Selesai: "
-                                  : "Dilewati: "}
+                                {timeLabelPrefix}
                                 <strong className="text-foreground font-medium">
-                                  {queue.status === "SELESAI"
-                                    ? queue.waktuSelesai
-                                      ? new Date(queue.waktuSelesai).toLocaleTimeString(
-                                        "id-ID",
-                                        { hour: "2-digit", minute: "2-digit" }
-                                      )
-                                      : "-"
-                                    : queue.waktuDilewati
-                                      ? new Date(queue.waktuDilewati).toLocaleTimeString(
-                                        "id-ID",
-                                        { hour: "2-digit", minute: "2-digit" }
-                                      )
-                                      : queue.waktu ?? "-"}
+                                  {timeValue}
                                 </strong>
                               </span>
                             </div>
                           </div>
-                        ) : isSkippedTab ? (
-                          /* §3.2 Layout Card View Antrean Dilewati:
-                           * 1. Nomor Antrean (di header kartu)
-                           * 2. NIK (dari master_warga + Badge NIK Sementara jika prefix 99)
-                           * 3. Nama (dari master_warga)
-                           * 4. Waktu Dilewati
-                           * 5. Sasaran Saat Daftar (Snapshot)
-                           */
+                        ) : isSkippedView ? (
                           <div className="space-y-1.5 text-xs text-foreground">
-                            {/* Field 2: NIK + NIK Sementara badge (_Global/03.md §21.1, §21.2) */}
                             <div className="space-y-0.5">
                               <p className="truncate text-[10.5px] sm:text-xs text-muted-foreground">
                                 NIK: <span className="font-mono text-foreground font-medium">{queue.nik ?? "-"}</span>
@@ -2985,14 +3223,12 @@ export function RiwayatPendaftaranContainer({
                                 </div>
                               )}
                             </div>
-                            {/* Field 3: Nama Warga */}
                             <p
                               className="font-semibold text-xs text-foreground truncate"
                               title={queue.residentName ?? "Warga Tanpa Nama"}
                             >
                               {queue.residentName ?? "Warga Tanpa Nama"}
                             </p>
-                            {/* Field 4: Waktu Dilewati */}
                             <div className="flex items-center gap-1.5 text-muted-foreground min-w-0 text-xs">
                               <Clock size={12} className="shrink-0 text-destructive" />
                               <span className="truncate">
@@ -3007,7 +3243,6 @@ export function RiwayatPendaftaranContainer({
                                 </strong>
                               </span>
                             </div>
-                            {/* Field 5: Sasaran Saat Daftar (Snapshot) */}
                             <div className="pt-0.5 text-xs min-w-0">
                               <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
                                 Sasaran Saat Daftar:
@@ -3021,11 +3256,7 @@ export function RiwayatPendaftaranContainer({
                             </div>
                           </div>
                         ) : (
-                          /* §2.3 Layout Card View Antrean Hari Ini:
-                           * 1. Nomor Antrean, 2. NIK, 3. Nama, 4. Sasaran Saat Daftar, 5. Status Antrean
-                           */
                           <div className="space-y-1.5 text-xs text-foreground">
-                            {/* Field 2: NIK + NIK Sementara badge */}
                             <div className="space-y-0.5">
                               <p className="truncate text-[10.5px] sm:text-xs text-muted-foreground">
                                 NIK: <span className="font-mono text-foreground font-medium">{queue.nik ?? "-"}</span>
@@ -3036,14 +3267,12 @@ export function RiwayatPendaftaranContainer({
                                 </div>
                               )}
                             </div>
-                            {/* Field 3: Nama Warga */}
                             <p
                               className="font-semibold text-xs text-foreground truncate"
                               title={queue.residentName ?? "Warga Tanpa Nama"}
                             >
                               {queue.residentName ?? "Warga Tanpa Nama"}
                             </p>
-                            {/* Field 4: Sasaran Saat Daftar */}
                             <div className="pt-0.5 text-xs min-w-0">
                               <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
                                 Sasaran Saat Daftar:
@@ -3059,17 +3288,27 @@ export function RiwayatPendaftaranContainer({
                         )}
                       </div>
 
-                      {/* ─── Tombol Aksi di Pojok Kanan Bawah (§2.5, §3.4, §9.4, §10.1, _Global/03.md §16.1) ─── */}
+                      {/* ─── Tombol Aksi di Pojok Kanan Bawah (Guardrail per Tanggal Item & ID) ─── */}
                       <div className="flex items-center justify-end gap-2 border-t border-border/50 pt-3 mt-3">
-                        {/* Tab 3: Read-Only Arsip (§9.4, §10.1) - Tanpa tombol Cetak/Panggil Ulang */}
-                        {isArchiveTab && (
+                        {/* Item hari sebelumnya (< todayWib): selalu read-only tanpa cetak/panggil ulang */}
+                        {isReadOnlyPastItem && (
                           <span className="text-[11px] text-muted-foreground italic mr-auto">
                             Arsip Tersimpan
                           </span>
                         )}
 
-                        {/* Tab 2: Tombol Panggil Ulang (§3.4, §4.1) */}
-                        {isSkippedTab && (
+                        {/* Item hari ini berstatus DILEWATI yang terlihat di MTD/YTD/SEMUA: tanpa cetak/panggil ulang */}
+                        {isTodaySkippedInHistorical && (
+                          <Link
+                            href="/meja-pendaftaran/riwayat-pendaftaran/antrean-dilewati"
+                            className="text-[10.5px] text-muted-foreground italic hover:text-primary hover:underline mr-auto truncate"
+                          >
+                            Di Antrean Dilewati
+                          </Link>
+                        )}
+
+                        {/* Aksi Panggil Ulang HANYA di submenu Antrean Dilewati dengan ID antrean asli */}
+                        {canRecallQueue && (
                           <CardActionButton
                             id={`btn-panggil-ulang-${queue.id}`}
                             label="Panggil Ulang"
@@ -3088,8 +3327,8 @@ export function RiwayatPendaftaranContainer({
                           />
                         )}
 
-                        {/* Tab 1: Tombol Cetak Ulang Struk (§2.5.2, §13.3) */}
-                        {!isSkippedTab && !isArchiveTab && (
+                        {/* Aksi Cetak Ulang Struk HANYA untuk item hari operasional berjalan non-DILEWATI */}
+                        {canReprintReceipt && (
                           <CardActionButton
                             id={`btn-cetak-ulang-${queue.id}`}
                             label="Cetak Ulang Struk"
@@ -3101,7 +3340,7 @@ export function RiwayatPendaftaranContainer({
                           />
                         )}
 
-                        {/* Tombol Lihat selalu tersedia di semua tab (§2.5.1, §3.4, §9.4, _Global/03.md §16.1) */}
+                        {/* Tombol Lihat selalu tersedia */}
                         <CardActionButton
                           id={`btn-lihat-${queue.id}`}
                           label="Lihat Rincian Data"
@@ -3117,19 +3356,19 @@ export function RiwayatPendaftaranContainer({
                 })}
               </div>
 
-              {/* Sentinel Elemen & Indikator Infinite Scroll (§13.1, _Global/03.md §18.5) */}
+              {/* Sentinel Elemen & Indikator Infinite Scroll */}
               {visibleCount < filteredDataset.length ? (
                 <div
                   ref={infiniteSentinelRef}
                   className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground"
                 >
                   <Loader2 size={16} className="animate-spin text-primary" />
-                  <span>Memuat data riwayat pendaftaran berikutnya…</span>
+                  <span>Memuat data pendaftaran berikutnya…</span>
                 </div>
               ) : (
                 filteredDataset.length > 16 && (
                   <div className="py-4 text-center text-xs text-muted-foreground">
-                    Seluruh data riwayat pendaftaran ({filteredDataset.length} data) telah ditampilkan.
+                    Seluruh data pendaftaran ({filteredDataset.length} data) telah ditampilkan.
                   </div>
                 )
               )}

@@ -151,6 +151,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const operationalDate = getOperationalDate();
     const archives = await getRegistrationArchiveQueues({
       search: String(timestamp),
+      periode: "SEMUA",
     });
 
     assert.ok(archives.length >= 3, "Harus menemukan minimal 3 record arsip yang dibuat");
@@ -193,6 +194,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const archivesIbuHamil = await getRegistrationArchiveQueues({
       search: String(timestamp),
       sasaran: "Ibu Hamil",
+      periode: "SEMUA",
     });
 
     assert.equal(archivesIbuHamil.length, 1, "Harus menemukan 1 record dengan sasaran Ibu Hamil");
@@ -202,6 +204,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const archivesLansia = await getRegistrationArchiveQueues({
       search: String(timestamp),
       sasaran: "Lansia",
+      periode: "SEMUA",
     });
 
     assert.equal(archivesLansia.length, 1, "Harus menemukan 1 record dengan sasaran Lansia");
@@ -213,6 +216,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const archivesSelesai = await getRegistrationArchiveQueues({
       search: String(timestamp),
       status: status_antrean.SELESAI,
+      periode: "SEMUA",
     });
 
     assert.equal(archivesSelesai.length, 2, "Harus menemukan 2 record status SELESAI");
@@ -223,6 +227,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const archivesDilewati = await getRegistrationArchiveQueues({
       search: String(timestamp),
       status: status_antrean.DILEWATI,
+      periode: "SEMUA",
     });
 
     assert.equal(archivesDilewati.length, 1, "Harus menemukan 1 record status DILEWATI");
@@ -233,6 +238,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
   await t.test("§9.1, §9.2, §9.3: Kelengkapan 5 Field Utama Card View & Field Lengkap Rincian Arsip", async () => {
     const archives = await getRegistrationArchiveQueues({
       search: String(timestamp),
+      periode: "SEMUA",
     });
 
     const itemSelesai = archives.find((a) => a.receiptNumber === "A-801");
@@ -259,6 +265,7 @@ test("Tab Arsip Pendaftaran, Reset Harian & Fallback (§2.2, §5.1, §6, §7, §
     const partialKk = testNoKk.slice(-6);
     const archivesByKk = await getRegistrationArchiveQueues({
       search: partialKk,
+      periode: "SEMUA",
     });
 
     assert.ok(archivesByKk.length >= 3, "Harus menemukan minimal 3 record arsip berdasarkan partial search no_kk");

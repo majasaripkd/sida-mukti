@@ -79,8 +79,9 @@ test("Filter Baru Pendaftaran, Riwayat Pendaftaran & Info Status Medis Bidan", a
     assert.ok(!todayStatusBlock[0].includes("DILEWATI"), "TODAY_STATUS_OPTIONS tidak boleh memuat DILEWATI");
     // Toggle Hanya Panggilan Ulang
     assert.ok(riwayatSrc.includes('id="toggle-hanya-panggilan-ulang"'));
-    // Dropdown Status hanya dirender pada Antrean Hari Ini (tidak di Antrean Dilewati)
-    assert.ok(riwayatSrc.includes('activeTab === "antrean-hari-ini" && (\n                  <div className="group relative flex-1 sm:flex-initial w-36 sm:w-44 min-w-[136px]">'));
+    // Dropdown Status hanya dirender pada mode HARI_INI (tidak di Antrean Dilewati)
+    assert.ok(riwayatSrc.includes('isRealtimeTodayMode && (\n                <div className="group relative w-full min-w-0">'));
+    assert.ok(riwayatSrc.includes('id="filter-status-select"'));
 
     // Teks informasi status medis modal Tambah Warga Bidan
     assert.ok(bidanModalSrc.includes("Informasi Status Medis"));

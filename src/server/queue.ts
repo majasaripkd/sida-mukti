@@ -3535,7 +3535,8 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
         noKk: mw?.no_kk ?? null,
         jenisKelamin: mw?.jenis_kelamin === "PEREMPUAN" ? "Perempuan" : mw?.jenis_kelamin === "LAKI_LAKI" ? "Laki-laki" : null,
         domisili: mapDomisiliLabel(mw?.domisili),
-        rtRw: mw?.rt_rw ?? rp?.rt_rw_saat_daftar ?? null,
+        // Utamakan snapshot historis rt_rw_saat_daftar agar selaras dengan arsip dan filter wilayah
+        rtRw: rp?.rt_rw_saat_daftar || mw?.rt_rw || null,
         tanggalDaftar: rp?.tanggal_pendaftaran ? rp.tanggal_pendaftaran.toISOString().split("T")[0] : dt.tanggal,
         waktuDaftar: rp?.waktu_daftar ? rp.waktu_daftar.toISOString() : null,
         waktuDilewati: rp?.waktu_dilewati ? rp.waktu_dilewati.toISOString() : null,
@@ -3561,14 +3562,19 @@ export async function getRegistrationQueues(): Promise<QueueDeskEntry[]> {
 
 export type ArchiveSortOrder = "terbaru" | "terlama" | "nomor" | "nama-az";
 
+export type PendaftaranPeriodeFilter = "HARI_INI" | "MTD" | "YTD" | "SEMUA";
+
 /**
- * Mengambil histori arsip pendaftaran dari tabel riwayat_pendaftaran secara Read-Only (§6.1, §10.1, §10.2, §12.2).
+ * Mengambil histori pendaftaran dari tabel riwayat_pendaftaran.
  *
- * Arsip hanya memuat data dari hari-hari sebelumnya (tanggal_pendaftaran < hari operasional berjalan).
- * Status yang ditampilkan di arsip hanya SELESAI dan DILEWATI (§8.2, §10.2).
- * Filter sasaran menggunakan field snapshot sasaran_saat_daftar, bukan master_warga.sasaran_individu (§8.3).
- * Filter RW/RT menggunakan snapshot rt_rw_saat_daftar secara presisi via buildExactRtRwFieldFilter.
- * Filter domisili membaca nilai terkini dari master_warga.domisili tanpa perubahan skema database.
+ * Mendukung mode terpadu `Data Pendaftaran` (`HARI_INI`, `MTD`, `YTD`, `SEMUA`, serta rentang tanggal kustom)
+ * dengan batas atas inklusif sampai hari operasional berjalan (selaras dengan Data Riwayat K2/K3).
+ * - Untuk tanggal hari sebelumnya (< hari operasional berjalan), hanya status akhir SELESAI/DILEWATI yang dimuat.
+ * - Untuk hari operasional berjalan (= hari operasional berjalan), seluruh status termasuk aktif ikut dimuat
+ *   bila `status` bernilai `"ALL"` / tidak diisi.
+ * - Filter sasaran menggunakan field snapshot `sasaran_saat_daftar`.
+ * - Filter RW/RT menggunakan snapshot `rt_rw_saat_daftar` secara presisi via `buildExactRtRwFieldFilter`.
+ * - Filter domisili membaca nilai terkini dari `master_warga.domisili`.
  * Mendukung pemuatan data bertahap / pagination dinamis via limit dan offset.
  */
 export async function getRegistrationArchiveQueues(options?: {
@@ -3577,7 +3583,7 @@ export async function getRegistrationArchiveQueues(options?: {
   tanggalDari?: Date;
   tanggalSampai?: Date;
   sasaran?: string;
-  periode?: "MTD" | "YTD" | "SEMUA";
+  periode?: PendaftaranPeriodeFilter;
   rw?: string;
   rt?: string;
   kluster?: "KLUSTER_2" | "KLUSTER_3" | "A" | "B";
@@ -3589,60 +3595,91 @@ export async function getRegistrationArchiveQueues(options?: {
   const operationalDate = getOperationalDate();
   const currentYear = operationalDate.getUTCFullYear();
   const currentMonth = operationalDate.getUTCMonth();
+  const nextOperationalDate = new Date(
+    Date.UTC(currentYear, currentMonth, operationalDate.getUTCDate() + 1),
+  );
   const startOfMonth = new Date(Date.UTC(currentYear, currentMonth, 1));
   const startOfYear = new Date(Date.UTC(currentYear, 0, 1));
 
   // Gunakan daftar AND eksplisit agar klausa OR dari filter wilayah & pencarian tidak saling menimpa
   const andConditions: Prisma.riwayat_pendaftaranWhereInput[] = [];
 
-  // §8.2: Status akhir arsip hanya SELESAI atau DILEWATI
+  // Status filter adaptif:
+  // - Hari sebelumnya (< operationalDate): hanya status akhir SELESAI atau DILEWATI.
+  // - Hari operasional berjalan (= operationalDate): semua status ikut tampil bila ALL.
   if (
     options?.status === status_antrean.SELESAI ||
     options?.status === status_antrean.DILEWATI
   ) {
     andConditions.push({ status_antrean: options.status });
+  } else if (
+    options?.status === status_antrean.MENUNGGU ||
+    options?.status === status_antrean.DIPANGGIL ||
+    options?.status === status_antrean.SEDANG_DIPERIKSA
+  ) {
+    andConditions.push({
+      status_antrean: options.status,
+      tanggal_pendaftaran: operationalDate,
+    });
   } else {
     andConditions.push({
-      status_antrean: {
-        in: [status_antrean.SELESAI, status_antrean.DILEWATI],
-      },
+      OR: [
+        {
+          tanggal_pendaftaran: { lt: operationalDate },
+          status_antrean: {
+            in: [status_antrean.SELESAI, status_antrean.DILEWATI],
+          },
+        },
+        {
+          tanggal_pendaftaran: operationalDate,
+        },
+      ],
     });
   }
 
-  // §8.2: Filter rentang tanggal kustom atau periode MTD/YTD/Semua (Standar Arsip K2 & K3)
+  // Filter rentang tanggal kustom atau periode HARI_INI/MTD/YTD/SEMUA (inklusif sampai hari operasional berjalan)
   if (options?.tanggalDari || options?.tanggalSampai) {
     const tanggalFilter: Prisma.DateTimeFilter<"riwayat_pendaftaran"> & { lt?: Date } = {
-      lt: operationalDate,
+      lt: nextOperationalDate,
     };
     if (options.tanggalDari) {
       tanggalFilter.gte = options.tanggalDari;
     }
     if (options.tanggalSampai) {
-      // Batas atas inklusif: sampai akhir hari tanggalSampai
-      const batasAtas = new Date(options.tanggalSampai);
-      batasAtas.setDate(batasAtas.getDate() + 1);
-      tanggalFilter.lt = batasAtas < operationalDate ? batasAtas : operationalDate;
+      // Batas atas inklusif menggunakan UTC agar bebas pergeseran zona waktu server
+      const batasAtas = new Date(
+        Date.UTC(
+          options.tanggalSampai.getUTCFullYear(),
+          options.tanggalSampai.getUTCMonth(),
+          options.tanggalSampai.getUTCDate() + 1,
+        ),
+      );
+      tanggalFilter.lt = batasAtas < nextOperationalDate ? batasAtas : nextOperationalDate;
     }
     andConditions.push({ tanggal_pendaftaran: tanggalFilter });
+  } else if (options?.periode === "HARI_INI") {
+    andConditions.push({
+      tanggal_pendaftaran: operationalDate,
+    });
   } else if (options?.periode === "YTD") {
     andConditions.push({
       tanggal_pendaftaran: {
         gte: startOfYear,
-        lt: operationalDate,
+        lt: nextOperationalDate,
       },
     });
   } else if (options?.periode === "SEMUA") {
     andConditions.push({
       tanggal_pendaftaran: {
-        lt: operationalDate,
+        lt: nextOperationalDate,
       },
     });
   } else {
-    // Default: MTD (Month-to-Date)
+    // Default backward-compatible: MTD (Month-to-Date), inklusif hari operasional berjalan
     andConditions.push({
       tanggal_pendaftaran: {
         gte: startOfMonth,
-        lt: operationalDate,
+        lt: nextOperationalDate,
       },
     });
   }

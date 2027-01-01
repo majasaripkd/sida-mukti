@@ -1,20 +1,11 @@
-import { RiwayatPendaftaranContainer } from "@/components/pendaftaran/riwayat-pendaftaran-container";
-import { MenuPage } from "@/components/menu-page";
-import { getAturanStatusUsiaAktif } from "@/server/status-usia";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function AntreanHariIniPage() {
-  const initialAturanStatusUsia = await getAturanStatusUsiaAktif();
-
-  return (
-    <MenuPage title="Antrean Hari Ini">
-      <RiwayatPendaftaranContainer
-        activeTab="antrean-hari-ini"
-        hideTabBar
-        initialAturanStatusUsia={initialAturanStatusUsia}
-      />
-    </MenuPage>
-  );
+/**
+ * Redirect aman dari rute lama Antrean Hari Ini ke Data Pendaftaran dengan filter periode Hari Ini.
+ */
+export default function AntreanHariIniRedirectPage() {
+  redirect("/meja-pendaftaran/riwayat-pendaftaran/data-pendaftaran?periode=HARI_INI");
 }

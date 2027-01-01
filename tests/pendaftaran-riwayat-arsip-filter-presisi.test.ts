@@ -367,6 +367,7 @@ test("Presisi Filter Tab Arsip Pendaftaran (Backend & Safeguard Client)", async 
     await t.test("Backend: Filter Sasaran 'Bayi' pada database hanya mengambil data Bayi", async () => {
       const archives = await getRegistrationArchiveQueues({
         sasaran: "Bayi",
+        periode: "SEMUA",
       });
 
       const testItems = archives.filter((item) =>
@@ -386,6 +387,7 @@ test("Presisi Filter Tab Arsip Pendaftaran (Backend & Safeguard Client)", async 
     await t.test("Backend: Filter Status 'SELESAI' pada database hanya mengambil data SELESAI", async () => {
       const archives = await getRegistrationArchiveQueues({
         status: status_antrean.SELESAI,
+        periode: "SEMUA",
       });
 
       const testItems = archives.filter((item) =>
@@ -403,6 +405,7 @@ test("Presisi Filter Tab Arsip Pendaftaran (Backend & Safeguard Client)", async 
       const archives = await getRegistrationArchiveQueues({
         sasaran: "Bayi",
         status: status_antrean.SELESAI,
+        periode: "SEMUA",
       });
 
       const testItems = archives.filter((item) =>
@@ -419,6 +422,7 @@ test("Presisi Filter Tab Arsip Pendaftaran (Backend & Safeguard Client)", async 
       const archives = await getRegistrationArchiveQueues({
         sasaran: "Bayi",
         status: status_antrean.DILEWATI,
+        periode: "SEMUA",
       });
 
       const testItems = archives.filter((item) =>

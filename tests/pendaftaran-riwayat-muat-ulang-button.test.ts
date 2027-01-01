@@ -10,7 +10,7 @@ test("Riwayat Pendaftaran - Kontrol Sinkronisasi Dipindahkan ke Navbar (TopHeade
   );
   const fileContent = fs.readFileSync(filePath, "utf-8");
 
-  await t.test("1. Tombol Muat Ulang lama dihapus dari bar filter di seluruh tab", () => {
+  await t.test("1. Tombol Muat Ulang lama dihapus dari bar filter di seluruh mode", () => {
     assert.ok(
       !fileContent.includes("<RefreshCw"),
       "Ikon RefreshCw lama tidak boleh lagi dirender di bar filter Riwayat Pendaftaran"
@@ -31,16 +31,16 @@ test("Riwayat Pendaftaran - Kontrol Sinkronisasi Dipindahkan ke Navbar (TopHeade
       "RiwayatPendaftaranContainer wajib mendaftarkan kontrol sync ke navbar via useRegisterHeaderSync"
     );
     assert.ok(
-      fileContent.includes("btn-refresh-riwayat-pendaftaran"),
-      "Wajib mendefinisikan ID jelas untuk tab Antrean Hari Ini"
+      fileContent.includes("btn-refresh-riwayat-pendaftaran-data"),
+      "Wajib mendefinisikan ID jelas untuk halaman terpadu Data Pendaftaran"
     );
     assert.ok(
       fileContent.includes("btn-refresh-riwayat-pendaftaran-dilewati"),
-      "Wajib mendefinisikan ID jelas untuk tab Antrean Dilewati"
+      "Wajib mendefinisikan ID jelas untuk submenu Antrean Dilewati"
     );
     assert.ok(
-      fileContent.includes("btn-refresh-riwayat-pendaftaran-arsip"),
-      "Wajib mendefinisikan ID jelas untuk tab Arsip Pendaftaran"
+      !fileContent.includes("btn-refresh-riwayat-pendaftaran-arsip"),
+      "ID lama tombol arsip tidak boleh digunakan lagi"
     );
   });
 
@@ -59,18 +59,18 @@ test("Riwayat Pendaftaran - Kontrol Sinkronisasi Dipindahkan ke Navbar (TopHeade
     );
   });
 
-  await t.test("4. Stabilitas & Keamanan: Handler tab-aware & AbortController tetap terjaga", () => {
+  await t.test("4. Stabilitas & Keamanan: Handler mode-aware & AbortController tetap terjaga", () => {
     assert.ok(
       fileContent.includes("onRefresh: handleManualRefresh"),
       "Handler manual refresh harus tetap terikat pada onRefresh navbar"
     );
     assert.ok(
-      fileContent.includes('if (activeTab === "arsip-pendaftaran") {\n      void fetchArchiveData(true);\n    } else {\n      void fetchData(true);\n    }'),
-      "handleManualRefresh harus tetap tab-aware"
+      fileContent.includes("if (isHistoricalMode) {\n      void fetchArchiveData(true);\n    } else {\n      void fetchData(true);\n    }"),
+      "handleManualRefresh harus tetap mode-aware"
     );
     assert.ok(
       fileContent.includes("archiveAbortControllerRef"),
-      "AbortController arsip wajib tetap dipertahankan"
+      "AbortController data historis wajib tetap dipertahankan"
     );
   });
 });

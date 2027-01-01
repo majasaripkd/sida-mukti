@@ -377,6 +377,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
     });
 
     const origWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const origSelf = Object.getOwnPropertyDescriptor(globalThis, "self");
     const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
     const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
     const origIntersectionObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
@@ -395,6 +396,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
     });
 
     Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "self", { value: dom.window, configurable: true, writable: true });
     Object.defineProperty(globalThis, "document", { value: dom.window.document, configurable: true, writable: true });
     Object.defineProperty(globalThis, "navigator", {
       value: { userAgent: "JSDOM Test Agent", onLine: true },
@@ -595,10 +597,10 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
         await mountContainer();
         assert.equal(fetchCallCount, 1, "Load awal harus memanggil endpoint 1 kali");
 
-        // Toast 500 muncul pada load awal
+        // Toast 500 muncul pada load awal dengan konteks Data Pendaftaran
         const toast500 = dom.window.document.getElementById("riwayat-pendaftaran-error-toast");
         assert.ok(toast500);
-        assert.ok(toast500.textContent?.includes(RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_TODAY));
+        assert.ok(toast500.textContent?.includes(RIWAYAT_HISTORY_ERROR_MESSAGES.SERVER_ERROR_DATA_PENDAFTARAN));
 
         // Tutup toast secara manual
         await act(async () => {
@@ -640,7 +642,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
         });
         assert.equal(dom.window.document.getElementById("riwayat-pendaftaran-error-toast"), null);
 
-        const refreshBtn = dom.window.document.querySelector('button[aria-label="Muat ulang data"]');
+        const refreshBtn = dom.window.document.querySelector('button[aria-label="Muat ulang data pendaftaran"]');
         assert.ok(refreshBtn, "Tombol Muat Ulang harus tersedia");
         await act(async () => {
           (refreshBtn as HTMLButtonElement).click();
@@ -671,7 +673,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
         currentStatus = 200;
         currentBody = [];
         await act(async () => {
-          (dom.window.document.querySelector('button[aria-label="Muat ulang data"]') as HTMLButtonElement).click();
+          (dom.window.document.querySelector('button[aria-label="Muat ulang data pendaftaran"]') as HTMLButtonElement).click();
           await flushMicrotasks();
         });
         assert.equal(
@@ -711,7 +713,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
         await unmountContainer();
       });
 
-      await st.test("5e. Tab Arsip mempertahankan pesan bisnis backend & sentuhan layar menjeda auto-dismiss", async (tt) => {
+      await st.test("5e. Mode historis (MTD) mempertahankan pesan bisnis backend & sentuhan layar menjeda auto-dismiss", async (tt) => {
         tt.mock.timers.enable({ apis: ["setTimeout", "Date"] });
         fetchResponder = (url) => {
           if (url.includes("tab=arsip")) {
@@ -721,18 +723,23 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
         };
         await mountContainer();
 
-        const tabArsipBtn = Array.from(
-          dom.window.document.querySelectorAll("button") as Iterable<HTMLButtonElement>,
-        ).find((btn) => btn.textContent?.includes("Arsip Pendaftaran"));
-        assert.ok(tabArsipBtn, "Tab Arsip Pendaftaran harus tersedia");
+        const periodeSelect = dom.window.document.getElementById(
+          "filter-arsip-periode-select",
+        ) as HTMLSelectElement | null;
+        assert.ok(periodeSelect, "Dropdown Periode harus tersedia di Data Pendaftaran");
 
         await act(async () => {
-          (tabArsipBtn as HTMLButtonElement).click();
+          const nativeSetter = Object.getOwnPropertyDescriptor(
+            dom.window.HTMLSelectElement.prototype,
+            "value",
+          )?.set;
+          nativeSetter?.call(periodeSelect, "MTD");
+          periodeSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
           await flushMicrotasks();
         });
 
         const toastArsip = dom.window.document.getElementById("riwayat-pendaftaran-error-toast");
-        assert.ok(toastArsip, "Toast error harus muncul pada Tab Arsip Pendaftaran");
+        assert.ok(toastArsip, "Toast error harus muncul pada mode historis MTD");
         assert.ok(
           toastArsip.textContent?.includes("Rentang tanggal tidak valid."),
           "Pesan bisnis spesifik dari backend harus dipertahankan utuh pada toast",
@@ -771,6 +778,8 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
       dom.window.close();
       if (origWindow) Object.defineProperty(globalThis, "window", origWindow);
       else Reflect.deleteProperty(globalThis, "window");
+      if (origSelf) Object.defineProperty(globalThis, "self", origSelf);
+      else Reflect.deleteProperty(globalThis, "self");
       if (origDocument) Object.defineProperty(globalThis, "document", origDocument);
       else Reflect.deleteProperty(globalThis, "document");
       if (origNavigator) Object.defineProperty(globalThis, "navigator", origNavigator);

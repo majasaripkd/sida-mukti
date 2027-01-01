@@ -166,6 +166,7 @@ test("Tab Arsip Pendaftaran — Prefix Match Search Nama (startsWith) Case-Insen
   await t.test("Pencarian huruf 'w' hanya menampilkan nama berawalan W dan tidak memunculkan Uji Dewasa / Arsip Dewasa", async () => {
     const resW = await getRegistrationArchiveQueues({
       search: "w",
+      periode: "SEMUA",
     });
 
     const hasWawan = resW.some((i) => i.registrationId === reg1.id);
@@ -193,6 +194,7 @@ test("Tab Arsip Pendaftaran — Prefix Match Search Nama (startsWith) Case-Insen
   await t.test("Pencarian kata 'Wa' hanya menampilkan nama berawalan Wa", async () => {
     const resWa = await getRegistrationArchiveQueues({
       search: "Wa",
+      periode: "SEMUA",
     });
 
     const hasWawan = resWa.some((i) => i.registrationId === reg1.id);
@@ -210,6 +212,7 @@ test("Tab Arsip Pendaftaran — Prefix Match Search Nama (startsWith) Case-Insen
   await t.test("Pencarian nomor antrean berawalan 'A-' hanya menemukan A-703 dan bukan B-701/B-702/B-704", async () => {
     const resA = await getRegistrationArchiveQueues({
       search: "A-703",
+      periode: "SEMUA",
     });
 
     const hasReg3 = resA.some((i) => i.registrationId === reg3.id);

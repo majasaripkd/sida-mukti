@@ -476,26 +476,38 @@ export function SidebarLayout({
       <aside
         id="desktop-sidebar"
         suppressHydrationWarning
-        className={`hidden lg:flex flex-col border-r bg-background lg:sticky lg:top-0 lg:h-screen lg:shrink-0 z-20 ${isMounted ? "transition-all duration-300" : ""
-          } ${isCollapsed ? "w-[4.5rem]" : "w-[16.5rem]"}`}
+        className={`hidden lg:flex flex-col border-r bg-background lg:sticky lg:top-0 lg:h-screen lg:shrink-0 z-20 ${isMounted ? "transition-[width] duration-300 ease-in-out" : ""
+          } ${isCollapsed ? "w-[var(--sidebar-collapsed-width,4.5rem)]" : "w-[var(--sidebar-expanded-width,16.5rem)]"}`}
       >
         {/* Style & Script sinkron sebelum paint untuk mencegah FOUC (flash expand) saat refresh browser */}
         <style
           dangerouslySetInnerHTML={{
             __html: `
+              #desktop-sidebar {
+                --sidebar-expanded-width: 16.5rem;
+                --sidebar-collapsed-width: 4.5rem;
+              }
               #desktop-sidebar.sidebar-preload-collapsed {
-                width: 4.5rem !important;
+                width: var(--sidebar-collapsed-width, 4.5rem) !important;
                 transition: none !important;
               }
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-text,
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-chevron,
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-submenu,
-              #desktop-sidebar.sidebar-preload-collapsed .sidebar-inline-indicator,
-              #desktop-sidebar.sidebar-preload-collapsed .sidebar-footer-text {
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-inline-indicator {
                 max-width: 0 !important;
                 opacity: 0 !important;
                 margin-left: 0 !important;
                 display: none !important;
+              }
+              #desktop-sidebar.sidebar-preload-collapsed .sidebar-footer-text {
+                grid-template-columns: 0fr !important;
+                grid-template-rows: 0fr !important;
+                opacity: 0 !important;
+                margin-left: 0 !important;
+                overflow: hidden !important;
+                pointer-events: none !important;
+                transition: none !important;
               }
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-toggle-btn {
                 margin-left: auto !important;
@@ -512,13 +524,14 @@ export function SidebarLayout({
               }
               #desktop-sidebar.sidebar-preload-collapsed .sidebar-footer-btn {
                 width: 2.5rem !important;
+                max-width: 2.5rem !important;
                 height: 2.5rem !important;
-                padding: 0 !important;
+                padding: 1px !important;
                 margin-left: auto !important;
                 margin-right: auto !important;
-                justify-content: center !important;
                 border-color: transparent !important;
                 background-color: transparent !important;
+                transition: none !important;
               }
             `,
           }}
@@ -870,11 +883,7 @@ export function SidebarLayout({
 
         {/* Footer opsional sidebar desktop (di luar area scroll navigasi) */}
         {sidebarFooter && (
-          <div
-            className={`shrink-0 border-t border-border/80 ${
-              isCollapsed ? "p-2 flex justify-center" : "p-2.5"
-            }`}
-          >
+          <div className="sidebar-footer shrink-0 border-t border-border/80 px-2.5 py-2.5">
             {sidebarFooter({ isCollapsed })}
           </div>
         )}

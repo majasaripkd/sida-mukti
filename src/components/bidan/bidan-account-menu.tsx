@@ -230,6 +230,7 @@ export function BidanAccountMenu({
   const deleteModalRef = useRef<HTMLDivElement>(null);
   const isDeleteModalOpenRef = useRef<boolean>(false);
   isDeleteModalOpenRef.current = isDeleteModalOpen;
+  const prevIsCollapsedRef = useRef<boolean>(isCollapsed);
 
   const isDesktopVariant = variant === 'sidebar-desktop';
   const showBadgeId = isDesktopVariant ? isDesktopViewport : !isDesktopViewport;
@@ -263,6 +264,15 @@ export function BidanAccountMenu({
       closeMenu();
     }
   }, [isDesktopVariant, isDesktopViewport, isOpen, closeMenu]);
+
+  // Tutup popover desktop saat sidebar di-toggle (termasuk lewat keyboard) agar tidak melompat/tertinggal di koordinat lama
+  useEffect(() => {
+    if (prevIsCollapsedRef.current === isCollapsed) return;
+    prevIsCollapsedRef.current = isCollapsed;
+    if (isDesktopVariant && isOpen && !isDeleteModalOpenRef.current) {
+      closeMenu();
+    }
+  }, [isCollapsed, isDesktopVariant, isOpen, closeMenu]);
 
   // Hitung posisi popover desktop agar tidak keluar batas viewport dan tidak terpotong overflow sidebar
   const updatePopoverPosition = useCallback(() => {
@@ -401,10 +411,10 @@ export function BidanAccountMenu({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={handleToggleTrigger}
-        className={`sidebar-footer-btn flex items-center rounded-xl transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${
+        className={`sidebar-footer-btn mx-auto flex w-full items-center rounded-xl border text-left transition-[max-width,padding,background-color,border-color,box-shadow] duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${
           isCollapsed
-            ? 'mx-auto h-10 w-10 justify-center p-0 hover:bg-muted'
-            : `w-full gap-2.5 border px-2.5 py-2 text-left ${
+            ? 'max-w-10 border-transparent bg-transparent px-[1px] py-[1px] hover:bg-muted'
+            : `max-w-[calc(var(--sidebar-expanded-width,16.5rem)_-_1.25rem_-_1px)] px-2.5 py-2 ${
                 isOpen || isAnyAccountRouteActive
                   ? 'border-primary/25 bg-primary/5'
                   : 'border-border/70 bg-card hover:border-border hover:bg-muted/70'
@@ -420,25 +430,34 @@ export function BidanAccountMenu({
           isRouteActive={isAnyAccountRouteActive}
         />
 
-        {!isCollapsed && (
-          <>
-            <span className="sidebar-footer-text flex min-w-0 flex-1 flex-col">
-              <span className="min-w-0 break-words whitespace-normal text-sm font-semibold leading-snug text-foreground">
-                {displayNamaBidan}
-              </span>
-              {showBidanRoleLabel && (
-                <span className="mt-0.5 break-words whitespace-normal text-xs leading-tight text-muted-foreground">
-                  Bidan Desa
+        <span
+          aria-hidden={isCollapsed || undefined}
+          className={`sidebar-footer-text grid shrink-0 overflow-hidden transition-[grid-template-columns,grid-template-rows,opacity,margin-left] duration-300 ease-in-out ${
+            isCollapsed
+              ? 'pointer-events-none ml-0 grid-cols-[0fr] grid-rows-[0fr] opacity-0'
+              : 'ml-2.5 grid-cols-[1fr] grid-rows-[1fr] opacity-100'
+          }`}
+        >
+          <span className="min-h-0 min-w-0 overflow-hidden">
+            <span className="flex w-[calc(var(--sidebar-expanded-width,16.5rem)_-_5.375rem_-_3px)] items-center gap-2">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="min-w-0 break-words whitespace-normal text-sm font-semibold leading-snug text-foreground">
+                  {displayNamaBidan}
                 </span>
-              )}
+                {showBidanRoleLabel && (
+                  <span className="mt-0.5 break-words whitespace-normal text-xs leading-tight text-muted-foreground">
+                    Bidan Desa
+                  </span>
+                )}
+              </span>
+              <ChevronsUpDown
+                size={16}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+              />
             </span>
-            <ChevronsUpDown
-              size={16}
-              aria-hidden="true"
-              className="sidebar-footer-text shrink-0 text-muted-foreground"
-            />
-          </>
-        )}
+          </span>
+        </span>
       </button>
 
       {isCollapsed && !isOpen && (

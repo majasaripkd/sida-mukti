@@ -29,8 +29,58 @@ import {
 } from '@/hooks/use-master-audio';
 import { useTvAudio } from '@/hooks/use-tv-audio';
 import { usePendaftaranSync } from '@/components/pendaftaran/pendaftaran-sync-provider';
+import { type AudioFeedbackScope } from '@/lib/audio-manager';
 import { type QueueCallSignal } from '@/types/queue';
 import { cn } from '@/lib/utils';
+
+/**
+ * Guard untuk mencegah pembaruan state master lokal ketika Audio 1 sedang dimatikan
+ * atau ketika state master lokal sudah aktif (menghindari pesan kontradiktif global).
+ */
+export function shouldSyncMasterAudioOnTvToggle(params: {
+  nextState: boolean;
+  isMasterAudioEnabled: boolean;
+  result: { ok: boolean; isAudioMasterEnabled?: boolean };
+}): boolean {
+  return (
+    params.nextState === true &&
+    !params.isMasterAudioEnabled &&
+    params.result.ok &&
+    params.result.isAudioMasterEnabled === true
+  );
+}
+
+/**
+ * Mengambil teks umpan balik hanya bila berasal dari sumber (scope) yang diminta.
+ */
+export function getScopedFeedback(
+  feedback: string,
+  feedbackScope: AudioFeedbackScope | undefined,
+  targetScope: AudioFeedbackScope,
+): string {
+  if (feedbackScope !== targetScope) return '';
+  return feedback.trim();
+}
+
+function getFeedbackTone(text: string) {
+  const lower = text.toLowerCase();
+  if (/gagal|ditolak|tidak ditemukan|terputus|tidak didukung|tidak lagi tersedia|diblokir|belum aktif/.test(lower)) {
+    return {
+      box: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200',
+      icon: <AlertCircle size={13} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />,
+    };
+  }
+  if (/terverifikasi|berhasil/.test(lower)) {
+    return {
+      box: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200',
+      icon: <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />,
+    };
+  }
+  return {
+    box: 'border-border/70 bg-background/80 text-foreground/90',
+    icon: <Info size={13} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />,
+  };
+}
 
 export interface AudioConfigPanelProps {
   variant?: 'page' | 'modal';
@@ -68,6 +118,7 @@ export function AudioConfigPanel({
     isOutputSelectionSupported,
     isPlaying,
     feedback,
+    feedbackScope,
     chooseBluetoothOutput,
     disconnectOutput,
     testAudio,
@@ -144,7 +195,13 @@ export function AudioConfigPanel({
   const handleToggleTvAudio = async () => {
     const nextState = !effectiveTvAudio;
     const result = await toggleTvAudio(nextState);
-    if (result.ok && result.isAudioMasterEnabled === true) {
+    if (
+      shouldSyncMasterAudioOnTvToggle({
+        nextState,
+        isMasterAudioEnabled,
+        result,
+      })
+    ) {
       setMasterAudioLocalState(true, { skipChildReset: true });
     }
   };
@@ -192,23 +249,15 @@ export function AudioConfigPanel({
     }
   };
 
-  // Status visual Bluetooth: netral saat saklar mati agar tidak membingungkan kader,
-  // lalu tampilkan ketersediaan sistem secara jujur saat saklar diaktifkan.
+  // Status ketersediaan Bluetooth OS ditampilkan hanya saat saklar Bluetooth aktif
+  // (progressive disclosure agar kartu tetap tenang saat belum digunakan).
   const getBluetoothStatusDetails = () => {
-    if (!bluetoothToggle) {
-      return {
-        badgeColor: 'border-border bg-background/70 text-muted-foreground',
-        icon: <Info size={14} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />,
-        text: 'Saklar Bluetooth sedang nonaktif.',
-        note: 'Nyalakan saklar Bluetooth di atas untuk memeriksa ketersediaan sistem dan memilih speaker atau headset lokal.',
-      };
-    }
     if (bluetoothAvailable === true) {
       return {
         badgeColor: 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300',
         icon: <Info size={14} className="text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />,
         text: 'Bluetooth tersedia pada sistem.',
-        note: 'Ketersediaan Bluetooth OS ini belum membuktikan speaker aktif sebagai output audio sebelum dipilih dan diverifikasi.',
+        note: 'Pastikan speaker sudah terhubung di pengaturan perangkat sebelum dipilih.',
       };
     }
     if (bluetoothAvailable === false) {
@@ -216,14 +265,14 @@ export function AudioConfigPanel({
         badgeColor: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300',
         icon: <AlertCircle size={14} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />,
         text: 'Bluetooth belum aktif atau tidak tersedia.',
-        note: 'Aktifkan Bluetooth pada pengaturan perangkat dan hubungkan speaker audio terlebih dahulu.',
+        note: 'Aktifkan Bluetooth di pengaturan perangkat dan hubungkan speaker terlebih dahulu.',
       };
     }
     return {
-      badgeColor: 'border-muted bg-muted/40 text-muted-foreground',
+      badgeColor: 'border-border bg-background/70 text-muted-foreground',
       icon: <Info size={14} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />,
       text: 'Browser tidak dapat melaporkan ketersediaan Bluetooth.',
-      note: 'Periksa pengaturan Bluetooth pada sistem operasi perangkat ini.',
+      note: 'Periksa pengaturan Bluetooth di perangkat ini.',
     };
   };
 
@@ -234,34 +283,16 @@ export function AudioConfigPanel({
     !isOutputSelectionSupported ||
     bluetoothAvailable === false;
 
-  const bluetoothDisabledReason = !bluetoothToggle
-    ? 'Nyalakan saklar Bluetooth terlebih dahulu untuk memilih perangkat output lokal.'
-    : !isOutputSelectionSupported
-      ? 'Browser ini belum mendukung pemilihan output audio (misalnya Firefox, Safari, sebagian browser HP, atau akses HTTP di luar localhost). Gunakan Google Chrome atau Microsoft Edge desktop pada koneksi aman HTTPS, atau pilih speaker melalui pengaturan sistem operasi.'
-      : bluetoothAvailable === false
-        ? 'Bluetooth perangkat sedang mati atau tidak tersedia. Aktifkan Bluetooth pada pengaturan sistem operasi dan hubungkan speaker terlebih dahulu.'
-        : null;
+  const bluetoothDisabledReason = !isOutputSelectionSupported
+    ? 'Browser ini belum mendukung pemilihan output audio. Gunakan Google Chrome atau Microsoft Edge desktop pada koneksi aman HTTPS atau localhost, atau pilih speaker melalui pengaturan perangkat.'
+    : bluetoothAvailable === false
+      ? 'Bluetooth perangkat sedang mati atau tidak tersedia. Aktifkan Bluetooth di pengaturan perangkat terlebih dahulu.'
+      : null;
 
-  const feedbackText = feedback.trim();
-  const feedbackTone = (() => {
-    const lower = feedbackText.toLowerCase();
-    if (/gagal|ditolak|tidak ditemukan|terputus|tidak didukung|tidak lagi tersedia|diblokir|belum aktif/.test(lower)) {
-      return {
-        box: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200',
-        icon: <AlertCircle size={13} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />,
-      };
-    }
-    if (/terverifikasi|berhasil/.test(lower)) {
-      return {
-        box: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200',
-        icon: <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />,
-      };
-    }
-    return {
-      box: 'border-border/70 bg-background/80 text-foreground/90',
-      icon: <Info size={13} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />,
-    };
-  })();
+  const bluetoothFeedbackText = getScopedFeedback(feedback, feedbackScope, 'bluetooth');
+  const testFeedbackText = getScopedFeedback(feedback, feedbackScope, 'test');
+  const bluetoothFeedbackTone = bluetoothFeedbackText ? getFeedbackTone(bluetoothFeedbackText) : null;
+  const testFeedbackTone = testFeedbackText ? getFeedbackTone(testFeedbackText) : null;
 
   const content = (
       <div className="space-y-3">
@@ -304,14 +335,14 @@ export function AudioConfigPanel({
             </button>
           </div>
           <div className="pl-[22px] space-y-0.5">
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-[11px] text-muted-foreground leading-relaxed break-words">
               {effectiveTvAudio
                 ? publicDisplayAudioStatus?.connectedCount === 0
                   ? 'Aktif — Belum ada Layar Publik (TV) yang terhubung.'
-                  : 'Aktif — Suara panggilan diputar pada TV / Layar Publik (sinkron lintas perangkat).'
+                  : 'Aktif — Suara diputar di Layar Publik / TV.'
                 : !isMasterAudioEnabled && isTvAudioEnabled
-                  ? 'Nonaktif — Klik saklar untuk mengaktifkan kembali suara TV ruang tunggu.'
-                  : 'Nonaktif — Layar Publik (TV ruang tunggu) dalam keadaan hening.'}
+                  ? 'Nonaktif — Klik saklar untuk mengaktifkan kembali suara TV.'
+                  : 'Nonaktif — Layar Publik (TV) dalam keadaan hening.'}
             </p>
             {tvRealStatusBadge && (
               <div
@@ -375,10 +406,10 @@ export function AudioConfigPanel({
               </button>
             </div>
             <div className="pl-[22px] space-y-0.5">
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
+              <p className="text-[11px] text-muted-foreground leading-relaxed break-words">
                 {effectiveDeskAudio
-                  ? 'Aktif lokal di browser perangkat ini (mode cadangan saat TV bermasalah).'
-                  : 'Nonaktif di perangkat ini (disarankan untuk mencegah suara bergema).'}
+                  ? 'Aktif — Suara diputar di perangkat ini.'
+                  : 'Nonaktif di perangkat ini.'}
               </p>
               {effectiveDeskAudio && effectiveTvAudio && (
                 <p className="text-[11px] text-amber-700 dark:text-amber-400 pt-0.5 flex items-start gap-1 leading-relaxed">
@@ -427,155 +458,177 @@ export function AudioConfigPanel({
                 />
               </button>
             </div>
-            <p className="pl-[22px] text-[11px] text-muted-foreground leading-relaxed">
-              Mengarahkan suara dari <strong className="font-semibold text-foreground">perangkat/browser ini saja</strong> (saat Audio 2 aktif atau saat Uji Suara) ke speaker/headset yang sudah terhubung di pengaturan perangkat. Tidak mengatur speaker Bluetooth Smart TV / Layar Publik, berbeda dari Bluetooth di <strong className="font-semibold text-foreground">Printer Portabel</strong>, dan hanya disimpan lokal di browser ini.
-            </p>
-          </div>
-
-          {/* Ringkasan output audio aktif lokal saat ini */}
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-xs"
-            data-output-active={isCustomOutputActive}
-          >
-            <div className="min-w-0">
-              <span className="text-[11px] text-muted-foreground">Output audio aktif (perangkat ini)</span>
-              <p className="font-semibold text-foreground break-words">{activeOutputLabel}</p>
-            </div>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shrink-0',
-                isCustomOutputActive
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
-                  : 'border-border bg-muted/40 text-muted-foreground',
-              )}
-            >
-              {isCustomOutputActive ? (
-                <CheckCircle2 size={11} className="text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-              ) : (
-                <Speaker size={11} className="text-muted-foreground shrink-0" aria-hidden="true" />
-              )}
-              {isCustomOutputActive ? 'Output pilihan aktif' : 'Bawaan sistem'}
-            </span>
-          </div>
-
-          {/* Indikator ketersediaan Bluetooth OS (§22.2) */}
-          <div className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs ${btDetails.badgeColor}`}>
-            {btDetails.icon}
-            <div className="min-w-0">
-              <p className="font-semibold">{btDetails.text}</p>
-              <p className="opacity-90 mt-0.5 leading-relaxed">{btDetails.note}</p>
-            </div>
-          </div>
-
-          {/* Pengingat jika saklar Bluetooth aktif tetapi Audio 2 masih mati */}
-          {showDeskAudio && bluetoothToggle && !effectiveDeskAudio && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 leading-relaxed"
-            >
-              <AlertCircle size={13} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                <strong className="font-semibold">Pengingat: Audio 2 (Meja Pendaftaran) masih nonaktif.</strong>{' '}
-                Bunyi <strong className="font-semibold">Uji Suara</strong> memang dapat keluar di speaker Bluetooth, tetapi panggilan antrean asli tetap hanya mengikuti <strong className="font-semibold">Audio 1 (Layar Publik)</strong> sampai Audio 2 diaktifkan.
-              </span>
-            </div>
-          )}
-
-          {/* Tombol Pemilihan Output & Pemutus Output (§2.5.3, §18.5) */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                id="btn-pilih-bluetooth"
-                type="button"
-                size="sm"
-                isLoading={isSelectingDevice}
-                loadingLabel="Memilih perangkat…"
-                disabled={isBluetoothSelectDisabled}
-                onClick={() => void handleSelectBluetooth()}
-                title={
-                  !bluetoothToggle
-                    ? 'Aktifkan kontrol Bluetooth terlebih dahulu'
-                    : !isOutputSelectionSupported
-                      ? 'Pemilihan output tidak didukung browser ini'
-                      : bluetoothAvailable === false
-                        ? 'Bluetooth belum aktif atau tidak tersedia pada perangkat'
-                        : 'Pilih perangkat audio Bluetooth'
-                }
-              >
-                <Bluetooth size={15} className="mr-1.5" aria-hidden="true" />
-                Pilih Perangkat Bluetooth
-              </Button>
-
-              {isCustomOutputActive && (
-                <Button
-                  id="btn-disconnect-output"
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void disconnectOutput()}
-                  title="Kembalikan output ke sistem default"
-                >
-                  <Unplug size={15} className="mr-1.5" aria-hidden="true" />
-                  Putuskan Output
-                </Button>
-              )}
-            </div>
-
-            {bluetoothDisabledReason ? (
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                {bluetoothDisabledReason}
-              </p>
-            ) : (
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Catatan: dialog pemilihan browser dapat menampilkan semua output audio yang tersedia di perangkat (termasuk kabel, USB, atau HDMI), bukan hanya Bluetooth.
+            {!bluetoothToggle && (
+              <p className="pl-[22px] text-[11px] text-muted-foreground leading-relaxed break-words">
+                Nonaktif · Output saat ini:{' '}
+                <span className="font-medium text-foreground">{activeOutputLabel}</span>
               </p>
             )}
           </div>
 
-          {/* Umpan balik lokal hasil pemilihan, verifikasi, pemutusan, atau kendala audio */}
-          {feedbackText && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={cn(
-                'flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed',
-                feedbackTone.box,
+          {bluetoothToggle && (
+            <div className="pl-[22px] space-y-2.5">
+              {/* Ringkasan output audio aktif lokal saat ini */}
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-xs"
+                data-output-active={isCustomOutputActive}
+              >
+                <div className="min-w-0">
+                  <span className="text-[11px] text-muted-foreground">Output audio aktif (perangkat ini)</span>
+                  <p className="font-semibold text-foreground break-words">{activeOutputLabel}</p>
+                </div>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shrink-0',
+                    isCustomOutputActive
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+                      : 'border-border bg-muted/40 text-muted-foreground',
+                  )}
+                >
+                  {isCustomOutputActive ? (
+                    <CheckCircle2 size={11} className="text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Speaker size={11} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                  )}
+                  {isCustomOutputActive ? 'Output pilihan aktif' : 'Bawaan sistem'}
+                </span>
+              </div>
+
+              {/* Indikator ketersediaan Bluetooth OS */}
+              <div className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs ${btDetails.badgeColor}`}>
+                {btDetails.icon}
+                <div className="min-w-0">
+                  <p className="font-semibold">{btDetails.text}</p>
+                  <p className="opacity-90 mt-0.5 text-[11px] leading-relaxed">{btDetails.note}</p>
+                </div>
+              </div>
+
+              {/* Pengingat jika saklar Bluetooth aktif tetapi Audio 2 masih mati */}
+              {showDeskAudio && bluetoothToggle && !effectiveDeskAudio && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 leading-relaxed"
+                >
+                  <AlertCircle size={13} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="min-w-0 break-words">
+                    <strong className="font-semibold">Pengingat: Audio 2 (Meja Pendaftaran) masih nonaktif.</strong>{' '}
+                    Bunyi <strong className="font-semibold">Uji Suara</strong> memang keluar di speaker Bluetooth, tetapi panggilan antrean asli tetap hanya mengikuti <strong className="font-semibold">Audio 1 (Layar Publik)</strong> sampai Audio 2 diaktifkan.
+                  </span>
+                </div>
               )}
-            >
-              {feedbackTone.icon}
-              <span className="min-w-0 break-words">{feedbackText}</span>
+
+              {/* Tombol Pemilihan Output & Pemutus Output */}
+              <div className="space-y-1.5">
+                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+                  <Button
+                    id="btn-pilih-bluetooth"
+                    type="button"
+                    size="sm"
+                    className="w-full sm:w-auto"
+                    isLoading={isSelectingDevice}
+                    loadingLabel="Memilih perangkat…"
+                    disabled={isBluetoothSelectDisabled}
+                    onClick={() => void handleSelectBluetooth()}
+                    title={
+                      !isOutputSelectionSupported
+                        ? 'Pemilihan output tidak didukung browser ini'
+                        : bluetoothAvailable === false
+                          ? 'Bluetooth belum aktif atau tidak tersedia pada perangkat'
+                          : 'Pilih perangkat audio Bluetooth'
+                    }
+                  >
+                    <Bluetooth size={15} className="mr-1.5 shrink-0" aria-hidden="true" />
+                    Pilih Perangkat Bluetooth
+                  </Button>
+
+                  {isCustomOutputActive && (
+                    <Button
+                      id="btn-disconnect-output"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="w-full sm:w-auto"
+                      onClick={() => void disconnectOutput()}
+                      title="Kembalikan output ke sistem default"
+                    >
+                      <Unplug size={15} className="mr-1.5 shrink-0" aria-hidden="true" />
+                      Putuskan Output
+                    </Button>
+                  )}
+                </div>
+
+                {bluetoothDisabledReason && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed break-words">
+                    {bluetoothDisabledReason}
+                  </p>
+                )}
+              </div>
+
+              {/* Umpan balik khusus Bluetooth (pemilihan, verifikasi, pemutusan, atau perangkat terputus) */}
+              {bluetoothFeedbackText && bluetoothFeedbackTone && (
+                <div
+                  id="bluetooth-audio-feedback"
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    'flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed',
+                    bluetoothFeedbackTone.box,
+                  )}
+                >
+                  {bluetoothFeedbackTone.icon}
+                  <span className="min-w-0 break-words">{bluetoothFeedbackText}</span>
+                </div>
+              )}
             </div>
           )}
         </div>
 
         {/* ── 4. Uji Coba Audio (§2.5.4) ── */}
-        <div className="space-y-2 pt-0.5">
-          <div className="space-y-1">
-            <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Volume2 size={14} className="text-primary" aria-hidden="true" />
-              Uji Coba Audio
-            </p>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Tekan <strong className="font-semibold text-foreground">Uji Suara</strong> untuk memastikan volume speaker dan mengaktifkan izin suara peramban secara langsung. Nada uji diputar pada <strong className="font-semibold text-foreground">speaker perangkat lokal ini</strong> (bukan speaker TV ruang tunggu yang terpisah).
-            </p>
+        <div className="rounded-xl border border-border bg-muted/20 px-4 py-3 space-y-2 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-medium text-foreground flex items-center gap-1.5 leading-snug">
+                <Volume2 size={15} className="text-primary shrink-0" aria-hidden="true" />
+                <span>Uji Coba Audio</span>
+              </p>
+              <p className="pl-[21px] text-[11px] text-muted-foreground leading-relaxed break-words">
+                Periksa volume dan izin suara di speaker perangkat ini.
+              </p>
+            </div>
+
+            <div className="pl-[21px] sm:pl-0 shrink-0">
+              <Button
+                id="btn-uji-suara"
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full sm:w-auto"
+                isLoading={isTesting}
+                loadingLabel="Memutar nada…"
+                disabled={isPlaying}
+                onClick={() => void handleTestAudio()}
+              >
+                <Play size={15} className="mr-1.5 stroke-[1.75] shrink-0" aria-hidden="true" />
+                {isPlaying && !isTesting ? 'Sedang Memutar Audio…' : 'Uji Suara'}
+              </Button>
+            </div>
           </div>
 
-          <div>
-            <Button
-              id="btn-uji-suara"
-              type="button"
-              variant="outline"
-              size="sm"
-              isLoading={isTesting}
-              loadingLabel="Memutar nada…"
-              disabled={isPlaying}
-              onClick={() => void handleTestAudio()}
+          {testFeedbackText && testFeedbackTone && (
+            <div
+              id="test-audio-feedback"
+              role="status"
+              aria-live="polite"
+              className={cn(
+                'flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed',
+                testFeedbackTone.box,
+              )}
             >
-              <Play size={15} className="mr-1.5 stroke-[1.75]" aria-hidden="true" />
-              {isPlaying && !isTesting ? 'Sedang Memutar Audio…' : 'Uji Suara'}
-            </Button>
-          </div>
+              {testFeedbackTone.icon}
+              <span className="min-w-0 break-words">{testFeedbackText}</span>
+            </div>
+          )}
         </div>
 
         {/* ── 5. Panduan Operasional & Pengaturan Speaker (Collapsible / Accordion) ── */}
@@ -590,8 +643,8 @@ export function AudioConfigPanel({
           >
             <span className="flex items-center gap-2 min-w-0">
               <HelpCircle size={15} className="text-primary shrink-0" aria-hidden="true" />
-              <span className="font-semibold text-foreground">
-                Panduan Operasional & Pengaturan Speaker (Klik untuk melihat)
+              <span className="font-semibold text-foreground leading-snug">
+                Panduan Operasional &amp; Pengaturan Speaker
               </span>
             </span>
             <ChevronDown
@@ -607,8 +660,36 @@ export function AudioConfigPanel({
           {isGuideOpen && (
             <div
               id="panduan-operasional-content"
-              className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-border/60 text-xs text-foreground/90 animate-in fade-in-50 duration-200"
+              className="px-3.5 pb-3.5 pt-2.5 space-y-2.5 border-t border-border/60 text-xs text-foreground/90 animate-in fade-in-50 duration-200"
             >
+              {/* Ringkasan 3 Skenario Cepat */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-0.5 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-foreground leading-snug">
+                    Normal (Pakai TV Aula)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Audio 1 HIJAU, Audio 2 ABU-ABU.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-0.5 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-foreground leading-snug">
+                    Cadangan (TV Bermasalah)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Audio 1 ABU-ABU, Audio 2 HIJAU.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-0.5 shadow-2xs">
+                  <p className="text-[11px] font-semibold text-foreground leading-snug">
+                    Speaker Bluetooth Lokal
+                  </p>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Pasangkan di pengaturan perangkat → Nyalakan Audio 2 &amp; Bluetooth → Pilih speaker.
+                  </p>
+                </div>
+              </div>
+
               {/* Langkah 1: Persiapan Pagi Hari (Sebelum Pelayanan Dibuka) */}
               <div className="rounded-lg border border-border/70 bg-background/80 p-3 space-y-1.5 shadow-2xs">
                 <div className="flex items-start gap-2 text-foreground font-semibold">
@@ -667,7 +748,7 @@ export function AudioConfigPanel({
                 </div>
                 <ul className="list-disc list-outside pl-5 space-y-1 text-muted-foreground text-[11px] leading-relaxed">
                   <li>
-                    Tekan tombol <strong className="font-semibold text-foreground">&quot;Uji Suara&quot;</strong> di halaman <strong className="font-semibold text-foreground">Operasional → Audio</strong> ini untuk memastikan volume speaker <strong className="font-semibold text-foreground">perangkat lokal ini</strong> (laptop meja kader) dan membuka izin suara browser.
+                    Tekan tombol <strong className="font-semibold text-foreground">&quot;Uji Suara&quot;</strong> di halaman <strong className="font-semibold text-foreground">Operasional → Audio</strong> ini untuk memastikan volume speaker dan membuka izin suara browser. Nada uji diputar pada <strong className="font-semibold text-foreground">speaker perangkat lokal ini</strong> (bukan speaker TV ruang tunggu yang terpisah).
                   </li>
                   <li>
                     Untuk memastikan suara TV ruang tunggu, atur volume fisik TV atau speaker aula serta pastikan tidak ada pengingat <strong className="font-semibold text-foreground">&quot;Ketuk untuk Suara TV&quot;</strong> yang belum diklik di layar TV.
@@ -697,27 +778,27 @@ export function AudioConfigPanel({
                 </ul>
               </div>
 
-              {/* Langkah 5: Cara Penggunaan Mode Cadangan (Jika TV Ruang Tunggu Rusak / Gangguan) */}
+              {/* Langkah 5: Mode Cadangan & Speaker Bluetooth Lokal */}
               <div className="rounded-lg border border-border/70 bg-background/80 p-3 space-y-1.5 shadow-2xs">
                 <div className="flex items-start gap-2 text-foreground font-semibold">
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-[10px] font-bold mt-0.5">
                     5
                   </span>
                   <ShieldCheck size={15} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />
-                  <span className="leading-snug">Langkah 5: Cara Penggunaan Mode Cadangan (Jika TV Ruang Tunggu Rusak / Gangguan)</span>
+                  <span className="leading-snug">Langkah 5: Mode Cadangan &amp; Penggunaan Speaker Bluetooth Lokal</span>
                 </div>
                 <ul className="list-disc list-outside pl-5 space-y-1 text-muted-foreground text-[11px] leading-relaxed">
                   <li>
-                    Jika Smart TV aula mati mendadak atau mengalami kendala, kader dapat mengalihkan suara ke speaker laptop Meja Pendaftaran.
+                    Jika Smart TV aula mati mendadak atau mengalami kendala, matikan saklar <strong className="font-semibold text-foreground">&quot;Audio 1 (Layar Publik)&quot;</strong> hingga berwarna <strong className="font-semibold text-foreground">ABU-ABU</strong> agar TV benar-benar hening, lalu aktifkan saklar <strong className="font-semibold text-foreground">&quot;Audio 2 (Meja Pendaftaran)&quot;</strong> hingga berwarna <strong className="font-semibold text-foreground">HIJAU</strong>. Suara panggilan akan berbunyi hanya dari laptop meja kader.
                   </li>
                   <li>
-                    <strong className="font-semibold text-foreground">Caranya:</strong> Matikan saklar <strong className="font-semibold text-foreground">&quot;Audio 1 (Layar Publik)&quot;</strong> hingga berwarna <strong className="font-semibold text-foreground">ABU-ABU</strong> agar TV benar-benar hening, lalu aktifkan saklar <strong className="font-semibold text-foreground">&quot;Audio 2 (Meja Pendaftaran)&quot;</strong> hingga berwarna <strong className="font-semibold text-foreground">HIJAU</strong>. Suara panggilan akan berbunyi hanya dari laptop meja kader.
+                    <strong className="font-semibold text-foreground">Ruang lingkup lokal &amp; perbedaan 3 penggunaan Bluetooth:</strong> Pengaturan Bluetooth di <strong className="font-semibold text-foreground">Operasional → Audio</strong> hanya mengarahkan suara dari <strong className="font-semibold text-foreground">perangkat/browser ini saja</strong> (saat Audio 2 aktif atau saat Uji Suara) dan hanya <strong className="font-semibold text-foreground">disimpan lokal di browser ini</strong>. Ini tidak mengatur Bluetooth pada <strong className="font-semibold text-foreground">Smart TV / Layar Publik</strong> (untuk Audio 1) dan berbeda dari Bluetooth di <strong className="font-semibold text-foreground">Operasional → Printer Portabel</strong> yang khusus untuk printer thermal cetak struk antrean.
                   </li>
                   <li>
-                    <strong className="font-semibold text-foreground">Speaker Bluetooth lokal (opsional):</strong> Pasangkan (<em>pairing</em>) speaker terlebih dahulu lewat pengaturan Bluetooth sistem operasi (Windows/macOS/Android), karena tombol di aplikasi tidak melakukan <em>pairing</em> perangkat baru. Setelah tersambung, nyalakan saklar <strong className="font-semibold text-foreground">Bluetooth</strong>, tekan <strong className="font-semibold text-foreground">&quot;Pilih Perangkat Bluetooth&quot;</strong>, lalu pilih speaker yang diinginkan. Dialog pilihan browser dapat menampilkan semua output audio perangkat (termasuk kabel, USB, atau HDMI), bukan hanya Bluetooth. Pastikan <strong className="font-semibold text-foreground">Audio 2 (Meja Pendaftaran)</strong> ikut aktif agar panggilan antrean asli keluar lewat speaker Bluetooth tersebut (bila hanya menekan <strong className="font-semibold text-foreground">Uji Suara</strong>, panggilan asli belum berpindah ke Bluetooth).
+                    <strong className="font-semibold text-foreground">Langkah memakai speaker Bluetooth lokal:</strong> Pasangkan (<em>pairing</em>) speaker terlebih dahulu lewat pengaturan Bluetooth sistem operasi (Windows/macOS/Android), karena tombol di aplikasi tidak melakukan <em>pairing</em> perangkat baru. Setelah tersambung, nyalakan saklar <strong className="font-semibold text-foreground">Bluetooth</strong>, tekan <strong className="font-semibold text-foreground">&quot;Pilih Perangkat Bluetooth&quot;</strong>, lalu pilih speaker yang diinginkan. Dialog pilihan browser dapat menampilkan semua output audio yang tersedia di perangkat (termasuk kabel, USB, atau HDMI), bukan hanya Bluetooth. Pastikan <strong className="font-semibold text-foreground">Audio 2 (Meja Pendaftaran)</strong> ikut aktif agar panggilan antrean asli keluar lewat speaker Bluetooth tersebut.
                   </li>
                   <li>
-                    <strong className="font-semibold text-foreground">Keterbatasan browser:</strong> Pemilihan output Bluetooth lokal memerlukan browser yang mendukung fitur ini (disarankan Google Chrome atau Microsoft Edge desktop pada koneksi aman HTTPS atau localhost). Di luar itu, pilih speaker langsung melalui pengaturan sistem operasi.
+                    <strong className="font-semibold text-foreground">Dukungan browser &amp; saran kabel:</strong> Pemilihan output Bluetooth lokal memerlukan browser yang mendukung fitur ini (disarankan <strong className="font-semibold text-foreground">Google Chrome atau Microsoft Edge desktop</strong> pada koneksi aman <strong className="font-semibold text-foreground">HTTPS</strong> atau localhost). Di luar itu (seperti Firefox, Safari, sebagian browser HP, atau HTTP di luar localhost), pilih speaker langsung melalui pengaturan sistem operasi. Untuk operasional seharian agar suara tidak putus-putus atau <em>delay</em>, tetap sangat disarankan menggunakan <strong className="font-semibold text-foreground">kabel audio fisik (AUX/HDMI)</strong>.
                   </li>
                 </ul>
               </div>
@@ -739,10 +820,7 @@ export function AudioConfigPanel({
                     <strong className="font-semibold text-foreground">Suara terdengar dobel atau memantul (bergema):</strong> Pastikan saklar <strong className="font-semibold text-foreground">&quot;Audio 2 (Meja Pendaftaran)&quot;</strong> dalam kondisi MATI (abu-abu).
                   </li>
                   <li>
-                    <strong className="font-semibold text-foreground">Perbedaan 3 penggunaan Bluetooth:</strong> Bluetooth di <strong className="font-semibold text-foreground">Operasional → Audio</strong> mengatur output suara lokal browser ini (untuk Audio 2 dan Uji Suara); Bluetooth pada <strong className="font-semibold text-foreground">Smart TV / Layar Publik</strong> diatur langsung di perangkat TV (untuk Audio 1); sedangkan Bluetooth di <strong className="font-semibold text-foreground">Operasional → Printer Portabel</strong> khusus untuk printer thermal cetak struk antrean.
-                  </li>
-                  <li>
-                    <strong className="font-semibold text-foreground">Tombol pilih Bluetooth nonaktif atau suara putus-putus:</strong> Jika tombol tidak bisa ditekan, baca alasan yang muncul tepat di bawah tombol (saklar Bluetooth belum menyala, Bluetooth perangkat mati, atau browser/koneksi HTTP belum mendukung). Untuk operasional seharian agar audio tidak putus-putus atau <em>delay</em>, tetap sangat disarankan menggunakan kabel audio fisik (AUX/HDMI).
+                    <strong className="font-semibold text-foreground">Tombol pilih Bluetooth nonaktif atau suara putus-putus:</strong> Jika tombol tidak bisa ditekan, baca alasan yang muncul tepat di bawah tombol (Bluetooth perangkat mati, atau browser/koneksi HTTP belum mendukung). Jika koneksi nirkabel sering <em>delay</em> atau terputus, beralihlah ke kabel audio fisik (AUX/HDMI).
                   </li>
                 </ul>
               </div>

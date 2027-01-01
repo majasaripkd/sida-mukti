@@ -3,9 +3,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import React from "react";
+import React, { act } from "react";
 (globalThis as any).React = React;
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+// @ts-expect-error jsdom does not ship TypeScript types in this project
+import { JSDOM } from "jsdom";
 
 import {
   TV_AUDIO_STORAGE_KEY,
@@ -16,7 +19,15 @@ import {
   setDeskAudioEnabled,
 } from "../src/hooks/use-desk-audio";
 import { setMasterAudioLocalState } from "../src/hooks/use-master-audio";
-import { AudioConfigPanel } from "../src/components/queue/audio-config-dialog";
+import {
+  INITIAL_AUDIO_MANAGER_STATE,
+  getAudioManager,
+} from "../src/lib/audio-manager";
+import {
+  AudioConfigPanel,
+  getScopedFeedback,
+  shouldSyncMasterAudioOnTvToggle,
+} from "../src/components/queue/audio-config-dialog";
 
 class MockStorage {
   private store: Record<string, string> = {};
@@ -322,58 +333,81 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
     );
   });
 
-  await t.test("7. Kartu Bluetooth & Panduan Operasional — Ruang lingkup lokal, alasan nonaktif, status output & umpan balik, pengingat Audio 2", () => {
+  await t.test("7. Kartu Bluetooth (Progressive Disclosure), Uji Suara & Panduan Operasional Terkonsolidasi", () => {
     const dialogCode = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/queue/audio-config-dialog.tsx"),
       "utf-8",
     );
 
-    // 7.1 Judul & penjelasan ruang lingkup lokal Bluetooth
+    const guideStart = dialogCode.indexOf('id="panduan-operasional-content"');
+    assert.ok(guideStart !== -1, "Wajib memiliki blok panduan operasional #panduan-operasional-content");
+    const guideCode = dialogCode.slice(guideStart);
+
+    // 7.1 Judul & saklar Bluetooth tetap utuh, tombol panduan diringkas tanpa '(Klik untuk melihat)'
     assert.ok(
       dialogCode.includes("Bluetooth (Speaker Lokal / Cadangan)") &&
         dialogCode.includes('id="bluetooth-toggle-btn"'),
       "Kartu Bluetooth wajib menampilkan judul yang diperjelas dan menjaga ID #bluetooth-toggle-btn",
     );
     assert.ok(
-      dialogCode.includes("perangkat/browser ini saja") &&
-        dialogCode.includes("Smart TV / Layar Publik") &&
-        dialogCode.includes("Printer Portabel") &&
-        dialogCode.includes("disimpan lokal di browser ini"),
-      "Deskripsi Bluetooth wajib menjelaskan ruang lingkup lokal dan membedakannya dari TV serta Printer Portabel",
+      dialogCode.includes("Panduan Operasional &amp; Pengaturan Speaker") &&
+        !dialogCode.includes("(Klik untuk melihat)"),
+      "Label tombol panduan wajib ringkas tanpa akhiran '(Klik untuk melihat)'",
     );
 
-    // 7.2 Kotak status saat saklar mati tidak membingungkan
+    // 7.2 Seluruh teks edukatif panjang dikonsolidasikan di dalam Panduan Operasional
     assert.ok(
-      dialogCode.includes("if (!bluetoothToggle)") &&
-        dialogCode.includes("Saklar Bluetooth sedang nonaktif."),
-      "Saat saklar Bluetooth mati, status wajib tampil netral dan meminta saklar dinyalakan terlebih dahulu",
+      guideCode.includes("Normal (Pakai TV Aula)") &&
+        guideCode.includes("Cadangan (TV Bermasalah)") &&
+        guideCode.includes("Speaker Bluetooth Lokal"),
+      "Panduan Operasional wajib menampilkan Ringkasan 3 Skenario Cepat di bagian atas",
+    );
+    assert.ok(
+      guideCode.includes("perangkat/browser ini saja") &&
+        guideCode.includes("Smart TV / Layar Publik") &&
+        guideCode.includes("Printer Portabel") &&
+        guideCode.includes("Operasional → Printer Portabel") &&
+        guideCode.includes("disimpan lokal di browser ini"),
+      "Panduan Operasional wajib memuat pembedaan 3 penggunaan Bluetooth dan penyimpanan lokal browser",
+    );
+    assert.ok(
+      guideCode.includes("pairing") &&
+        guideCode.includes("Google Chrome atau Microsoft Edge desktop") &&
+        guideCode.includes("HTTPS") &&
+        guideCode.includes("termasuk kabel, USB, atau HDMI") &&
+        guideCode.includes("kabel audio fisik (AUX/HDMI)") &&
+        guideCode.includes("delay") &&
+        guideCode.includes("speaker perangkat lokal ini"),
+      "Panduan Operasional wajib mengonsolidasikan langkah pairing, keterbatasan browser/HTTPS, output non-Bluetooth, dan saran kabel fisik",
     );
 
-    // 7.3 Alasan tombol nonaktif & kondisi bluetoothAvailable === false
+    // 7.3 Detail teknis dan tombol pilih Bluetooth hanya muncul saat bluetoothToggle aktif
+    assert.ok(
+      dialogCode.includes("{!bluetoothToggle && (") &&
+        dialogCode.includes("{bluetoothToggle && (") &&
+        !dialogCode.includes("Saklar Bluetooth sedang nonaktif.") &&
+        !dialogCode.includes("Nyalakan saklar Bluetooth terlebih dahulu untuk memilih perangkat output lokal."),
+      "Saat Bluetooth mati tidak boleh ada teks duplikat 'Nyalakan saklar Bluetooth terlebih dahulu...'",
+    );
+
+    // 7.4 Alasan tombol nonaktif hanya untuk !isOutputSelectionSupported atau bluetoothAvailable === false
     assert.ok(
       dialogCode.includes("bluetoothAvailable === false") &&
         dialogCode.includes("isBluetoothSelectDisabled") &&
         dialogCode.includes("bluetoothDisabledReason"),
-      "Tombol pilih Bluetooth wajib ikut nonaktif saat bluetoothAvailable === false dan menampilkan alasan dinamis di dalam kartu",
-    );
-    assert.ok(
-      dialogCode.includes("Google Chrome atau Microsoft Edge desktop") &&
-        dialogCode.includes("HTTPS") &&
-        dialogCode.includes("termasuk kabel, USB, atau HDMI"),
-      "Kartu Bluetooth wajib memuat catatan keterbatasan browser/HTTPS serta kemungkinan output non-Bluetooth",
+      "Tombol pilih Bluetooth wajib ikut nonaktif saat bluetoothAvailable === false dan menampilkan alasan dinamis",
     );
 
-    // 7.4 Tampilan activeOutputLabel, isCustomOutputActive, dan feedback aksesibel
+    // 7.5 Pemisahan feedbackScope, tampilan activeOutputLabel, isCustomOutputActive, & pengingat Audio 2
     assert.ok(
       dialogCode.includes("activeOutputLabel") &&
         dialogCode.includes("isCustomOutputActive") &&
-        dialogCode.includes("feedbackText") &&
+        dialogCode.includes("getScopedFeedback(feedback, feedbackScope, 'bluetooth')") &&
+        dialogCode.includes("getScopedFeedback(feedback, feedbackScope, 'test')") &&
         dialogCode.includes('role="status"') &&
         dialogCode.includes('aria-live="polite"'),
-      "AudioConfigPanel wajib menampilkan activeOutputLabel, status isCustomOutputActive, dan feedback aksesibel",
+      "AudioConfigPanel wajib memisahkan tampilan feedback Bluetooth dan Uji Suara memakai feedbackScope",
     );
-
-    // 7.5 Pengingat saat Bluetooth aktif tetapi Audio 2 masih nonaktif
     assert.ok(
       dialogCode.includes("showDeskAudio && bluetoothToggle && !effectiveDeskAudio") &&
         dialogCode.includes("Audio 2 (Meja Pendaftaran) masih nonaktif") &&
@@ -390,16 +424,7 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
       "Tombol pemutus output wajib memakai label Bahasa Indonesia dengan tetap menjaga ID dan title lama",
     );
 
-    // 7.7 Konsolidasi catatan Bluetooth di Panduan Operasional
-    assert.ok(
-      dialogCode.includes("pairing") &&
-        dialogCode.includes("Operasional → Printer Portabel") &&
-        dialogCode.includes("kabel audio fisik (AUX/HDMI)") &&
-        dialogCode.includes("delay"),
-      "Panduan Operasional wajib mengonsolidasikan langkah pairing, pembedaan 3 Bluetooth, dan saran kabel fisik",
-    );
-
-    // 7.8 Verifikasi larangan string usang / terlarang
+    // 7.7 Verifikasi larangan string usang / terlarang
     assert.ok(
       !dialogCode.includes("Izinkan Suara") &&
         !dialogCode.includes("Aktifkan Suara") &&
@@ -407,7 +432,7 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
       "AudioConfigPanel tidak boleh mengandung frasa terlarang atau ID saklar lama",
     );
 
-    // 7.9 Render SSR awal (saklar Bluetooth mati): status netral tampil, tidak menampilkan 'Bluetooth tersedia pada sistem.'
+    // 7.8 Render SSR awal (saklar Bluetooth mati): ringkas 1 baris, tanpa kotak duplikat / tombol disabled
     const markup = renderToStaticMarkup(
       React.createElement(AudioConfigPanel, { variant: "page" }),
     );
@@ -416,22 +441,288 @@ test("Penyederhanaan Audio Menjadi 2 Saklar & Sinkronisasi Audio 1 (Layar Publik
       "SSR harus merender judul kartu Bluetooth yang diperjelas",
     );
     assert.ok(
-      markup.includes("Saklar Bluetooth sedang nonaktif.") &&
-        !markup.includes("Bluetooth tersedia pada sistem."),
-      "SSR awal saat saklar Bluetooth mati tidak boleh menampilkan kotak 'Bluetooth tersedia pada sistem.'",
+      markup.includes("Nonaktif · Output saat ini:") &&
+        markup.includes("Output sistem default"),
+      "SSR awal wajib menampilkan 1 baris status ringkas Bluetooth dengan output aktual",
     );
     assert.ok(
-      markup.includes("Output sistem default") &&
-        markup.includes("Bawaan sistem"),
-      "SSR awal wajib menampilkan label output default sistem",
+      !markup.includes("Bluetooth tersedia pada sistem.") &&
+        !markup.includes("Saklar Bluetooth sedang nonaktif.") &&
+        !markup.includes("Nyalakan saklar Bluetooth terlebih dahulu") &&
+        !markup.includes("Bawaan sistem") &&
+        !markup.includes('id="btn-pilih-bluetooth"') &&
+        !markup.includes('id="bluetooth-audio-feedback"') &&
+        !markup.includes('id="test-audio-feedback"'),
+      "SSR awal saat saklar Bluetooth mati harus menyembunyikan detail teknis, tombol disabled, dan kotak feedback kosong",
     );
     assert.ok(
-      markup.includes("Nyalakan saklar Bluetooth terlebih dahulu untuk memilih perangkat output lokal."),
-      "SSR awal wajib menampilkan teks alasan tombol pilih Bluetooth nonaktif secara langsung",
+      markup.includes("Periksa volume dan izin suara di speaker perangkat ini.") &&
+        markup.includes('id="btn-uji-suara"'),
+      "SSR awal wajib menampilkan bagian Uji Coba Audio yang ringkas dan tombol Uji Suara",
     );
     assert.ok(
-      markup.includes('id="btn-pilih-bluetooth"') && markup.includes('disabled=""'),
-      "SSR awal wajib menonaktifkan tombol pilih Bluetooth saat saklar mati",
+      markup.includes("Panduan Operasional &amp; Pengaturan Speaker") &&
+        !markup.includes("(Klik untuk melihat)"),
+      "SSR awal wajib merender judul accordion Panduan Operasional tanpa '(Klik untuk melihat)'",
     );
+  });
+
+  await t.test("8. Pemisahan feedbackScope, Guard handleToggleTvAudio, dan Verifikasi DOM Interaktif", async () => {
+    // 8.1 Initial state & helper getScopedFeedback
+    assert.strictEqual(
+      INITIAL_AUDIO_MANAGER_STATE.feedbackScope,
+      "global",
+      "INITIAL_AUDIO_MANAGER_STATE wajib memiliki feedbackScope default 'global'",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Suara panggilan antrean diaktifkan.", "global", "bluetooth"),
+      "",
+      "Pesan global tidak boleh tampil di kartu Bluetooth",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Suara panggilan antrean diaktifkan.", "global", "test"),
+      "",
+      "Pesan global tidak boleh tampil di area Uji Suara",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Playback uji berhasil diputar.", "test", "bluetooth"),
+      "",
+      "Pesan Uji Suara tidak boleh tampil di kartu Bluetooth",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Playback uji berhasil diputar.", "test", "test"),
+      "Playback uji berhasil diputar.",
+      "Pesan Uji Suara wajib tampil di area Uji Suara",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Perangkat terputus.", "bluetooth", "bluetooth"),
+      "Perangkat terputus.",
+      "Pesan Bluetooth wajib tampil di kartu Bluetooth",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Perangkat terputus.", "bluetooth", "test"),
+      "",
+      "Pesan Bluetooth tidak boleh tampil di area Uji Suara",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Panggilan antrean A001 selesai diputar.", "call", "bluetooth"),
+      "",
+      "Pesan panggilan antrean tidak boleh nyasar ke kartu Bluetooth",
+    );
+    assert.strictEqual(
+      getScopedFeedback("Pesan tanpa scope.", undefined, "bluetooth"),
+      "",
+      "Pesan tanpa scope tidak boleh tampil di kartu Bluetooth",
+    );
+
+    // 8.2 Guard handleToggleTvAudio tidak memicu aktivasi ulang master lokal saat mematikan Audio 1
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: false,
+        isMasterAudioEnabled: false,
+        result: { ok: true, isAudioMasterEnabled: true },
+      }),
+      false,
+      "Mematikan Audio 1 tidak boleh memicu setMasterAudioLocalState(true)",
+    );
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: false,
+        isMasterAudioEnabled: true,
+        result: { ok: true, isAudioMasterEnabled: true },
+      }),
+      false,
+      "Mematikan Audio 1 saat master sudah true tidak boleh memicu setMasterAudioLocalState(true)",
+    );
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: true,
+        isMasterAudioEnabled: true,
+        result: { ok: true, isAudioMasterEnabled: true },
+      }),
+      false,
+      "Menyalakan Audio 1 saat master lokal sudah true tidak boleh memicu aktivasi ulang master lokal",
+    );
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: true,
+        isMasterAudioEnabled: false,
+        result: { ok: false, isAudioMasterEnabled: true },
+      }),
+      false,
+      "Jika request ke server gagal, master lokal tidak boleh diaktifkan",
+    );
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: true,
+        isMasterAudioEnabled: false,
+        result: { ok: true, isAudioMasterEnabled: false },
+      }),
+      false,
+      "Jika server mengembalikan master false, master lokal tidak boleh diaktifkan",
+    );
+    assert.strictEqual(
+      shouldSyncMasterAudioOnTvToggle({
+        nextState: true,
+        isMasterAudioEnabled: false,
+        result: { ok: true, isAudioMasterEnabled: true },
+      }),
+      true,
+      "Hanya saat menyalakan Audio 1 dari kondisi master lokal false dan server konfirmasi true",
+    );
+
+    // 8.3 Penandaan feedbackScope pada setiap sumber di AudioManager
+    const origUrlDesc = Object.getOwnPropertyDescriptor(globalThis, "URL");
+    const mockURL = {
+      ...globalThis.URL,
+      createObjectURL: () => "blob:mock-test-tone",
+      revokeObjectURL: () => {},
+    };
+    Object.defineProperty(globalThis, "URL", {
+      value: mockURL,
+      configurable: true,
+      writable: true,
+    });
+
+    const manager = getAudioManager();
+    try {
+      manager.setAudioEnabled(true);
+      assert.strictEqual(manager.getState().feedbackScope, "global");
+      assert.strictEqual(manager.getState().feedback, "Suara panggilan antrean diaktifkan.");
+
+      manager.setBluetoothToggle(false);
+      await manager.chooseBluetoothOutput();
+      assert.strictEqual(manager.getState().feedbackScope, "bluetooth");
+
+      await manager.handleOutputLost("Perangkat Bluetooth terputus.");
+      assert.strictEqual(manager.getState().feedbackScope, "bluetooth");
+
+      await manager.disconnectOutput();
+      assert.strictEqual(manager.getState().feedbackScope, "bluetooth");
+
+      await manager.testAudio();
+      assert.strictEqual(manager.getState().feedbackScope, "test");
+
+      manager.setAudioEnabled(false);
+      assert.strictEqual(manager.getState().feedbackScope, "global");
+      await manager.enqueueCall("KLUSTER_2", "A001");
+      assert.strictEqual(manager.getState().feedbackScope, "call");
+      await manager.recallQueueAudio("KLUSTER_2", "A001");
+      assert.strictEqual(manager.getState().feedbackScope, "call");
+
+      // 8.4 Uji render DOM interaktif (jsdom + createRoot) untuk pemisahan feedback & progressive disclosure
+      const dom = new JSDOM("<!doctype html><html><body><div id=\"root\"></div></body></html>", {
+        url: "https://localhost:3000/meja-pendaftaran/operasional/audio",
+      });
+      const prevWindow = (globalThis as any).window;
+      const prevDocument = (globalThis as any).document;
+      const prevNavigator = (globalThis as any).navigator;
+      const prevFetch = (globalThis as any).fetch;
+      const prevEvent = (globalThis as any).Event;
+      const prevCustomEvent = (globalThis as any).CustomEvent;
+      const prevActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+
+      (globalThis as any).window = dom.window;
+      (globalThis as any).document = dom.window.document;
+      (globalThis as any).Event = dom.window.Event;
+      (globalThis as any).CustomEvent = dom.window.CustomEvent;
+      Object.defineProperty(globalThis, "navigator", {
+        value: dom.window.navigator,
+        configurable: true,
+        writable: true,
+      });
+      (globalThis as any).fetch = async () => ({
+        ok: true,
+        json: async () => ({ isAudioMasterEnabled: true, isTvAudioEnabled: true }),
+      });
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = dom.window.document.getElementById("root")!;
+      const root = createRoot(container);
+
+      try {
+        setDeskAudioEnabled(false);
+        setMasterAudioLocalState(true, { skipChildReset: true });
+        manager.setBluetoothToggle(false);
+
+        await act(async () => {
+          root.render(React.createElement(AudioConfigPanel, { variant: "page" }));
+        });
+
+        // Bluetooth OFF: tombol pilih tidak dirender
+        assert.strictEqual(container.querySelector("#btn-pilih-bluetooth"), null);
+        assert.strictEqual(container.querySelector("#bluetooth-audio-feedback"), null);
+
+        // Nyalakan saklar Bluetooth + set feedback global
+        await act(async () => {
+          manager.setBluetoothToggle(true);
+          manager.setAudioEnabled(true);
+        });
+
+        assert.ok(container.querySelector("#btn-pilih-bluetooth"), "Tombol pilih Bluetooth tampil saat saklar aktif");
+        assert.ok(
+          container.textContent?.includes("Audio 2 (Meja Pendaftaran) masih nonaktif"),
+          "Pengingat kuning Audio 2 nonaktif wajib tampil saat Bluetooth aktif dan Audio 2 mati",
+        );
+        assert.strictEqual(
+          container.querySelector("#bluetooth-audio-feedback"),
+          null,
+          "Pesan global 'Suara panggilan antrean diaktifkan.' tidak boleh tampil di kartu Bluetooth",
+        );
+        assert.strictEqual(
+          container.querySelector("#test-audio-feedback"),
+          null,
+          "Pesan global tidak boleh tampil di bagian Uji Coba Audio",
+        );
+
+        // Picu Uji Suara -> hanya tampil di #test-audio-feedback
+        await act(async () => {
+          await manager.testAudio();
+        });
+        assert.strictEqual(
+          container.querySelector("#bluetooth-audio-feedback"),
+          null,
+          "Hasil Uji Suara tidak boleh tampil di dalam kartu Bluetooth",
+        );
+        assert.ok(
+          container.querySelector("#test-audio-feedback")?.textContent?.includes("Playback uji berhasil"),
+          "Hasil Uji Suara wajib tampil tepat di bagian Uji Coba Audio",
+        );
+
+        // Picu event Bluetooth terputus -> hanya tampil di #bluetooth-audio-feedback
+        await act(async () => {
+          await manager.handleOutputLost("Perangkat Bluetooth terputus.");
+        });
+        assert.ok(
+          container.querySelector("#bluetooth-audio-feedback")?.textContent?.includes("Perangkat Bluetooth terputus."),
+          "Pesan perangkat Bluetooth terputus wajib tampil di kartu Bluetooth",
+        );
+        assert.strictEqual(
+          container.querySelector("#test-audio-feedback"),
+          null,
+          "Pesan Bluetooth tidak boleh tampil di bagian Uji Coba Audio",
+        );
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        dom.window.close();
+        (globalThis as any).window = prevWindow;
+        (globalThis as any).document = prevDocument;
+        (globalThis as any).Event = prevEvent;
+        (globalThis as any).CustomEvent = prevCustomEvent;
+        Object.defineProperty(globalThis, "navigator", {
+          value: prevNavigator,
+          configurable: true,
+          writable: true,
+        });
+        (globalThis as any).fetch = prevFetch;
+        (globalThis as any).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      }
+    } finally {
+      manager.setBluetoothToggle(false);
+      manager.setAudioEnabled(true);
+      if (origUrlDesc) Object.defineProperty(globalThis, "URL", origUrlDesc);
+    }
   });
 });

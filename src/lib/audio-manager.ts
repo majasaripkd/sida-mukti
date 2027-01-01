@@ -40,6 +40,8 @@ export interface BrowserBluetooth {
 
 export type OutputCapableNavigator = Navigator & { bluetooth?: BrowserBluetooth };
 
+export type AudioFeedbackScope = 'global' | 'bluetooth' | 'test' | 'call';
+
 export interface AudioManagerState {
   audioEnabled: boolean;
   bluetoothToggle: boolean;
@@ -51,6 +53,7 @@ export interface AudioManagerState {
   isPlaying: boolean;
   isAutoplayBlocked: boolean;
   feedback: string;
+  feedbackScope?: AudioFeedbackScope;
   lastCallTimestamp: number;
   cooldownRemaining: number;
   lastCallItem: QueueCallItem | null;
@@ -76,6 +79,7 @@ export const INITIAL_AUDIO_MANAGER_STATE: AudioManagerState = Object.freeze({
   isPlaying: false,
   isAutoplayBlocked: false,
   feedback: '',
+  feedbackScope: 'global',
   lastCallTimestamp: 0,
   cooldownRemaining: 0,
   lastCallItem: null,
@@ -668,6 +672,7 @@ class AudioManager {
         this.updateState({
           isAutoplayBlocked: false,
           feedback: 'Izin pemutaran audio browser aktif. Panggilan antrean siap berbunyi.',
+          feedbackScope: 'global',
         });
       }
       return true;
@@ -679,6 +684,7 @@ class AudioManager {
           this.updateState({
             isAutoplayBlocked: true,
             feedback: 'Izin pemutaran audio diblokir oleh kebijakan autoplay browser. Klik layar untuk mengaktifkan suara.',
+            feedbackScope: 'global',
           });
         }
         return false;
@@ -760,8 +766,10 @@ class AudioManager {
     if (!supportsSelection) {
       updates.feedback =
         'Browser ini tidak mendukung pemilihan output audio secara programmatic. Panggilan menggunakan output sistem default.';
+      updates.feedbackScope = 'global';
     } else {
       updates.feedback = 'Sistem audio siap. Gunakan kontrol di bawah untuk mengatur output audio.';
+      updates.feedbackScope = 'global';
     }
 
     this.updateState(updates);
@@ -906,6 +914,7 @@ class AudioManager {
       feedback: enabled
         ? 'Suara panggilan antrean diaktifkan.'
         : 'Suara panggilan antrean dinonaktifkan. Proses antrean tetap berjalan normal.',
+      feedbackScope: 'global',
     });
     try {
       window.sessionStorage?.setItem(STORAGE_KEY_AUDIO_ENABLED, String(enabled));
@@ -967,6 +976,7 @@ class AudioManager {
       activeOutputLabel: DEFAULT_OUTPUT_LABEL,
       isCustomOutputActive: false,
       feedback: `${reason} Menggunakan output sistem default; status dan transaksi antrean tetap aman.`,
+      feedbackScope: 'bluetooth',
     });
 
     safeStorageRemove(STORAGE_KEY_SINK_ID);
@@ -981,6 +991,7 @@ class AudioManager {
     if (!this.state.bluetoothToggle) {
       this.updateState({
         feedback: 'Aktifkan kontrol Bluetooth terlebih dahulu untuk memilih perangkat audio Bluetooth.',
+        feedbackScope: 'bluetooth',
       });
       return false;
     }
@@ -989,6 +1000,7 @@ class AudioManager {
       this.updateState({
         feedback:
           'Pemilihan output audio tidak didukung di browser ini. Output sistem default tetap digunakan.',
+        feedbackScope: 'bluetooth',
       });
       return false;
     }
@@ -997,18 +1009,23 @@ class AudioManager {
       this.updateState({
         feedback:
           'Bluetooth belum aktif atau tidak tersedia. Aktifkan Bluetooth pada sistem operasi, hubungkan perangkat audio, lalu coba lagi.',
+        feedbackScope: 'bluetooth',
       });
       return false;
     }
 
     const mediaDevices = navigator.mediaDevices as MediaDevices & AudioOutputMediaDevices;
     if (!mediaDevices?.selectAudioOutput) {
-      this.updateState({ feedback: 'Browser tidak menyediakan dialog pemilihan output audio.' });
+      this.updateState({
+        feedback: 'Browser tidak menyediakan dialog pemilihan output audio.',
+        feedbackScope: 'bluetooth',
+      });
       return false;
     }
 
     this.updateState({
       feedback: 'Pilih perangkat audio Bluetooth pada dialog browser dan berikan izin jika diminta.',
+      feedbackScope: 'bluetooth',
     });
 
     try {
@@ -1026,6 +1043,7 @@ class AudioManager {
       }
       this.updateState({
         feedback: `${msg} Output sistem default tetap digunakan; status antrean tidak diubah.`,
+        feedbackScope: 'bluetooth',
       });
       return false;
     }
@@ -1036,7 +1054,15 @@ class AudioManager {
    * Sistem tidak menganggap Bluetooth aktif sebelum audio benar-benar terverifikasi keluar.
    */
   public async activateOutput(deviceId: string, label: string): Promise<boolean> {
-    const success = await this.playRawWav(createTestToneWav(), deviceId, label, true);
+    const success = await this.playRawWav(
+      createTestToneWav(),
+      deviceId,
+      label,
+      true,
+      undefined,
+      undefined,
+      'bluetooth',
+    );
     if (!success) {
       await this.handleOutputLost('Perangkat dipilih namun gagal digunakan untuk pemutaran audio.');
       return false;
@@ -1047,6 +1073,7 @@ class AudioManager {
       activeOutputLabel: label,
       isCustomOutputActive: true,
       feedback: `Output audio "${label}" telah terverifikasi dan aktif digunakan.`,
+      feedbackScope: 'bluetooth',
     });
 
     safeStorageSet(STORAGE_KEY_SINK_ID, deviceId);
@@ -1074,6 +1101,7 @@ class AudioManager {
       isCustomOutputActive: false,
       feedback:
         'Penggunaan perangkat audio pilihan dihentikan. Panggilan berikutnya menggunakan output sistem default.',
+      feedbackScope: 'bluetooth',
     });
 
     safeStorageRemove(STORAGE_KEY_SINK_ID);
@@ -1106,6 +1134,7 @@ class AudioManager {
     if (!this.state.audioEnabled) {
       this.updateState({
         feedback: `Panggilan antrean ${queueNumber} tercatat (suara dinonaktifkan).`,
+        feedbackScope: 'call',
       });
       return true;
     }
@@ -1119,6 +1148,7 @@ class AudioManager {
       this.updateState({
         cooldownRemaining: remaining,
         feedback: `Cooldown panggilan aktif (${remaining} detik tersisa). Menambahkan ke antrean putar.`,
+        feedbackScope: 'call',
       });
     }
 
@@ -1161,6 +1191,7 @@ class AudioManager {
       this.clearAudioQueue();
       this.updateState({
         feedback: `Panggilan antrean ${queueNumber} tercatat (suara dinonaktifkan).`,
+        feedbackScope: 'call',
       });
       return true;
     }
@@ -1432,14 +1463,20 @@ class AudioManager {
     isTest: boolean,
     queueNumber?: number | string,
     category?: 'KLUSTER_2' | 'KLUSTER_3',
+    feedbackScopeOverride?: AudioFeedbackScope,
   ): Promise<boolean> {
+    const testFeedbackScope: AudioFeedbackScope = feedbackScopeOverride ?? 'test';
     return new Promise<boolean>((resolve) => {
       if (typeof window === 'undefined' || typeof Audio === 'undefined') {
         if (isTest) {
-          this.updateState({ feedback: `Playback uji berhasil diputar melalui ${label}.` });
+          this.updateState({
+            feedback: `Playback uji berhasil diputar melalui ${label}.`,
+            feedbackScope: testFeedbackScope,
+          });
         } else if (queueNumber) {
           this.updateState({
             feedback: `Panggilan antrean ${queueNumber} selesai diputar melalui ${label}.`,
+            feedbackScope: 'call',
           });
         }
         resolve(true);
@@ -1481,6 +1518,7 @@ class AudioManager {
             this.updateState({
               isAutoplayBlocked: false,
               feedback: `Playback uji berhasil diputar melalui ${label}.`,
+              feedbackScope: testFeedbackScope,
             });
             resolve(true);
           },
@@ -1492,7 +1530,7 @@ class AudioManager {
           () => {
             cleanUp();
             const errFeedback = `Playback audio gagal pada ${label}. State dan persistence antrean tetap dipertahankan.`;
-            this.updateState({ feedback: errFeedback });
+            this.updateState({ feedback: errFeedback, feedbackScope: testFeedbackScope });
             resolve(false);
           },
           { once: true },
@@ -1519,6 +1557,7 @@ class AudioManager {
             this.updateState({
               ...(blocked ? { isAutoplayBlocked: true } : {}),
               feedback: `${errDesc} State transaksi antrean tetap aman.`,
+              feedbackScope: testFeedbackScope,
             });
             resolve(false);
           }
@@ -1708,6 +1747,7 @@ class AudioManager {
           this.updateState({
             isAutoplayBlocked: false,
             feedback: `Panggilan antrean ${queueNumber} selesai diputar melalui ${label}.`,
+            feedbackScope: 'call',
           });
           resolve(true);
         } catch (err) {
@@ -1719,6 +1759,7 @@ class AudioManager {
               isAutoplayBlocked: true,
               feedback:
                 'Izin pemutaran audio ditolak atau diblokir oleh browser autoplay policy. State transaksi antrean tetap aman.',
+              feedbackScope: 'call',
             });
             resolve(false);
             return;
@@ -1759,6 +1800,7 @@ class AudioManager {
           this.updateState({
             ...(blocked ? { isAutoplayBlocked: true } : {}),
             feedback: `${errDesc} State transaksi antrean tetap aman.`,
+            feedbackScope: 'call',
           });
           resolve(false);
         }

@@ -11,7 +11,6 @@ import {
   HeartPulse,
   History,
   Home,
-  Info,
   Loader2,
   Lock,
   MapPin,
@@ -70,6 +69,7 @@ import {
   buildRtFilterOptions,
   buildRwFilterOptions,
 } from "@/lib/wilayah-config";
+import { PanduanStatusUsia } from "./panduan-status-usia";
 
 type GroupFilter = "ALL" | "BULAN_K2" | "TAHUN_K2" | "TAHUN_K3";
 
@@ -83,66 +83,25 @@ const GROUP_CHIPS: ReadonlyArray<{
   { value: "TAHUN_K3", label: "Tahun — K3 (Dewasa, Lansia)" },
 ];
 
-const KATEGORI_VISUAL: Record<
+const KATEGORI_ICON: Record<
   KodeStatusUsia,
-  {
-    icon: React.ComponentType<{ className?: string }>;
-    iconBg: string;
-    barBg: string;
-    dotBg: string;
-    badgeBg: string;
-  }
+  React.ComponentType<{ className?: string }>
 > = {
-  Bayi: {
-    icon: Baby,
-    iconBg: "bg-blue-50 text-blue-600 border-blue-100",
-    barBg: "bg-blue-500",
-    dotBg: "bg-blue-500",
-    badgeBg: "bg-blue-50 text-blue-700 border-blue-200",
-  },
-  Balita: {
-    icon: Sparkles,
-    iconBg: "bg-amber-50 text-amber-600 border-amber-100",
-    barBg: "bg-amber-500",
-    dotBg: "bg-amber-500",
-    badgeBg: "bg-amber-50 text-amber-700 border-amber-200",
-  },
-  Apras: {
-    icon: Smile,
-    iconBg: "bg-indigo-50 text-indigo-600 border-indigo-100",
-    barBg: "bg-indigo-500",
-    dotBg: "bg-indigo-500",
-    badgeBg: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  },
-  Anak: {
-    icon: Smile,
-    iconBg: "bg-emerald-50 text-emerald-600 border-emerald-100",
-    barBg: "bg-emerald-500",
-    dotBg: "bg-emerald-500",
-    badgeBg: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  },
-  Remaja: {
-    icon: Users,
-    iconBg: "bg-violet-50 text-violet-600 border-violet-100",
-    barBg: "bg-violet-500",
-    dotBg: "bg-violet-500",
-    badgeBg: "bg-violet-50 text-violet-700 border-violet-200",
-  },
-  Dewasa: {
-    icon: User,
-    iconBg: "bg-sky-50 text-sky-600 border-sky-100",
-    barBg: "bg-sky-500",
-    dotBg: "bg-sky-500",
-    badgeBg: "bg-sky-50 text-sky-700 border-sky-200",
-  },
-  Lansia: {
-    icon: HeartHandshake,
-    iconBg: "bg-orange-50 text-orange-600 border-orange-100",
-    barBg: "bg-orange-500",
-    dotBg: "bg-orange-500",
-    badgeBg: "bg-orange-50 text-orange-700 border-orange-200",
-  },
+  Bayi: Baby,
+  Balita: Sparkles,
+  Apras: Smile,
+  Anak: Smile,
+  Remaja: Users,
+  Dewasa: User,
+  Lansia: HeartHandshake,
 };
+
+const NEUTRAL_ICON_BOX = "bg-slate-50 text-slate-600 border-slate-200";
+
+const UNIT_BADGE_STYLE = {
+  bulan: "bg-slate-100 text-slate-700 border-slate-200",
+  tahun: "bg-white text-slate-600 border-slate-300",
+} as const;
 
 const POLLING_STATUS_USIA_MS = 20_000;
 
@@ -215,6 +174,10 @@ export function StatusUsiaContainer({
   const [draftRules, setDraftRules] = useState<AturanStatusUsiaItem[]>(() =>
     cloneAturanStatusUsia(initialOverview.aturan),
   );
+  // Menyimpan nilai teks sementara input Batas Atas agar pengguna bisa mengosongkan kolom dengan Backspace saat mengetik ulang
+  const [rawBatasAtas, setRawBatasAtas] = useState<
+    Partial<Record<KodeStatusUsia, string>>
+  >({});
   const [usingDefaultFallback, setUsingDefaultFallback] = useState<boolean>(
     initialOverview.menggunakan_default_fallback,
   );
@@ -264,6 +227,7 @@ export function StatusUsiaContainer({
   const previewAbortRef = useRef<AbortController | null>(null);
   const savedRulesRef = useRef<AturanStatusUsiaItem[]>(savedRules);
   const hasDirtyChangesRef = useRef<boolean>(false);
+  const hasPendingRawInputRef = useRef<boolean>(false);
 
   const draftChanges = useMemo(
     () => formatAturanChangesSummary(savedRules, draftRules),
@@ -275,6 +239,25 @@ export function StatusUsiaContainer({
     () => validateAturanStatusUsia(draftRules),
     [draftRules],
   );
+  const hasPendingRawInput = Object.keys(rawBatasAtas).length > 0;
+  const hasPendingInputError = useMemo(() => {
+    return Object.entries(rawBatasAtas).some(([kode, raw]) => {
+      if (raw === undefined) return false;
+      const trimmed = raw.trim();
+      if (trimmed === "" || !/^\d+$/.test(trimmed)) return true;
+      const parsed = parseInt(trimmed, 10);
+      if (!Number.isInteger(parsed)) return true;
+      const k = kode as KodeStatusUsia;
+      if (k === "Apras") {
+        const rule = draftRules.find((r) => r.kode === "Apras");
+        return !rule || rule.batas_atas !== parsed;
+      }
+      const range = getBatasAtasAllowedRange(draftRules, k);
+      if (range && (parsed < range.min || parsed > range.max)) return true;
+      return false;
+    });
+  }, [rawBatasAtas, draftRules]);
+  const isEditorValid = validation.valid && !hasPendingInputError;
   const ambangDraft = useMemo(() => getAmbangUsia(draftRules), [draftRules]);
   const perubahanLintasForm = useMemo(
     () => detectPerubahanLintasForm(savedRules, draftRules),
@@ -292,6 +275,7 @@ export function StatusUsiaContainer({
 
   savedRulesRef.current = savedRules;
   hasDirtyChangesRef.current = hasDirtyChanges;
+  hasPendingRawInputRef.current = hasPendingRawInput;
 
   const lockTooltip = isQueueLocked
     ? statusKunci.pesan ??
@@ -336,9 +320,13 @@ export function StatusUsiaContainer({
       if (json?.success && json.data) {
         const data = json.data;
         setSavedRules(cloneAturanStatusUsia(data.aturan));
-        // Jangan menimpa draft pengguna yang sedang diedit saat polling latar belakang
-        if (!hasDirtyChangesRef.current || !isBackground) {
+        // Jangan menimpa draft atau input yang sedang diketik pengguna saat polling latar belakang
+        if (
+          (!hasDirtyChangesRef.current && !hasPendingRawInputRef.current) ||
+          !isBackground
+        ) {
           setDraftRules(cloneAturanStatusUsia(data.aturan));
+          setRawBatasAtas({});
         }
         setUsingDefaultFallback(data.menggunakan_default_fallback);
         setStatusKunci(data.status_kunci);
@@ -493,10 +481,45 @@ export function StatusUsiaContainer({
   // ── Handlers ──
   const handleChangeBatasAtas = (kode: KodeStatusUsia, rawValue: string) => {
     if (isQueueLocked) return;
-    if (rawValue === "") return;
-    const parsed = parseInt(rawValue, 10);
-    if (Number.isNaN(parsed)) return;
     setFeedback(null);
+    setRawBatasAtas((prev) => ({
+      ...prev,
+      [kode]: rawValue,
+    }));
+
+    const trimmed = rawValue.trim();
+    if (trimmed === "" || !/^\d+$/.test(trimmed)) return;
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isInteger(parsed)) return;
+
+    if (kode === "Apras") {
+      setDraftRules((prev) => applyBatasAtasDraft(prev, kode, parsed));
+      return;
+    }
+
+    // Untuk kategori non-Apras, jangan langsung clamp saat masih mengetik angka multi-digit
+    const range = getBatasAtasAllowedRange(draftRules, kode);
+    if (range && parsed >= range.min && parsed <= range.max) {
+      setDraftRules((prev) => applyBatasAtasDraft(prev, kode, parsed));
+    }
+  };
+
+  const handleBlurBatasAtas = (kode: KodeStatusUsia) => {
+    const raw = rawBatasAtas[kode];
+    if (raw === undefined) return;
+
+    setRawBatasAtas((prev) => {
+      if (prev[kode] === undefined) return prev;
+      const next = { ...prev };
+      delete next[kode];
+      return next;
+    });
+
+    const trimmed = raw.trim();
+    if (trimmed === "" || !/^\d+$/.test(trimmed)) return;
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isInteger(parsed)) return;
+
     setDraftRules((prev) => applyBatasAtasDraft(prev, kode, parsed));
   };
 
@@ -505,6 +528,7 @@ export function StatusUsiaContainer({
     const rule = draftRules.find((r) => r.kode === kode);
     if (!rule || rule.batas_atas === null) return;
     setFeedback(null);
+    setRawBatasAtas({});
     setDraftRules((prev) =>
       applyBatasAtasDraft(prev, kode, rule.batas_atas! + delta, {
         snapAprasToMultiple12: kode === "Apras",
@@ -513,7 +537,12 @@ export function StatusUsiaContainer({
   };
 
   const handleOpenSaveFlow = () => {
-    if (isQueueLocked || !hasDirtyChanges || !validation.valid || isSaving) {
+    if (
+      isQueueLocked ||
+      !hasDirtyChanges ||
+      !isEditorValid ||
+      isSaving
+    ) {
       return;
     }
     setCrossFormAck(false);
@@ -530,17 +559,24 @@ export function StatusUsiaContainer({
     setFeedback(null);
     setConfirmStep(0);
     setCrossFormAck(false);
+    setRawBatasAtas({});
     setDraftRules(cloneAturanStatusUsia(savedRulesRef.current));
   };
 
   const handleLoadDefaultIlp = () => {
     if (isQueueLocked) return;
     setFeedback(null);
+    setRawBatasAtas({});
     setDraftRules(cloneDefaultAturanStatusUsia());
   };
 
   const handleConfirmSave = async (konfirmasiLintasForm: boolean) => {
-    if (isQueueLocked || !hasDirtyChanges || !validation.valid || isSaving) {
+    if (
+      isQueueLocked ||
+      !hasDirtyChanges ||
+      !isEditorValid ||
+      isSaving
+    ) {
       return;
     }
     if (isCrossFormChange && !konfirmasiLintasForm) {
@@ -609,6 +645,7 @@ export function StatusUsiaContainer({
 
       setConfirmStep(0);
       setCrossFormAck(false);
+      setRawBatasAtas({});
       setSavedRules(cloneAturanStatusUsia(json.data.aturan));
       setDraftRules(cloneAturanStatusUsia(json.data.aturan));
       setUsingDefaultFallback(false);
@@ -651,47 +688,6 @@ export function StatusUsiaContainer({
   const displayedTotalStatusMedis =
     previewData?.total_status_medis_dikecualikan ?? baselineStatusMedis;
   const displayedTotalBerubah = previewData?.total_warga_berubah ?? 0;
-
-  // Proporsi segmen pada Continuity Bar (total 100%, mengikuti batas aktif draft).
-  const timelineSegments = useMemo(() => {
-    const bayi = draftRules.find((r) => r.kode === "Bayi")!;
-    const balita = draftRules.find((r) => r.kode === "Balita")!;
-    const apras = draftRules.find((r) => r.kode === "Apras")!;
-    const anak = draftRules.find((r) => r.kode === "Anak")!;
-    const remaja = draftRules.find((r) => r.kode === "Remaja")!;
-    const dewasa = draftRules.find((r) => r.kode === "Dewasa")!;
-
-    const bayiLen = Math.max(1, (bayi.batas_atas ?? 11) - bayi.batas_bawah + 1);
-    const balitaLen = Math.max(1, (balita.batas_atas ?? 59) - balita.batas_bawah + 1);
-    const aprasLen = Math.max(1, (apras.batas_atas ?? 71) - apras.batas_bawah + 1);
-    const spanBulan = Math.max(1, bayiLen + balitaLen + aprasLen);
-
-    const anakLen = Math.max(1, (anak.batas_atas ?? 9) - anak.batas_bawah + 1);
-    const remajaLen = Math.max(1, (remaja.batas_atas ?? 17) - remaja.batas_bawah + 1);
-    const spanAnakRemaja = Math.max(1, anakLen + remajaLen);
-
-    const dewasaLen = Math.max(1, (dewasa.batas_atas ?? 59) - dewasa.batas_bawah + 1);
-    const totalTahunShown = Math.max(1, spanAnakRemaja + dewasaLen);
-
-    const k2BulanWeight = 36;
-    const tahunPoolWeight = 49;
-    const k2TahunWeight = Math.max(
-      14,
-      Math.min(34, (spanAnakRemaja / totalTahunShown) * tahunPoolWeight),
-    );
-    const dewasaWeight = Math.max(15, tahunPoolWeight - k2TahunWeight);
-    const lansiaWeight = 15;
-
-    return [
-      { kode: "Bayi" as KodeStatusUsia, widthPct: (bayiLen / spanBulan) * k2BulanWeight },
-      { kode: "Balita" as KodeStatusUsia, widthPct: (balitaLen / spanBulan) * k2BulanWeight },
-      { kode: "Apras" as KodeStatusUsia, widthPct: (aprasLen / spanBulan) * k2BulanWeight },
-      { kode: "Anak" as KodeStatusUsia, widthPct: (anakLen / spanAnakRemaja) * k2TahunWeight },
-      { kode: "Remaja" as KodeStatusUsia, widthPct: (remajaLen / spanAnakRemaja) * k2TahunWeight },
-      { kode: "Dewasa" as KodeStatusUsia, widthPct: dewasaWeight },
-      { kode: "Lansia" as KodeStatusUsia, widthPct: lansiaWeight },
-    ];
-  }, [draftRules]);
 
   const rwFilterOptions = buildRwFilterOptions(wilayahOptions, {
     allValue: "",
@@ -759,201 +755,89 @@ export function StatusUsiaContainer({
           })}
         </div>
 
-        {/* ── 2. Banner Informasi, Guardrail Tahap 2, & Feedback ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
-          className="op-reveal space-y-3"
-        >
-          {/* Banner Kunci Antrean Aktif */}
-          {isQueueLocked && (
-            <div
-              id="status-usia-queue-lock-banner"
-              role="alert"
-              className="flex flex-col sm:flex-row sm:items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 shadow-sm"
-            >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 border border-amber-200 text-amber-700">
-                <Lock className="h-4 w-4" />
+        {/* ── 2. Banner Kondisi Operasional (Tetap di Luar Panduan) ── */}
+        {(isQueueLocked || feedback || usingDefaultFallback) && (
+          <div
+            style={revealStyle(OP_REVEAL_DELAY.controls)}
+            className="op-reveal space-y-3"
+          >
+            {/* Banner Kunci Antrean Aktif */}
+            {isQueueLocked && (
+              <div
+                id="status-usia-queue-lock-banner"
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 shadow-sm"
+              >
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 border border-amber-200 text-amber-700">
+                  <Lock className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-sm font-semibold text-amber-900 leading-snug">
+                    Pengaturan Status Usia Sementara Dikunci
+                  </p>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    {statusKunci.pesan}
+                  </p>
+                  {activeQueueBreakdown.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {activeQueueBreakdown.map(([status, count]) => (
+                        <span
+                          key={status}
+                          className="inline-flex items-center rounded-full border border-amber-200 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-amber-800"
+                        >
+                          {status}: {count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <p className="text-sm font-semibold text-amber-900 leading-snug">
-                  Pengaturan Status Usia Sementara Dikunci
-                </p>
-                <p className="text-xs text-amber-800 leading-relaxed">
-                  {statusKunci.pesan}
-                </p>
-                {activeQueueBreakdown.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {activeQueueBreakdown.map(([status, count]) => (
-                      <span
-                        key={status}
-                        className="inline-flex items-center rounded-full border border-amber-200 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-amber-800"
-                      >
-                        {status}: {count}
-                      </span>
-                    ))}
-                  </div>
+            )}
+
+            {/* Banner Feedback Simpan / Error */}
+            {feedback && (
+              <div
+                role={feedback.type === "error" ? "alert" : "status"}
+                className={cn(
+                  "flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs shadow-sm",
+                  feedback.type === "success"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-red-200 bg-red-50 text-red-800",
                 )}
-              </div>
-            </div>
-          )}
-
-          {/* Banner Feedback Simpan / Error */}
-          {feedback && (
-            <div
-              role={feedback.type === "error" ? "alert" : "status"}
-              className={cn(
-                "flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs shadow-sm",
-                feedback.type === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-red-200 bg-red-50 text-red-800",
-              )}
-            >
-              {feedback.type === "success" ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-              ) : (
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-              )}
-              <p className="flex-1 leading-relaxed font-medium">
-                {feedback.message}
-              </p>
-            </div>
-          )}
-
-          {/* Banner Info & Guardrail Tahap 2 */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className="flex items-start gap-2.5 rounded-2xl border border-blue-100 bg-blue-50/60 p-3.5 text-xs text-blue-900">
-              <Info className="h-4 w-4 shrink-0 text-blue-600 mt-0.5" />
-              <div className="space-y-1 leading-relaxed">
-                <p className="font-semibold text-blue-950">
-                  Mode Edit Berantai Tahap 2 (Intra-Form &amp; Lintas-Form)
-                </p>
-                <p className="text-blue-800">
-                  Seluruh batas transisi kini dapat diubah, termasuk batas kritis <strong>Apras ↔ Anak</strong> (wajib kelipatan 12 bulan dikurangi 1, mis. 59/71/83 bln), <strong>Remaja ↔ Dewasa</strong>, dan <strong>Dewasa ↔ Lansia</strong>. Perubahan lintas-form memerlukan konfirmasi ganda.
+              >
+                {feedback.type === "success" ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                )}
+                <p className="flex-1 leading-relaxed font-medium">
+                  {feedback.message}
                 </p>
               </div>
-            </div>
+            )}
 
-            <div className="flex items-start gap-2.5 rounded-2xl border border-gray-200/80 bg-white p-3.5 text-xs text-gray-700 shadow-sm">
-              <HeartPulse className="h-4 w-4 shrink-0 text-pink-600 mt-0.5" />
-              <div className="space-y-1 leading-relaxed">
-                <p className="font-semibold text-gray-900">
-                  Ambang Otomatis &amp; Arsip Bulan Lampau Aman
-                </p>
-                <p className="text-gray-600">
-                  Batas bawah Status Medis terkunci minimal <strong>10 tahun</strong> (atau ikut batas bawah Remaja bila lebih tinggi); batas atas mengikuti <strong>&lt; {ambangDraft.lansiaMinTahun} tahun</strong>. Arsip laporan bulan lampau tetap tidak berubah.
-                </p>
+            {usingDefaultFallback && (
+              <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-slate-500 mt-0.5" />
+                <span className="leading-snug">
+                  Saat ini sistem menampilkan aturan default canonical Posyandu ILP (tabel konfigurasi belum terisi data tersimpan).
+                </span>
               </div>
-            </div>
-          </div>
-
-          {usingDefaultFallback && (
-            <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-[11px] text-gray-600">
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-gray-500" />
-              <span>
-                Saat ini sistem menampilkan aturan default canonical Posyandu ILP (tabel konfigurasi belum terisi data tersimpan).
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* ── 3. Garis Waktu / Continuity Bar Live ── */}
-        <section
-          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
-          className="op-reveal rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm space-y-3"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-gray-900">
-                Garis Waktu Rentang Usia (0 bln → ≥ {ambangDraft.lansiaMinTahun} thn)
-              </h2>
-              <p className="text-[11px] text-gray-500">
-                Proporsi otomatis bergeser mengikuti perubahan batas atas Anda.
-              </p>
-            </div>
-            {validation.valid ? (
-              <span className="inline-flex items-center gap-1.5 self-start sm:self-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                Kontinu (tanpa celah / tumpang tindih)
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 self-start sm:self-center rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                Rentang belum valid
-              </span>
             )}
           </div>
+        )}
 
-          <div
-            className="flex h-8 w-full overflow-hidden rounded-xl border border-gray-200 bg-gray-100"
-            role="img"
-            aria-label="Visualisasi garis waktu rentang usia 7 sasaran"
-          >
-            {timelineSegments.map((seg) => {
-              const rule = draftRules.find((r) => r.kode === seg.kode)!;
-              const visual = KATEGORI_VISUAL[seg.kode];
-              const rangeText = formatRentangUsia(rule, "short");
-              return (
-                <div
-                  key={seg.kode}
-                  style={{ width: `${seg.widthPct}%` }}
-                  title={`${rule.nama}: ${formatRentangUsia(rule, "long")}`}
-                  className={cn(
-                    "relative flex items-center justify-center px-1 text-[10px] font-semibold text-white transition-all duration-300 ease-in-out border-r border-white/40 last:border-r-0 overflow-hidden whitespace-nowrap",
-                    visual.barBg,
-                  )}
-                >
-                  <span className="truncate hidden sm:inline">
-                    {rule.nama}
-                  </span>
-                  <span className="sr-only">
-                    {rule.nama} {rangeText}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
-            {draftRules.map((rule) => {
-              const visual = KATEGORI_VISUAL[rule.kode];
-              return (
-                <div
-                  key={rule.kode}
-                  className="inline-flex items-center gap-1.5 text-[11px] text-gray-700"
-                >
-                  <span
-                    className={cn("h-2.5 w-2.5 rounded-full shrink-0", visual.dotBg)}
-                  />
-                  <span className="font-semibold text-gray-800">{rule.nama}:</span>
-                  <span className="tabular-nums text-gray-500">
-                    {formatRentangUsia(rule, "short")}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-gray-100">
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-pink-50/60 border border-pink-100 px-3 py-2 text-[11px]">
-              <span className="text-pink-800 font-medium">Status Medis (P)</span>
-              <span className="font-bold text-pink-900 tabular-nums">
-                {ambangDraft.statusMedisMinTahun}–{ambangDraft.statusMedisMaxTahun} thn
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-sky-50/60 border border-sky-100 px-3 py-2 text-[11px]">
-              <span className="text-sky-800 font-medium">Form Kesehatan Jiwa</span>
-              <span className="font-bold text-sky-900 tabular-nums">
-                ≥ {ambangDraft.dewasaMinTahun} thn
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-orange-50/60 border border-orange-100 px-3 py-2 text-[11px]">
-              <span className="text-orange-800 font-medium">SKILAS &amp; AKS</span>
-              <span className="font-bold text-orange-900 tabular-nums">
-                ≥ {ambangDraft.lansiaMinTahun} thn
-              </span>
-            </div>
-          </div>
-        </section>
+        {/* ── 3. Kartu Panduan Dropdown (Default Tertutup, Berisi Garis Waktu Live & Bab 1–5) ── */}
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
+          className="op-reveal"
+        >
+          <PanduanStatusUsia
+            draftRules={draftRules}
+            ambangDraft={ambangDraft}
+            isValid={isEditorValid}
+          />
+        </div>
 
         {/* ── 4. Editor 7 Aturan Usia Berantai ── */}
         <section
@@ -961,30 +845,65 @@ export function StatusUsiaContainer({
           className="op-reveal rounded-2xl border border-gray-100/90 bg-white shadow-sm overflow-hidden"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3.5 border-b border-gray-100">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-green-50 text-green-700 border border-green-100">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700 border border-green-100">
                 <SlidersHorizontal className="h-4 w-4" />
               </div>
-              <div>
-                <h2 className="text-sm font-semibold text-gray-900">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-gray-900 leading-snug">
                   Editor Rentang Usia Berantai
                 </h2>
-                <p className="text-[11px] text-gray-500">
+                <p className="text-[11px] text-gray-500 leading-snug">
                   Batas bawah otomatis mengikuti batas atas kategori sebelumnya.
                 </p>
               </div>
             </div>
             {hasDirtyChanges && (
-              <span className="inline-flex items-center gap-1 self-start sm:self-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
+              <span className="inline-flex items-center gap-1 self-start sm:self-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 shrink-0">
                 {draftChanges.length} kategori berubah (belum disimpan)
               </span>
             )}
           </div>
 
+          {/* ── Baris Indikator Ringkas Live (Opsi B) ── */}
+          <div
+            id="status-usia-live-indicator-strip"
+            className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-gray-100 bg-slate-50/70"
+          >
+            {isEditorValid ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Kontinu</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Rentang belum valid</span>
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 tabular-nums">
+              <span>Status Medis (P):</span>
+              <strong className="font-semibold text-slate-900">
+                {ambangDraft.statusMedisMinTahun}–{ambangDraft.statusMedisMaxTahun} thn
+              </strong>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 tabular-nums">
+              <span>Kesehatan Jiwa:</span>
+              <strong className="font-semibold text-slate-900">
+                ≥ {ambangDraft.dewasaMinTahun} thn
+              </strong>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 tabular-nums">
+              <span>SKILAS &amp; AKS:</span>
+              <strong className="font-semibold text-slate-900">
+                ≥ {ambangDraft.lansiaMinTahun} thn
+              </strong>
+            </span>
+          </div>
+
           <div className="divide-y divide-gray-100">
             {visibleRules.map((rule) => {
-              const visual = KATEGORI_VISUAL[rule.kode];
-              const Icon = visual.icon;
+              const Icon = KATEGORI_ICON[rule.kode];
               const allowedRange = getBatasAtasAllowedRange(draftRules, rule.kode);
               const isOpenEnded = rule.batas_atas === null;
               const isEditable =
@@ -992,15 +911,37 @@ export function StatusUsiaContainer({
               const isCrossFormBoundary = CROSS_FORM_UPPER_BOUND_CODES.has(rule.kode);
               const isInputDisabled = !isEditable || isQueueLocked;
               const stepSize = allowedRange?.step ?? 1;
+              const rawValueForRow = rawBatasAtas[rule.kode];
+              const trimmedRaw = rawValueForRow?.trim() ?? "";
+              const isRawEmpty = rawValueForRow !== undefined && trimmedRaw === "";
+              const isRawNonNumeric =
+                rawValueForRow !== undefined &&
+                trimmedRaw !== "" &&
+                !/^\d+$/.test(trimmedRaw);
+              const parsedRaw =
+                rawValueForRow !== undefined && !isRawEmpty && !isRawNonNumeric
+                  ? parseInt(trimmedRaw, 10)
+                  : null;
+              const isRawOutOfRange =
+                rule.kode !== "Apras" &&
+                parsedRaw !== null &&
+                allowedRange !== null &&
+                (parsedRaw < allowedRange.min || parsedRaw > allowedRange.max);
               const isAprasInvalidStep =
                 rule.kode === "Apras" &&
                 rule.batas_atas !== null &&
                 (rule.batas_atas + 1) % 12 !== 0;
+              const isInputInvalid =
+                isAprasInvalidStep || isRawEmpty || isRawNonNumeric || isRawOutOfRange;
               const countNow = displayedCountsSaatIni[rule.kode] ?? 0;
               const countEst = displayedCountsEstimasi[rule.kode] ?? 0;
               const delta = displayedDelta ? displayedDelta[rule.kode] ?? 0 : countEst - countNow;
               const unitLabel = rule.satuan === "bulan" ? "bln" : "thn";
               const inputId = `input-batas-atas-${rule.kode.toLowerCase()}`;
+              const displayInputValue =
+                rawValueForRow !== undefined
+                  ? rawValueForRow
+                  : String(rule.batas_atas);
               const crossFormHint =
                 rule.kode === "Apras"
                   ? "Wajib kelipatan 12 bln dikurangi 1 (59, 71, 83) • sambung ke Anak"
@@ -1016,21 +957,19 @@ export function StatusUsiaContainer({
                   className={cn(
                     "grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 items-center px-4 py-3.5 transition-colors",
                     isOpenEnded
-                      ? "bg-gray-50/40"
-                      : isCrossFormBoundary
-                        ? "bg-amber-50/20 hover:bg-amber-50/40"
-                        : "bg-white hover:bg-green-50/20",
+                      ? "bg-slate-50/50"
+                      : "bg-white hover:bg-slate-50/70",
                   )}
                 >
                   {/* Kolom 1: Nama & Badge Kelompok */}
-                  <div className="md:col-span-4 flex items-center gap-3 min-w-0">
+                  <div className="md:col-span-4 flex items-start sm:items-center gap-3 min-w-0">
                     <div
                       className={cn(
                         "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
-                        visual.iconBg,
+                        NEUTRAL_ICON_BOX,
                       )}
                     >
-                      <Icon className="h-4 w-4" />
+                      <Icon className="h-4 w-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1039,20 +978,20 @@ export function StatusUsiaContainer({
                         </span>
                         <span
                           className={cn(
-                            "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold",
-                            visual.badgeBg,
+                            "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium",
+                            UNIT_BADGE_STYLE[rule.satuan],
                           )}
                         >
                           {rule.satuan === "bulan" ? "Satuan Bulan" : "Satuan Tahun"}
                         </span>
                         {isCrossFormBoundary && (
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                            Lintas-Form
+                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            <span>Lintas-Form</span>
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-gray-500 truncate">
+                      <p className="text-[11px] text-gray-500 leading-snug break-words">
                         {rule.kluster} • {LABEL_KELOMPOK_FORM[rule.kelompok_form]}
                       </p>
                     </div>
@@ -1060,10 +999,10 @@ export function StatusUsiaContainer({
 
                   {/* Kolom 2: Batas Bawah (Read-Only Otomatis) */}
                   <div className="md:col-span-2 flex items-center md:flex-col md:items-start justify-between gap-1">
-                    <span className="text-[10.5px] font-medium text-gray-400">
+                    <span className="text-[10.5px] font-medium text-slate-500">
                       Batas Bawah (Otomatis)
                     </span>
-                    <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs font-semibold text-gray-700 tabular-nums">
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 tabular-nums">
                       {rule.batas_bawah} {unitLabel}
                     </div>
                   </div>
@@ -1072,12 +1011,12 @@ export function StatusUsiaContainer({
                   <div className="md:col-span-3 flex flex-col space-y-1">
                     <label
                       htmlFor={inputId}
-                      className="text-[10.5px] font-medium text-gray-500 flex items-center gap-1"
+                      className="text-[10.5px] font-medium text-slate-600 flex flex-wrap items-center gap-1"
                     >
                       <span>Batas Atas</span>
                       {isOpenEnded && (
-                        <span className="inline-flex items-center gap-0.5 text-gray-400">
-                          <Lock className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-0.5 text-slate-400">
+                          <Lock className="h-3 w-3" aria-hidden="true" />
                           <span>Otomatis</span>
                         </span>
                       )}
@@ -1091,10 +1030,10 @@ export function StatusUsiaContainer({
                     {rule.batas_atas === null ? (
                       <div
                         title="Mengikuti batas atas Dewasa + 1 secara otomatis"
-                        className="inline-flex items-center justify-between gap-2 rounded-lg border border-dashed border-gray-300 bg-gray-100/80 px-3 py-1.5 text-xs font-medium text-gray-500"
+                        className="inline-flex items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-100/80 px-3 py-1.5 text-xs font-medium text-slate-600"
                       >
                         <span>≥ {rule.batas_bawah} {unitLabel} (tanpa batas atas)</span>
-                        <Lock className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                       </div>
                     ) : (
                       <div
@@ -1117,9 +1056,9 @@ export function StatusUsiaContainer({
                             (allowedRange !== null && rule.batas_atas <= allowedRange.min)
                           }
                           onClick={() => handleStepBatasAtas(rule.kode, -stepSize)}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <Minus className="h-3.5 w-3.5" />
+                          <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
 
                         <div className="relative flex-1 min-w-0">
@@ -1130,24 +1069,25 @@ export function StatusUsiaContainer({
                             min={allowedRange?.min}
                             max={allowedRange?.max}
                             step={allowedRange?.step ?? 1}
-                            value={rule.batas_atas}
+                            value={displayInputValue}
                             disabled={isInputDisabled}
                             onChange={(e) =>
                               handleChangeBatasAtas(rule.kode, e.target.value)
                             }
-                            aria-invalid={isAprasInvalidStep || undefined}
+                            onBlur={() => handleBlurBatasAtas(rule.kode)}
+                            aria-invalid={isInputInvalid || undefined}
                             className={cn(
                               "h-8 w-full rounded-lg border px-2.5 pr-9 text-xs font-semibold tabular-nums transition-colors focus:outline-none",
                               isInputDisabled
-                                ? "border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed"
-                                : isAprasInvalidStep
+                                ? "border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+                                : isInputInvalid
                                   ? "border-red-400 bg-red-50/40 text-red-900 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
                                   : isCrossFormBoundary
-                                    ? "border-amber-300 bg-white text-gray-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
-                                    : "border-gray-300 bg-white text-gray-900 focus:border-green-500 focus:ring-2 focus:ring-green-500/20",
+                                    ? "border-slate-300 bg-white text-gray-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                                    : "border-slate-300 bg-white text-gray-900 focus:border-green-500 focus:ring-2 focus:ring-green-500/20",
                             )}
                           />
-                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10.5px] font-medium text-gray-400">
+                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10.5px] font-medium text-slate-400">
                             {unitLabel}
                           </span>
                         </div>
@@ -1160,27 +1100,35 @@ export function StatusUsiaContainer({
                             (allowedRange !== null && rule.batas_atas >= allowedRange.max)
                           }
                           onClick={() => handleStepBatasAtas(rule.kode, stepSize)}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-green-300 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <Plus className="h-3.5 w-3.5" />
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     )}
 
                     {isOpenEnded ? (
-                      <p className="text-[10px] text-gray-400">
+                      <p className="text-[10px] text-slate-500 leading-snug">
                         Mengikuti batas atas Dewasa + 1 secara otomatis
                       </p>
+                    ) : isRawEmpty || isRawNonNumeric ? (
+                      <p className="text-[10px] font-medium text-red-600 leading-snug">
+                        Masukkan angka batas atas yang valid (atau tinggalkan kolom untuk kembali ke nilai terakhir).
+                      </p>
+                    ) : isRawOutOfRange && allowedRange ? (
+                      <p className="text-[10px] font-medium text-red-600 leading-snug">
+                        Rentang aman: {allowedRange.min}–{allowedRange.max} {unitLabel}. Nilai di luar rentang akan dibatasi saat keluar dari kolom.
+                      </p>
                     ) : isAprasInvalidStep ? (
-                      <p className="text-[10px] font-medium text-red-600">
+                      <p className="text-[10px] font-medium text-red-600 leading-snug">
                         Harus kelipatan 12 bulan dikurangi 1 (mis. 59, 71, 83 bln).
                       </p>
                     ) : (
                       <div className="space-y-0.5">
                         {allowedRange && (
-                          <p className="text-[10px] text-gray-400 tabular-nums">
+                          <p className="text-[10px] text-slate-500 tabular-nums leading-snug">
                             Rentang aman: {allowedRange.min}–{allowedRange.max} {unitLabel}
-                            {rule.kode === "Apras" ? " (kelipatan 12)" : ""}
+                            {rule.kode === "Apras" ? " (kelipatan 12 dikurangi 1)" : ""}
                           </p>
                         )}
                         {crossFormHint && (
@@ -1195,12 +1143,12 @@ export function StatusUsiaContainer({
                   {/* Kolom 4: Perbandingan Warga Aktif Saat Ini vs Estimasi */}
                   <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2 pt-1 md:pt-0 border-t md:border-t-0 border-gray-100">
                     <div className="text-left md:text-right">
-                      <p className="text-[10.5px] text-gray-400">
+                      <p className="text-[10.5px] text-slate-500">
                         Warga Aktif (Sekarang → Estimasi)
                       </p>
-                      <div className="flex items-center md:justify-end gap-1.5 text-xs font-semibold tabular-nums text-gray-800">
+                      <div className="flex items-center md:justify-end gap-1.5 text-xs font-semibold tabular-nums text-slate-800">
                         <span>{countNow.toLocaleString("id-ID")}</span>
-                        <ArrowRight className="h-3 w-3 text-gray-400" />
+                        <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden="true" />
                         <span className="text-gray-900">
                           {countEst.toLocaleString("id-ID")}
                         </span>
@@ -1214,7 +1162,7 @@ export function StatusUsiaContainer({
                           ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                           : delta < 0
                             ? "bg-rose-50 text-rose-700 border-rose-200"
-                            : "bg-gray-50 text-gray-500 border-gray-200",
+                            : "bg-slate-50 text-slate-500 border-slate-200",
                       )}
                     >
                       {formatDeltaBadge(delta)}
@@ -1226,31 +1174,38 @@ export function StatusUsiaContainer({
 
             {/* Baris Informasi Read-Only Status Medis saat melihat Semua (7) */}
             {activeGroup === "ALL" && (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center px-4 py-3 bg-pink-50/40">
-                <div className="md:col-span-4 flex items-center gap-3 min-w-0">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-pink-200 bg-pink-50 text-pink-600">
-                    <HeartPulse className="h-4 w-4" />
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center px-4 py-3 bg-slate-50/70">
+                <div className="md:col-span-4 flex items-start sm:items-center gap-3 min-w-0">
+                  <div
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
+                      NEUTRAL_ICON_BOX,
+                    )}
+                  >
+                    <HeartPulse className="h-4 w-4" aria-hidden="true" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-gray-900">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-sm font-bold text-gray-900 leading-snug">
                       Status Medis (Dikecualikan)
                     </p>
-                    <p className="text-[11px] text-gray-500 truncate">
+                    <p className="text-[11px] text-gray-500 leading-snug break-words">
                       Ibu Hamil, Ibu Nifas, Ibu Menyusui
                     </p>
                   </div>
                 </div>
-                <div className="md:col-span-5 flex flex-wrap items-center gap-2 text-xs text-gray-600">
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-dashed border-pink-200 bg-white px-2.5 py-1 text-xs font-medium text-pink-700">
-                    <Lock className="h-3 w-3 shrink-0" />
-                    {ambangDraft.statusMedisMinTahun}–
-                    {ambangDraft.statusMedisMaxTahun} tahun (Perempuan)
+                <div className="md:col-span-5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">
+                    <Lock className="h-3 w-3 shrink-0 text-slate-500" aria-hidden="true" />
+                    <span>
+                      {ambangDraft.statusMedisMinTahun}–
+                      {ambangDraft.statusMedisMaxTahun} tahun (Perempuan)
+                    </span>
                   </span>
-                  <span className="text-[10.5px] text-gray-500">
+                  <span className="text-[10.5px] text-slate-500 leading-snug">
                     Batas bawah dikunci medis; atas ikut &lt; {ambangDraft.lansiaMinTahun} thn
                   </span>
                 </div>
-                <div className="md:col-span-3 md:text-right text-xs text-gray-700">
+                <div className="md:col-span-3 md:text-right text-xs text-slate-700">
                   <span className="font-bold tabular-nums">
                     {displayedTotalStatusMedis.toLocaleString("id-ID")}
                   </span>{" "}
@@ -1278,7 +1233,7 @@ export function StatusUsiaContainer({
               </div>
             )}
 
-            {isCrossFormChange && validation.valid && (
+            {isCrossFormChange && isEditorValid && (
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5" />
                 <p className="leading-snug">
@@ -1303,7 +1258,7 @@ export function StatusUsiaContainer({
                   variant="outline"
                   size="sm"
                   onClick={handleResetDraft}
-                  disabled={!hasDirtyChanges || isSaving}
+                  disabled={(!hasDirtyChanges && !hasPendingRawInput) || isSaving}
                   className="gap-1.5 text-gray-700"
                 >
                   <Undo2 className="h-3.5 w-3.5" />
@@ -1338,7 +1293,7 @@ export function StatusUsiaContainer({
                 disabled={
                   isQueueLocked ||
                   !hasDirtyChanges ||
-                  !validation.valid ||
+                  !isEditorValid ||
                   isSaving
                 }
                 title={
@@ -1346,9 +1301,11 @@ export function StatusUsiaContainer({
                     ? lockTooltip
                     : !validation.valid
                       ? validation.errors[0]
-                      : !hasDirtyChanges
-                        ? "Belum ada perubahan rentang usia untuk disimpan"
-                        : "Simpan perubahan aturan Status Usia"
+                      : hasPendingInputError
+                        ? "Selesaikan pengisian angka batas atas yang masih kosong atau di luar rentang aman"
+                        : !hasDirtyChanges
+                          ? "Belum ada perubahan rentang usia untuk disimpan"
+                          : "Simpan perubahan aturan Status Usia"
                 }
                 className="gap-1.5 w-full sm:w-auto justify-center"
               >
@@ -1452,11 +1409,11 @@ export function StatusUsiaContainer({
                 )}
               </p>
             </div>
-            <div className="rounded-xl border border-pink-100 bg-pink-50/60 p-3">
-              <p className="text-[11px] font-medium text-pink-700">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <p className="text-[11px] font-medium text-slate-600">
                 Status Medis Dikecualikan
               </p>
-              <p className="text-xl font-bold text-pink-900 tabular-nums mt-0.5">
+              <p className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                 {displayedTotalStatusMedis.toLocaleString("id-ID")}
               </p>
             </div>
@@ -1712,7 +1669,7 @@ export function StatusUsiaContainer({
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex items-center self-start sm:self-center shrink-0 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 tabular-nums">
+                  <span className="inline-flex items-center self-start sm:self-center shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 tabular-nums">
                     {entry.jumlah_warga_dampak.toLocaleString("id-ID")} warga terdampak
                   </span>
                 </div>
@@ -1736,8 +1693,9 @@ export function StatusUsiaContainer({
               : "Periksa ringkasan perubahan rentang usia sebelum menyimpan."
           }
           size="md"
-          closeOnBackdropClick={!isSaving}
-          closeOnEsc={!isSaving}
+          hideCloseButton
+          closeOnBackdropClick={false}
+          closeOnEsc={false}
           footer={
             <div className="flex items-center justify-end gap-2">
               <Button
@@ -1760,7 +1718,7 @@ export function StatusUsiaContainer({
                     setCrossFormAck(false);
                     setConfirmStep(2);
                   }}
-                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                  className="gap-1.5"
                 >
                   <AlertTriangle className="h-3.5 w-3.5" />
                   <span>Lanjut ke Konfirmasi Akhir</span>
@@ -1805,7 +1763,7 @@ export function StatusUsiaContainer({
                   {draftChanges.map((change) => (
                     <tr key={change.kode}>
                       <td className="px-3 py-2 font-semibold text-gray-900">
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{change.nama}</span>
                           {change.lintas_form && (
                             <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800">
@@ -1828,8 +1786,8 @@ export function StatusUsiaContainer({
 
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 space-y-1 leading-relaxed">
               <p className="font-semibold">
-                {previewRw || previewDomisili !== "Semua Domisili"
-                  ? `Dampak pada filter pratinjau (${selectedPreviewDomisiliLabel}, ${selectedPreviewRwLabel}): sekitar ${(previewData?.total_warga_berubah ?? 0).toLocaleString("id-ID")} warga aktif berpindah kategori. Aturan ini akan berlaku global untuk seluruh RW & domisili.`
+                {previewRw || previewRt || previewDomisili !== "Semua Domisili"
+                  ? `Dampak pada filter pratinjau (${selectedPreviewDomisiliLabel}, ${selectedPreviewRwLabel}, ${selectedPreviewRtLabel}): sekitar ${(previewData?.total_warga_berubah ?? 0).toLocaleString("id-ID")} warga aktif berpindah kategori. Aturan ini akan berlaku global untuk seluruh domisili, RW & RT.`
                   : `Dampak global: sekitar ${(previewData?.total_warga_berubah ?? 0).toLocaleString("id-ID")} warga aktif akan berpindah kategori sasaran.`}
               </p>
               <p className="text-amber-800">
@@ -1846,10 +1804,11 @@ export function StatusUsiaContainer({
           title="Konfirmasi Akhir Perubahan Lintas-Form (2 dari 2)"
           description="Perubahan batas lintas-form memengaruhi jalur skrining, kewajiban tahunan, dan batas usia Status Medis."
           size="md"
-          closeOnBackdropClick={!isSaving}
-          closeOnEsc={!isSaving}
+          hideCloseButton
+          closeOnBackdropClick={false}
+          closeOnEsc={false}
           footer={
-            <div className="flex items-center justify-between gap-2 w-full">
+            <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -1859,38 +1818,27 @@ export function StatusUsiaContainer({
               >
                 Kembali
               </Button>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isSaving}
-                  onClick={handleCloseConfirmModals}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="button"
-                  id="btn-konfirmasi-simpan-status-usia"
-                  variant="default"
-                  size="sm"
-                  disabled={isSaving || isQueueLocked || !crossFormAck}
-                  onClick={() => handleConfirmSave(true)}
-                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Menyimpan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="h-3.5 w-3.5" />
-                      <span>Konfirmasi &amp; Simpan</span>
-                    </>
-                  )}
-                </Button>
-              </div>
+              <Button
+                type="button"
+                id="btn-konfirmasi-simpan-status-usia"
+                variant="default"
+                size="sm"
+                disabled={isSaving || isQueueLocked || !crossFormAck}
+                onClick={() => handleConfirmSave(true)}
+                className="gap-1.5"
+              >
+                {isSaving ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Konfirmasi &amp; Simpan</span>
+                  </>
+                )}
+              </Button>
             </div>
           }
         >

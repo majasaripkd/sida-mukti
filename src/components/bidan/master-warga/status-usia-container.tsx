@@ -6,7 +6,9 @@ import {
   ArrowRight,
   Baby,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  Filter,
   HeartHandshake,
   HeartPulse,
   History,
@@ -73,7 +75,7 @@ import { PanduanStatusUsia } from "./panduan-status-usia";
 
 type GroupFilter = "ALL" | "BULAN_K2" | "TAHUN_K2" | "TAHUN_K3";
 
-const GROUP_CHIPS: ReadonlyArray<{
+const GROUP_FILTER_OPTIONS: ReadonlyArray<{
   value: GroupFilter;
   label: string;
 }> = [
@@ -82,6 +84,17 @@ const GROUP_CHIPS: ReadonlyArray<{
   { value: "TAHUN_K2", label: "Tahun — K2 (Anak, Remaja)" },
   { value: "TAHUN_K3", label: "Tahun — K3 (Dewasa, Lansia)" },
 ];
+
+const GROUP_SELECT_STYLE: React.CSSProperties = {
+  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+  fontSize: "12px",
+};
+
+const GROUP_OPTION_STYLE: React.CSSProperties = {
+  fontFamily: "var(--font-roboto), Roboto, sans-serif",
+  fontSize: "12px",
+  textAlign: "center",
+};
 
 const KATEGORI_ICON: Record<
   KodeStatusUsia,
@@ -240,23 +253,26 @@ export function StatusUsiaContainer({
     [draftRules],
   );
   const hasPendingRawInput = Object.keys(rawBatasAtas).length > 0;
-  const hasPendingInputError = useMemo(() => {
-    return Object.entries(rawBatasAtas).some(([kode, raw]) => {
-      if (raw === undefined) return false;
-      const trimmed = raw.trim();
-      if (trimmed === "" || !/^\d+$/.test(trimmed)) return true;
-      const parsed = parseInt(trimmed, 10);
-      if (!Number.isInteger(parsed)) return true;
-      const k = kode as KodeStatusUsia;
-      if (k === "Apras") {
-        const rule = draftRules.find((r) => r.kode === "Apras");
-        return !rule || rule.batas_atas !== parsed;
-      }
-      const range = getBatasAtasAllowedRange(draftRules, k);
-      if (range && (parsed < range.min || parsed > range.max)) return true;
-      return false;
-    });
+  const invalidRawInputCodes = useMemo(() => {
+    return Object.entries(rawBatasAtas)
+      .filter(([kode, raw]) => {
+        if (raw === undefined) return false;
+        const trimmed = raw.trim();
+        if (trimmed === "" || !/^\d+$/.test(trimmed)) return true;
+        const parsed = parseInt(trimmed, 10);
+        if (!Number.isInteger(parsed)) return true;
+        const k = kode as KodeStatusUsia;
+        if (k === "Apras") {
+          const rule = draftRules.find((r) => r.kode === "Apras");
+          return !rule || rule.batas_atas !== parsed;
+        }
+        const range = getBatasAtasAllowedRange(draftRules, k);
+        if (range && (parsed < range.min || parsed > range.max)) return true;
+        return false;
+      })
+      .map(([kode]) => kode as KodeStatusUsia);
   }, [rawBatasAtas, draftRules]);
+  const hasPendingInputError = invalidRawInputCodes.length > 0;
   const isEditorValid = validation.valid && !hasPendingInputError;
   const ambangDraft = useMemo(() => getAmbangUsia(draftRules), [draftRules]);
   const perubahanLintasForm = useMemo(
@@ -679,6 +695,26 @@ export function StatusUsiaContainer({
     () => draftRules.filter((rule) => matchesGroupFilter(rule, activeGroup)),
     [draftRules, activeGroup],
   );
+  const selectedGroupLabel =
+    GROUP_FILTER_OPTIONS.find((opt) => opt.value === activeGroup)?.label ??
+    "Semua (7)";
+  const hiddenDraftChangeCount = useMemo(() => {
+    if (activeGroup === "ALL") return 0;
+    return draftChanges.filter((change) => {
+      const rule = draftRules.find((r) => r.kode === change.kode);
+      return rule ? !matchesGroupFilter(rule, activeGroup) : false;
+    }).length;
+  }, [activeGroup, draftChanges, draftRules]);
+  const hiddenPendingInputErrorNames = useMemo(() => {
+    if (activeGroup === "ALL") return [];
+    return invalidRawInputCodes
+      .map((kode) => draftRules.find((r) => r.kode === kode))
+      .filter(
+        (rule): rule is AturanStatusUsiaItem =>
+          Boolean(rule) && !matchesGroupFilter(rule!, activeGroup),
+      )
+      .map((rule) => rule.nama);
+  }, [activeGroup, invalidRawInputCodes, draftRules]);
 
   const displayedCountsSaatIni = previewData?.saat_ini ?? baselineCounts;
   const displayedCountsEstimasi = previewData?.estimasi ?? baselineCounts;
@@ -725,40 +761,10 @@ export function StatusUsiaContainer({
           description="Pengaturan dinamis batas rentang usia 7 sasaran (Bayi hingga Lansia) beserta pratinjau dampak dan riwayat."
         />
 
-        {/* ── 1. Choice Chips Kelompok Sasaran ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.tabs)}
-          className="op-reveal flex flex-wrap items-center gap-2"
-          role="tablist"
-          aria-label="Filter kelompok sasaran usia"
-        >
-          {GROUP_CHIPS.map((chip) => {
-            const isActive = activeGroup === chip.value;
-            return (
-              <button
-                key={chip.value}
-                type="button"
-                id={`status-usia-chip-${chip.value.toLowerCase()}`}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveGroup(chip.value)}
-                className={cn(
-                  "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all duration-200 cursor-pointer",
-                  isActive
-                    ? "bg-green-600 text-white border-green-600 shadow-sm"
-                    : "bg-white text-gray-600 border-gray-200 hover:border-green-300 hover:text-green-700 hover:bg-green-50/40",
-                )}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ── 2. Banner Kondisi Operasional (Tetap di Luar Panduan) ── */}
+        {/* ── 1. Banner Kondisi Operasional (Tetap di Luar Panduan) ── */}
         {(isQueueLocked || feedback || usingDefaultFallback) && (
           <div
-            style={revealStyle(OP_REVEAL_DELAY.controls)}
+            style={revealStyle(OP_REVEAL_DELAY.banner)}
             className="op-reveal space-y-3"
           >
             {/* Banner Kunci Antrean Aktif */}
@@ -844,12 +850,12 @@ export function StatusUsiaContainer({
           style={revealStyle(OP_REVEAL_DELAY.content)}
           className="op-reveal rounded-2xl border border-gray-100/90 bg-white shadow-sm overflow-hidden"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3.5 border-b border-gray-100">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-3.5 border-b border-gray-100">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700 border border-green-100">
-                <SlidersHorizontal className="h-4 w-4" />
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-0.5">
                 <h2 className="text-sm font-semibold text-gray-900 leading-snug">
                   Editor Rentang Usia Berantai
                 </h2>
@@ -858,11 +864,73 @@ export function StatusUsiaContainer({
                 </p>
               </div>
             </div>
-            {hasDirtyChanges && (
-              <span className="inline-flex items-center gap-1 self-start sm:self-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 shrink-0">
-                {draftChanges.length} kategori berubah (belum disimpan)
-              </span>
-            )}
+
+            <div className="flex flex-col xl:flex-row xl:items-center items-stretch md:items-end gap-2.5 w-full md:w-auto shrink-0">
+              {hasDirtyChanges && (
+                <span className="inline-flex items-center gap-1 self-start md:self-end xl:self-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-medium text-amber-800 whitespace-normal leading-snug">
+                  {draftChanges.length} kategori berubah (belum disimpan)
+                </span>
+              )}
+
+              {/* Dropdown lokal bergaya CenteredFilterSelect dengan wrap teks penuh (anti-truncate) */}
+              <div className="flex flex-col space-y-1 w-full md:w-auto md:min-w-[276px] shrink-0">
+                <label
+                  htmlFor="status-usia-group-filter"
+                  className="flex items-center justify-center gap-1.5 text-xs font-medium text-gray-500 text-center w-full"
+                >
+                  <Filter
+                    className="h-3.5 w-3.5 text-gray-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Kelompok Sasaran</span>
+                </label>
+
+                <div className="group relative w-full min-w-0">
+                  <div
+                    title={selectedGroupLabel}
+                    className={cn(
+                      "flex items-center justify-center h-auto min-h-9 w-full rounded-lg border border-gray-200 bg-white px-7 py-1.5 text-xs font-roboto font-medium text-gray-800 text-center whitespace-normal break-words leading-snug pointer-events-none transition-all duration-200 ease-in-out",
+                      "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                      activeGroup !== "ALL" &&
+                        "border-green-200 bg-green-50/30 text-green-800",
+                    )}
+                  >
+                    <span className="whitespace-normal break-words leading-snug">
+                      {selectedGroupLabel}
+                    </span>
+                  </div>
+
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 transition-colors z-10",
+                      activeGroup !== "ALL" ? "text-green-700" : "text-gray-400",
+                    )}
+                  />
+
+                  <select
+                    id="status-usia-group-filter"
+                    value={activeGroup}
+                    aria-label="Filter kelompok sasaran usia pada editor"
+                    title={selectedGroupLabel}
+                    onChange={(e) => setActiveGroup(e.target.value as GroupFilter)}
+                    style={GROUP_SELECT_STYLE}
+                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                  >
+                    {GROUP_FILTER_OPTIONS.map((option) => (
+                      <option
+                        key={option.value}
+                        value={option.value}
+                        className="text-center font-roboto text-xs"
+                        style={GROUP_OPTION_STYLE}
+                      >
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* ── Baris Indikator Ringkas Live (Opsi B) ── */}
@@ -900,6 +968,52 @@ export function StatusUsiaContainer({
               </strong>
             </span>
           </div>
+
+          {/* ── Pengaman Visual saat Filter Menyembunyikan Perubahan / Input Belum Valid ── */}
+          {(hiddenDraftChangeCount > 0 ||
+            hiddenPendingInputErrorNames.length > 0) && (
+            <div
+              id="status-usia-hidden-filter-notice"
+              role="status"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-2 border-b border-amber-200/80 bg-amber-50/70 text-[11px] text-amber-900"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle
+                  className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5 leading-snug">
+                  {hiddenDraftChangeCount > 0 && (
+                    <p>
+                      Ada{" "}
+                      <strong className="font-semibold">
+                        {hiddenDraftChangeCount} perubahan belum disimpan
+                      </strong>{" "}
+                      di luar filter ini.
+                    </p>
+                  )}
+                  {hiddenPendingInputErrorNames.length > 0 && (
+                    <p>
+                      Ada input yang masih kosong/belum valid di luar filter ini (
+                      <strong className="font-semibold">
+                        {hiddenPendingInputErrorNames.join(", ")}
+                      </strong>
+                      ) sehingga tombol{" "}
+                      <strong className="font-semibold">Simpan Perubahan</strong>{" "}
+                      dinonaktifkan sementara.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveGroup("ALL")}
+                className="self-start sm:self-center shrink-0 font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-950 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Tampilkan Semua (7)
+              </button>
+            </div>
+          )}
 
           <div className="divide-y divide-gray-100">
             {visibleRules.map((rule) => {
@@ -1173,7 +1287,7 @@ export function StatusUsiaContainer({
             })}
 
             {/* Baris Informasi Read-Only Status Medis saat melihat Semua (7) */}
-            {activeGroup === "ALL" && (
+            {activeGroup === "ALL" ? (
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center px-4 py-3 bg-slate-50/70">
                 <div className="md:col-span-4 flex items-start sm:items-center gap-3 min-w-0">
                   <div
@@ -1211,6 +1325,27 @@ export function StatusUsiaContainer({
                   </span>{" "}
                   warga aktif dikecualikan
                 </div>
+              </div>
+            ) : (
+              <div
+                id="status-usia-hidden-medis-note"
+                className="flex items-start gap-2 px-4 py-2.5 bg-slate-50/60 text-[11px] text-slate-600"
+              >
+                <HeartPulse
+                  className="h-3.5 w-3.5 shrink-0 text-slate-400 mt-0.5"
+                  aria-hidden="true"
+                />
+                <p className="leading-snug">
+                  Baris{" "}
+                  <strong className="font-semibold text-slate-700">
+                    Status Medis (Dikecualikan)
+                  </strong>{" "}
+                  tampil pada filter{" "}
+                  <strong className="font-semibold text-slate-700">
+                    Semua (7)
+                  </strong>
+                  . Aturan yang disimpan tetap berlaku global.
+                </p>
               </div>
             )}
           </div>

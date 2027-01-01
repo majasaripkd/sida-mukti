@@ -447,10 +447,18 @@ export function PanduanStatusUsia({
 
                 <div className="space-y-1">
                   <p className="font-semibold text-foreground">
-                    1.2 Chip / Tab Filter Kelompok Sasaran
+                    1.2 Dropdown Filter Kelompok Sasaran (di Header Editor)
                   </p>
                   <p>
-                    Pilihan filter terdiri dari:{" "}
+                    Terletak di sisi kanan atas kartu{" "}
+                    <strong className="font-semibold text-foreground">
+                      Editor Rentang Usia Berantai
+                    </strong>{" "}
+                    dengan label{" "}
+                    <strong className="font-semibold text-foreground">
+                      Kelompok Sasaran
+                    </strong>
+                    . Pilihan filter terdiri dari:{" "}
                     <strong className="font-semibold text-foreground">Semua (7)</strong>,{" "}
                     <strong className="font-semibold text-foreground">
                       Bulan — K2 (Bayi, Balita, Apras)
@@ -463,8 +471,9 @@ export function PanduanStatusUsia({
                     <strong className="font-semibold text-foreground">
                       Tahun — K3 (Dewasa, Lansia)
                     </strong>
-                    . Filter ini hanya menyaring baris tampilan di editor; aturan yang disimpan tetap
-                    berlaku global.
+                    . Filter ini hanya menyaring baris tampilan di editor (tidak mengubah garis
+                    waktu, pratinjau dampak, maupun riwayat); aturan yang disimpan tetap berlaku
+                    global.
                   </p>
                 </div>
 
@@ -555,7 +564,7 @@ export function PanduanStatusUsia({
                       <strong className="font-semibold text-foreground">
                         Status Medis (Dikecualikan)
                       </strong>{" "}
-                      tampil khusus pada tab <em>Semua (7)</em>, diikuti kotak peringatan
+                      tampil khusus pada pilihan filter <em>Semua (7)</em>, diikuti kotak peringatan
                       validasi/lintas-form/kunci serta 3 tombol aksi:{" "}
                       <em>Reset Draft</em>, <em>Kembalikan ke Default Posyandu ILP</em>, dan{" "}
                       <em>Simpan Perubahan</em>.
@@ -666,8 +675,15 @@ export function PanduanStatusUsia({
                     muncul dan kolom edit dapat digunakan.
                   </li>
                   <li>
-                    (Opsional) Pilih chip filter kelompok sasaran untuk memfokuskan tampilan baris
-                    yang ingin diubah.
+                    (Opsional) Pilih dropdown filter{" "}
+                    <strong className="font-semibold text-foreground">
+                      Kelompok Sasaran
+                    </strong>{" "}
+                    di header kartu{" "}
+                    <strong className="font-semibold text-foreground">
+                      Editor Rentang Usia Berantai
+                    </strong>{" "}
+                    untuk memfokuskan tampilan baris yang ingin diubah.
                   </li>
                   <li>
                     Ubah <strong className="font-semibold text-foreground">Batas Atas</strong>{" "}

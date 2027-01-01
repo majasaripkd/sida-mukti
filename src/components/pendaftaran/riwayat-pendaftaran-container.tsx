@@ -2216,7 +2216,7 @@ export function RiwayatPendaftaranContainer({
               className={cn(
                 "grid grid-cols-2 gap-2 flex-1 min-w-0",
                 isRealtimeTodayMode
-                  ? "sm:grid-cols-3 lg:grid-cols-6"
+                  ? "md:grid-cols-4"
                   : "sm:grid-cols-3",
               )}
             >
@@ -2419,12 +2419,16 @@ export function RiwayatPendaftaranContainer({
                   ))}
                 </select>
               </div>
+            </div>
 
-              {/* Toggle Hanya Panggilan Ulang (khusus mode HARI_INI) */}
-              {isRealtimeTodayMode && (
+            {/* Baris 3: Kontrol Tampilan Mode HARI_INI (Hanya Panggilan Ulang & Urutan) */}
+            {isRealtimeTodayMode && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {/* Toggle Hanya Panggilan Ulang (khusus mode HARI_INI) */}
                 <button
                   id="toggle-hanya-panggilan-ulang"
                   type="button"
+                  title="Hanya Panggilan Ulang"
                   aria-pressed={onlyRecalled}
                   onClick={() => setOnlyRecalled((prev) => !prev)}
                   className={cn(
@@ -2437,10 +2441,8 @@ export function RiwayatPendaftaranContainer({
                   <PhoneCall size={13} className="shrink-0" />
                   <span className="truncate">Hanya Panggilan Ulang</span>
                 </button>
-              )}
 
-              {/* Kontrol Pengurutan Mode HARI_INI */}
-              {isRealtimeTodayMode && (
+                {/* Kontrol Pengurutan Mode HARI_INI */}
                 <div className="group relative w-full min-w-0">
                   <ArrowUpDown
                     size={14}
@@ -2494,8 +2496,8 @@ export function RiwayatPendaftaranContainer({
                     </option>
                   </select>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Baris Info Ringkas / Tautan Antrean Dilewati & Reset Filter */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

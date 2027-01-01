@@ -27,9 +27,11 @@ import {
   hitungDerivedWarga,
   hitungUsia,
   hitungUsiaBulan,
+  hitungStatusUsia,
   hitungSasaranIndividu,
   getRefDate,
 } from "@/lib/usia";
+import type { StatusUsia } from "@/lib/skrining";
 import {
   createWargaSchema,
   updateWargaSchema,
@@ -200,6 +202,7 @@ export interface UpdateStatusMedisOptions {
 }
 
 export interface StatusMedisWargaItem extends WargaWithDerived {
+  status_usia: StatusUsia;
   sedang_dalam_antrean: boolean;
   status_antrean_hari_ini: string | null;
   status_medis_disabled_reason: StatusMedisDisabledReason | null;
@@ -1776,6 +1779,11 @@ export async function listStatusMedisWargaPaginated(
     const queueStatus = activeQueueMap.get(warga.id) ?? null;
     const sedangDalamAntrean = queueStatus !== null;
     const isLansia = warga.usia > ambang.statusMedisMaxTahun;
+    const statusUsia = hitungStatusUsia(
+      warga.usia_bulan,
+      warga.usia,
+      aturanAktif,
+    );
     const periodeStatus =
       warga.status_medis !== null
         ? hitungPeriodeStatusAktif({
@@ -1791,6 +1799,7 @@ export async function listStatusMedisWargaPaginated(
 
     return {
       ...warga,
+      status_usia: statusUsia,
       sedang_dalam_antrean: sedangDalamAntrean,
       status_antrean_hari_ini: queueStatus,
       status_medis_disabled_reason: resolveStatusMedisDisabledReason(

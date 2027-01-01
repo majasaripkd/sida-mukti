@@ -83,14 +83,28 @@ function deduplicateStatusMedisWarga(
   return Array.from(map.values());
 }
 
+const USIA_BULAN_CATEGORIES = new Set(["Bayi", "Balita", "Apras"]);
+
+const STATUS_MEDIS_NEUTRAL_BADGE_CLASS =
+  "bg-gray-100 text-gray-700 border-gray-200";
+
+function formatUsiaByStatusUsia(
+  usia: number,
+  usiaBulan: number,
+  statusUsia: string,
+): string {
+  if (USIA_BULAN_CATEGORIES.has(statusUsia)) {
+    return `${usiaBulan} bulan`;
+  }
+  return `${usia} tahun`;
+}
+
 function getStatusMedisPillClass(statusMedis: string | null): string {
   switch (statusMedis) {
     case "Ibu Hamil":
-      return "bg-rose-50 text-rose-700 border-rose-200";
     case "Ibu Nifas":
-      return "bg-purple-50 text-purple-700 border-purple-200";
     case "Ibu Menyusui":
-      return "bg-sky-50 text-sky-700 border-sky-200";
+      return STATUS_MEDIS_NEUTRAL_BADGE_CLASS;
     default:
       return "bg-gray-50 text-gray-600 border-gray-200";
   }
@@ -770,7 +784,7 @@ export function StatusMedisContainer({
                       batchSize: 16,
                     })}
                     className={cn(
-                      "op-reveal group relative flex flex-col rounded-2xl bg-white border border-gray-100/80 shadow-sm",
+                      "op-reveal group relative flex h-full flex-col rounded-2xl bg-white border border-gray-100/80 shadow-sm",
                       "transition-[box-shadow,transform,border-color,background-color,opacity] duration-300 ease-in-out",
                       "hover:shadow-[0_0_0_2px_rgba(34,197,94,0.30),0_8px_32px_rgba(34,197,94,0.15)] hover:-translate-y-1 hover:z-10 hover:border-green-200/60",
                     )}
@@ -790,11 +804,11 @@ export function StatusMedisContainer({
                       </div>
                     </div>
 
-                    {/* Body Card */}
-                    <div className="flex-1 flex flex-col px-2.5 py-2.5 sm:px-4 sm:py-3 gap-y-1.5">
-                      {/* NIK */}
+                    {/* Body Card: tepat 6 baris identitas berurutan dan seragam */}
+                    <div className="flex-1 flex flex-col px-2.5 py-2.5 sm:px-3.5 xl:px-4 sm:py-3 gap-y-1.5">
+                      {/* 1. NIK */}
                       <div className="flex items-start sm:items-center justify-between gap-1 sm:gap-1.5">
-                        <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0 pt-0.5 sm:pt-0">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0 pt-0.5 sm:pt-0">
                           NIK
                         </span>
                         <div className="flex flex-col sm:flex-row items-end sm:items-center gap-0.5 sm:gap-1 min-w-0">
@@ -813,7 +827,7 @@ export function StatusMedisContainer({
                                 "font-medium text-gray-700 text-right whitespace-nowrap tracking-tight tabular-nums",
                                 isSementara
                                   ? "text-[10px] sm:text-[10.5px]"
-                                  : "text-[10px] sm:text-xs",
+                                  : "text-[10px] sm:text-xs lg:text-[10px] xl:text-xs",
                               )}
                             >
                               {warga.nik}
@@ -822,67 +836,61 @@ export function StatusMedisContainer({
                         </div>
                       </div>
 
-                      {/* Usia */}
+                      {/* 2. Usia */}
                       <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                        <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0">
                           Usia
                         </span>
-                        <span className="text-[11px] sm:text-xs font-medium text-gray-700 text-right truncate">
-                          {warga.usia} tahun
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs font-medium text-gray-700 text-right whitespace-nowrap">
+                          {formatUsiaByStatusUsia(
+                            warga.usia,
+                            warga.usia_bulan,
+                            warga.status_usia,
+                          )}
                         </span>
                       </div>
 
-                      {/* Sasaran / Status Medis */}
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                          <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
-                            Status Medis
-                          </span>
-                          <span
-                            className={cn(
-                              "inline-flex items-center rounded-full border px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[10.5px] font-semibold leading-tight truncate max-w-[125px] sm:max-w-[140px]",
-                              getStatusMedisPillClass(warga.status_medis),
-                            )}
-                          >
-                            {warga.status_medis ?? warga.sasaran_individu}
-                          </span>
-                        </div>
-                        {warga.status_medis !== null && warga.periode_status && (
-                          <div className="flex items-center justify-end gap-1 flex-wrap min-w-0">
-                            {warga.periode_status.is_nonaktif ? (
-                              <span
-                                title={warga.periode_status.label_nonaktif ?? undefined}
-                                className="text-[10px] sm:text-[10.5px] font-medium text-amber-700 leading-tight truncate max-w-full text-right"
-                              >
-                                {warga.periode_status.label_nonaktif}
-                              </span>
-                            ) : (
-                              <>
-                                <span
-                                  title={warga.periode_status.ringkasan_card}
-                                  className="text-[10px] sm:text-[10.5px] text-gray-500 leading-tight truncate max-w-full text-right"
-                                >
-                                  {warga.periode_status.ringkasan_card}
-                                </span>
-                                {warga.periode_status.perlu_tinjau && (
-                                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-amber-700 whitespace-nowrap shrink-0">
-                                    Perlu tinjau
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        )}
+                      {/* 3. Status Usia (teks biasa tanpa kapsul/border) */}
+                      <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                          Status Usia
+                        </span>
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs font-medium text-gray-700 text-right whitespace-nowrap">
+                          {warga.status_usia}
+                        </span>
                       </div>
 
-                      {/* Status Keaktifan */}
+                      {/* 4. Status Medis (badge abu-abu netral seragam atau "-" polos) */}
+                      <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-1.5 lg:flex-col lg:items-start lg:gap-0.5 xl:flex-row xl:items-center xl:justify-between xl:gap-1.5">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                          Status Medis
+                        </span>
+                        <div className="self-end sm:self-auto lg:self-end xl:self-auto min-h-[20px] flex items-center justify-end">
+                          {warga.status_medis ? (
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] sm:text-[10.5px] font-semibold leading-tight whitespace-nowrap",
+                                getStatusMedisPillClass(warga.status_medis),
+                              )}
+                            >
+                              {warga.status_medis}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs font-medium text-gray-400 text-right">
+                              -
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 5. Keaktifan */}
                       <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                        <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0">
                           Keaktifan
                         </span>
                         <span
                           className={cn(
-                            "text-[11px] sm:text-xs font-semibold text-right truncate",
+                            "text-[11px] sm:text-xs lg:text-[11px] xl:text-xs font-semibold text-right whitespace-nowrap",
                             getStatusKeaktifanClass(warga.status_keaktifan_warga),
                           )}
                         >
@@ -890,29 +898,29 @@ export function StatusMedisContainer({
                         </span>
                       </div>
 
-                      {/* RT/RW */}
+                      {/* 6. RT/RW */}
                       <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                        <span className="text-[11px] sm:text-xs text-gray-400 whitespace-nowrap shrink-0">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs text-gray-400 whitespace-nowrap shrink-0">
                           RT/RW
                         </span>
-                        <span className="text-[11px] sm:text-xs font-medium text-gray-700 text-right tabular-nums">
+                        <span className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs font-medium text-gray-700 text-right tabular-nums whitespace-nowrap">
                           {warga.rt_rw}
                         </span>
                       </div>
                     </div>
 
                     {/* Footer: Tombol Edit Status Medis di pojok kanan bawah */}
-                    <div className="mt-auto flex items-center justify-end px-2.5 pb-2.5 pt-2 sm:px-4 sm:pb-3 border-t border-gray-100/80">
+                    <div className="mt-auto flex items-center justify-end px-2.5 pb-2.5 pt-2 sm:px-3.5 xl:px-4 sm:pb-3 border-t border-gray-100/80">
                       <Button
                         id={`btn-edit-status-medis-${warga.id}`}
                         type="button"
                         size="sm"
                         variant="default"
                         onClick={() => setSelectedWarga(warga)}
-                        className="h-7 sm:h-8 rounded-lg px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold gap-1 shrink-0 max-w-full"
+                        className="h-7 sm:h-8 rounded-lg px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold gap-1 shrink-0 whitespace-nowrap"
                       >
                         <PencilLine className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-                        <span className="truncate">Edit Status Medis</span>
+                        <span>Edit Status Medis</span>
                       </Button>
                     </div>
                   </div>

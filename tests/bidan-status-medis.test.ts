@@ -32,6 +32,11 @@ function makeYearsAgoDate(years: number): Date {
   return new Date(Date.UTC(now.getUTCFullYear() - years, 0, 15));
 }
 
+function makeMonthsAgoDate(months: number): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 15));
+}
+
 test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
   const { default: prisma } = await import("../src/lib/prisma");
   const {
@@ -67,6 +72,7 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
 
   let wargaDewasaAktifId = 0;
   let wargaAnakPerempuanId = 0;
+  let wargaBayiPerempuanId = 0;
   let wargaLansiaPerempuanId = 0;
   let wargaPindahPerempuanId = 0;
   let wargaMeninggalPerempuanId = 0;
@@ -157,6 +163,16 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
       status: status_keaktifan_warga.AKTIF,
     });
 
+    wargaBayiPerempuanId = await createTestWarga({
+      nikSuffix: "0009",
+      nama: "Aira Bayi",
+      jk: jenis_kelamin.PEREMPUAN,
+      tglLahir: makeMonthsAgoDate(5),
+      rtRw: "01/01",
+      dom: domisili.WARGA_ASLI,
+      status: status_keaktifan_warga.AKTIF,
+    });
+
     wargaLansiaPerempuanId = await createTestWarga({
       nikSuffix: "0003",
       nama: "Cica Lansia",
@@ -238,9 +254,22 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     const byId = new Map(resAll.warga.map((w) => [w.id, w]));
     assert.equal(byId.get(wargaDewasaAktifId)?.status_medis_disabled_reason, null);
     assert.equal(byId.get(wargaAnakPerempuanId)?.status_medis_disabled_reason, "Usia < 10 thn");
+    assert.equal(byId.get(wargaBayiPerempuanId)?.status_medis_disabled_reason, "Usia < 10 thn");
     assert.equal(byId.get(wargaLansiaPerempuanId)?.status_medis_disabled_reason, "Lansia ≥ 60 thn");
     assert.equal(byId.get(wargaPindahPerempuanId)?.status_medis_disabled_reason, "Status Pindah");
     assert.equal(byId.get(wargaMeninggalPerempuanId)?.status_medis_disabled_reason, "Status Meninggal");
+
+    // Verifikasi properti turunan virtual status_usia dari server
+    assert.equal(byId.get(wargaDewasaAktifId)?.status_usia, "Dewasa");
+    assert.equal(byId.get(wargaAnakPerempuanId)?.status_usia, "Anak");
+    assert.equal(byId.get(wargaBayiPerempuanId)?.status_usia, "Bayi");
+    assert.ok(
+      (byId.get(wargaBayiPerempuanId)?.usia_bulan ?? 99) < 12,
+      "Warga bayi uji wajib berusia di bawah 12 bulan",
+    );
+    assert.equal(byId.get(wargaLansiaPerempuanId)?.status_usia, "Lansia");
+    assert.equal(byId.get(wargaPindahPerempuanId)?.status_usia, "Dewasa");
+    assert.equal(byId.get(wargaMeninggalPerempuanId)?.status_usia, "Dewasa");
 
     // Pencarian berdasarkan NIK partial
     const resByNik = await listStatusMedisWargaPaginated({
@@ -505,13 +534,20 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     assert.equal(logsBidan.length, 1);
     assert.equal(logsBidan[0]?.nama_aktor_snapshot, bidanName);
 
-    // Verifikasi filter Sasaran = Ibu Hamil
+    // Verifikasi filter Sasaran = Ibu Hamil dan status_usia tetap terpisah (Dewasa)
     const filterHamil = await listStatusMedisWargaPaginated({
       query: testPrefix,
       sasaran_individu: "Ibu Hamil",
       limit: 20,
     });
-    assert.ok(filterHamil.warga.some((w) => w.id === wargaDewasaAktifId));
+    const ayuHamil = filterHamil.warga.find((w) => w.id === wargaDewasaAktifId);
+    assert.ok(ayuHamil);
+    assert.equal(ayuHamil.sasaran_individu, "Ibu Hamil");
+    assert.equal(
+      ayuHamil.status_usia,
+      "Dewasa",
+      "Properti status_usia wajib tetap menunjukkan kategori usia walau status_medis aktif",
+    );
 
     // Verifikasi snapshot bulan berjalan terupdate & bulan lalu tetap immutable
     const prevSnap = await prisma.snapshot_sasaran_bulanan.findUnique({
@@ -586,21 +622,25 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
   await t.test("5. Kontrak statis keamanan, UI modal, penghapusan teks lama, dan sinkronisasi Meja Pendaftaran", () => {
     const bidanLayout = readRepoFile("src/app/bidan/layout.tsx");
     assert.ok(
-      bidanLayout.indexOf('label: "Data Warga"') <
-        bidanLayout.indexOf('label: "Status Ibu"') &&
-        bidanLayout.indexOf('label: "Status Ibu"') <
+      bidanLayout.indexOf('label: "Import Warga"') <
+        bidanLayout.indexOf('label: "Tambah Warga"') &&
+        bidanLayout.indexOf('label: "Tambah Warga"') <
           bidanLayout.indexOf('label: "Wilayah RT/RW"') &&
         bidanLayout.indexOf('label: "Wilayah RT/RW"') <
+          bidanLayout.indexOf('label: "Data Warga"') &&
+        bidanLayout.indexOf('label: "Data Warga"') <
+          bidanLayout.indexOf('label: "Laporan Sasaran"') &&
+        bidanLayout.indexOf('label: "Laporan Sasaran"') <
+          bidanLayout.indexOf('label: "Status Ibu"') &&
+        bidanLayout.indexOf('label: "Status Ibu"') <
           bidanLayout.indexOf('label: "Aturan Status Usia"') &&
         bidanLayout.indexOf('label: "Aturan Status Usia"') <
           bidanLayout.indexOf('label: "Warga Belum Skrining"') &&
         bidanLayout.indexOf('label: "Warga Belum Skrining"') <
-          bidanLayout.indexOf('label: "Laporan Sasaran"') &&
-        bidanLayout.indexOf('label: "Laporan Sasaran"') <
           bidanLayout.indexOf('label: "Hasil Skrining"') &&
         bidanLayout.indexOf('label: "Hasil Skrining"') <
           bidanLayout.indexOf('label: "Laporan"'),
-      "Urutan submenu Master Warga dan Pelaporan wajib sesuai spesifikasi Opsi B",
+      "Urutan submenu Master Data, Master Warga, dan Pelaporan wajib sesuai layout Bidan terkini",
     );
 
     const wargaCards = readRepoFile("src/components/bidan/master-warga/warga-cards-section.tsx");
@@ -665,6 +705,28 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
       modalFile.includes("Pilih status medis yang berbeda dari status saat ini untuk menyimpan perubahan."),
       "Teks petunjuk perubahan wajib tetap ditampilkan untuk warga yang memenuhi syarat saat pilihan belum berubah",
     );
+    assert.ok(
+      modalFile.includes("bg-gray-100 text-gray-700 border-gray-200"),
+      "Badge 3 status medis pada pop-up wajib memakai warna abu-abu netral seragam",
+    );
+    assert.ok(
+      !modalFile.includes("bg-rose-50") &&
+        !modalFile.includes("bg-purple-50") &&
+        !modalFile.includes("bg-sky-50"),
+      "Pop-up tidak boleh lagi memakai warna merah/ungu/biru berbeda untuk 3 status medis",
+    );
+    assert.ok(
+      !modalFile.includes("Usia &amp; Sasaran Saat Ini") &&
+        modalFile.includes("Status Usia") &&
+        modalFile.includes("Status Medis") &&
+        modalFile.includes("warga.status_usia"),
+      "Ringkasan identitas pop-up wajib memisahkan Usia, Status Usia, dan Status Medis",
+    );
+    assert.ok(
+      modalFile.includes("`${usiaBulan} bulan`") &&
+        modalFile.includes('new Set(["Bayi", "Balita", "Apras"])'),
+      "Ringkasan identitas pop-up wajib memformat usia dalam satuan bulan untuk Bayi, Balita, dan Apras",
+    );
 
     const statusMedisContainer = readRepoFile("src/components/bidan/master-warga/status-medis-container.tsx");
     assert.ok(
@@ -686,6 +748,65 @@ test("Bidan Status Medis — Full Test Suite (sida_mukti_test)", async (t) => {
     assert.ok(
       statusMedisContainer.includes("Edit Status Medis"),
       "Label tombol Edit Status Medis wajib tetap dipertahankan",
+    );
+    assert.ok(
+      statusMedisContainer.includes("bg-gray-100 text-gray-700 border-gray-200"),
+      "Badge 3 status medis di kartu depan wajib memakai warna abu-abu netral seragam",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("bg-rose-50") &&
+        !statusMedisContainer.includes("bg-purple-50") &&
+        !statusMedisContainer.includes("bg-sky-50"),
+      "Kartu depan tidak boleh lagi memakai warna merah/ungu/biru berbeda untuk 3 status medis",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("periode_status") &&
+        !statusMedisContainer.includes("Tanggal mulai belum tercatat") &&
+        !statusMedisContainer.includes("Tercatat sejak") &&
+        !statusMedisContainer.includes("Perlu tinjau") &&
+        !statusMedisContainer.includes("Non-aktif"),
+      "Kartu depan tidak boleh lagi menampilkan baris teks periode, badge Perlu tinjau, atau keterangan Non-aktif",
+    );
+    assert.ok(
+      statusMedisContainer.indexOf("{/* 1. NIK */}") <
+        statusMedisContainer.indexOf("{/* 2. Usia */}") &&
+        statusMedisContainer.indexOf("{/* 2. Usia */}") <
+          statusMedisContainer.indexOf("{/* 3. Status Usia") &&
+        statusMedisContainer.indexOf("{/* 3. Status Usia") <
+          statusMedisContainer.indexOf("{/* 4. Status Medis") &&
+        statusMedisContainer.indexOf("{/* 4. Status Medis") <
+          statusMedisContainer.indexOf("{/* 5. Keaktifan */}") &&
+        statusMedisContainer.indexOf("{/* 5. Keaktifan */}") <
+          statusMedisContainer.indexOf("{/* 6. RT/RW */}"),
+      "Kartu depan wajib menampilkan tepat 6 baris identitas berurutan: NIK, Usia, Status Usia, Status Medis, Keaktifan, RT/RW",
+    );
+    assert.ok(
+      statusMedisContainer.includes("warga.status_usia") &&
+        statusMedisContainer.includes("`${usiaBulan} bulan`") &&
+        statusMedisContainer.includes('new Set(["Bayi", "Balita", "Apras"])'),
+      "Kartu depan wajib menampilkan status_usia dan memformat usia bulan untuk Bayi, Balita, dan Apras",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("warga.status_medis ?? warga.sasaran_individu"),
+      "Kartu depan tidak boleh lagi menggabungkan status_medis dengan sasaran_individu",
+    );
+    assert.ok(
+      statusMedisContainer.includes("text-gray-400 text-right") &&
+        />\s*-\s*<\/span>/.test(statusMedisContainer),
+      "Kartu depan wajib menampilkan tanda strip - polos saat status medis kosong",
+    );
+    assert.ok(
+      !statusMedisContainer.includes("max-w-[125px]") &&
+        !statusMedisContainer.includes("max-w-[140px]"),
+      "Kartu depan tidak boleh memotong nilai Status Medis dengan max-width sempit",
+    );
+    const cardBodyStart = statusMedisContainer.indexOf("{/* Body Card:");
+    const cardBodyEnd = statusMedisContainer.indexOf("Pop-up Edit Status Medis");
+    assert.ok(cardBodyStart !== -1 && cardBodyEnd > cardBodyStart);
+    const cardBodySection = statusMedisContainer.slice(cardBodyStart, cardBodyEnd);
+    assert.ok(
+      !cardBodySection.includes("truncate"),
+      "Body dan tombol footer kartu depan tidak boleh memakai truncate (...)",
     );
 
     const pendaftaranContainer = readRepoFile("src/components/pendaftaran/pendaftaran-container.tsx");

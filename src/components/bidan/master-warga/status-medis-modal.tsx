@@ -85,14 +85,28 @@ function formatWibDateTime(iso: string): string {
   }
 }
 
+const USIA_BULAN_CATEGORIES = new Set(["Bayi", "Balita", "Apras"]);
+
+const STATUS_MEDIS_NEUTRAL_BADGE_CLASS =
+  "bg-gray-100 text-gray-700 border-gray-200";
+
+function formatUsiaByStatusUsia(
+  usia: number,
+  usiaBulan: number,
+  statusUsia: string,
+): string {
+  if (USIA_BULAN_CATEGORIES.has(statusUsia)) {
+    return `${usiaBulan} bulan`;
+  }
+  return `${usia} tahun`;
+}
+
 function getStatusBadgeClass(status: string | null | undefined): string {
   switch (status) {
     case "Ibu Hamil":
-      return "bg-rose-50 text-rose-700 border-rose-200";
     case "Ibu Nifas":
-      return "bg-purple-50 text-purple-700 border-purple-200";
     case "Ibu Menyusui":
-      return "bg-sky-50 text-sky-700 border-sky-200";
+      return STATUS_MEDIS_NEUTRAL_BADGE_CLASS;
     default:
       return "bg-gray-50 text-gray-600 border-gray-200";
   }
@@ -431,41 +445,58 @@ export function StatusMedisModal({
         >
           <div className="flex flex-col space-y-4">
             {/* Ringkasan Identitas Warga */}
-            <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3.5 space-y-2 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-gray-500">Nama Warga</p>
-                  <p className="text-sm font-bold text-gray-900 break-words">
-                    {warga.nama}
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap shrink-0",
-                    getStatusBadgeClass(warga.status_medis),
-                  )}
-                >
-                  {formatStatusLabel(warga.status_medis)}
-                </span>
+            <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3.5 space-y-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-gray-500">Nama Warga</p>
+                <p className="text-sm font-bold text-gray-900 break-words mt-0.5">
+                  {warga.nama}
+                </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-gray-200/70">
-                <div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-gray-200/70">
+                <div className="col-span-2 sm:col-span-1 min-w-0">
                   <p className="text-[11px] text-gray-500">NIK</p>
                   <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                    <span className="font-mono font-semibold text-gray-800 tabular-nums">
+                    <span className="font-mono font-semibold text-gray-800 tabular-nums whitespace-nowrap">
                       {warga.nik}
                     </span>
                     {(warga.is_nik_sementara || warga.nik.startsWith("99")) && (
-                      <NikSementaraBadge className="text-[9px] px-1.5 py-0.5 leading-none" />
+                      <NikSementaraBadge className="text-[9px] px-1.5 py-0.5 leading-none shrink-0" />
                     )}
                   </div>
                 </div>
-                <div>
-                  <p className="text-[11px] text-gray-500">Usia &amp; Sasaran Saat Ini</p>
-                  <p className="font-semibold text-gray-800 mt-0.5">
-                    {warga.usia} tahun • {warga.sasaran_individu}
+                <div className="min-w-0">
+                  <p className="text-[11px] text-gray-500">Usia</p>
+                  <p className="font-semibold text-gray-800 mt-0.5 whitespace-nowrap">
+                    {formatUsiaByStatusUsia(
+                      warga.usia,
+                      warga.usia_bulan,
+                      warga.status_usia,
+                    )}
                   </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-gray-500">Status Usia</p>
+                  <p className="font-semibold text-gray-800 mt-0.5 whitespace-nowrap">
+                    {warga.status_usia}
+                  </p>
+                </div>
+                <div className="col-span-2 sm:col-span-1 min-w-0">
+                  <p className="text-[11px] text-gray-500">Status Medis</p>
+                  <div className="mt-0.5 min-h-[22px] flex items-center">
+                    {warga.status_medis ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-tight whitespace-nowrap",
+                          getStatusBadgeClass(warga.status_medis),
+                        )}
+                      >
+                        {warga.status_medis}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-medium text-gray-400">-</span>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

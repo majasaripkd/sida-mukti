@@ -15,10 +15,12 @@ import {
   Upload,
   X,
   UserRound,
+  Network,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import {
   OP_REVEAL_DELAY,
   cardStaggerStyle,
@@ -40,6 +42,8 @@ interface StrukturOrganisasiTabProps {
   initialPkdGroups?: KelompokOrganisasiGroup[];
   initialFkdGroups?: KelompokOrganisasiGroup[];
   bidanProfile?: BidanWithDerived | null;
+  /** Tampilkan MenuHeaderCard terintegrasi dengan badge dan tombol aksi (default: true). */
+  showMenuHeader?: boolean;
 }
 
 interface DraftMember {
@@ -116,6 +120,7 @@ export function StrukturOrganisasiTab({
   initialPkdGroups = EMPTY_STRUKTUR_GROUPS,
   initialFkdGroups = EMPTY_STRUKTUR_GROUPS,
   bidanProfile: propBidanProfile,
+  showMenuHeader = true,
 }: StrukturOrganisasiTabProps) {
   const [activeKategori, setActiveKategori] = useState<KategoriOrganisasi>("PKD");
   const [viewMode, setViewMode] = useState<"builder" | "preview">("builder");
@@ -333,6 +338,7 @@ export function StrukturOrganisasiTab({
   const isEditingGroup = editingGroupTargetIdx !== null;
 
   const handleOpenGroupModal = () => {
+    if (!isLoaded) return;
     setEditingGroupTargetIdx(null);
     setGroupModalError(null);
     setGroupNameInput("");
@@ -340,6 +346,7 @@ export function StrukturOrganisasiTab({
   };
 
   const handleOpenEditGroup = (groupIdx: number) => {
+    if (!isLoaded) return;
     const targetGroup = currentGroups[groupIdx];
     if (!targetGroup) return;
 
@@ -358,7 +365,7 @@ export function StrukturOrganisasiTab({
   };
 
   const handleSaveGroup = async () => {
-    if (isSavingGroup) return;
+    if (!isLoaded || isSavingGroup) return;
 
     const trimmed = groupNameInput.trim();
     if (!trimmed) {
@@ -743,71 +750,109 @@ export function StrukturOrganisasiTab({
     return currentGroups.reduce((acc, g) => acc + g.anggota.length, 0);
   }, [currentGroups]);
 
+  const isAddGroupDisabled = !isLoaded || viewMode !== "builder";
+  const addGroupTooltip = !isLoaded
+    ? "Menunggu data struktur selesai dimuat"
+    : viewMode === "preview"
+      ? "Kembali ke Form Builder untuk menambah kelompok"
+      : undefined;
+
+  const kategoriBadge = (
+    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap">
+      {activeKategori}
+    </span>
+  );
+
+  const headerActions = (
+    <>
+      {/* View Mode Toggle */}
+      <div
+        role="group"
+        aria-label="Mode tampilan struktur organisasi"
+        className="flex w-full items-center p-1 bg-gray-100 rounded-xl sm:w-auto"
+      >
+        <button
+          type="button"
+          aria-pressed={viewMode === "builder"}
+          onClick={() => setViewMode("builder")}
+          className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+            viewMode === "builder"
+              ? "bg-white text-gray-900 font-semibold shadow-sm"
+              : "text-gray-500 hover:text-gray-900"
+          }`}
+        >
+          <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Form Builder</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={viewMode === "preview"}
+          onClick={() => setViewMode("preview")}
+          className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+            viewMode === "preview"
+              ? "bg-white text-gray-900 font-semibold shadow-sm"
+              : "text-gray-500 hover:text-gray-900"
+          }`}
+        >
+          <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Live Preview</span>
+        </button>
+      </div>
+
+      <span className="inline-flex w-full sm:w-auto shrink-0" title={addGroupTooltip}>
+        <Button
+          type="button"
+          variant="default"
+          disabled={isAddGroupDisabled}
+          title={addGroupTooltip}
+          onClick={handleOpenGroupModal}
+          className="text-xs h-9 w-full sm:w-auto px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm shrink-0 gap-1"
+        >
+          <Plus className="h-3.5 w-3.5 stroke-[2]" aria-hidden="true" />
+          <span>Tambah Kelompok</span>
+        </Button>
+      </span>
+    </>
+  );
+
   return (
     <div className="space-y-4">
+      {/* ── HEADER TERINTEGRASI (MODE SUBMENU) ATAU BARIS KONTROL RINGKAS (MODE TAB DEFAULT) ── */}
+      {showMenuHeader ? (
+        <MenuHeaderCard
+          icon={Network}
+          title="Struktur Organisasi"
+          titleBadge={kategoriBadge}
+          description="Susun bagan dan jabatan struktur organisasi PKD dan FKD desa."
+          actions={headerActions}
+          delayMs={OP_REVEAL_DELAY.banner}
+          className="sm:flex-col sm:items-stretch sm:!gap-3 lg:flex-row lg:items-center lg:justify-between lg:!gap-4"
+          actionsClassName="flex-col items-stretch sm:flex-row sm:items-center sm:w-full sm:!justify-start lg:w-auto lg:!justify-end"
+        />
+      ) : (
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.banner)}
+          className="op-reveal flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {kategoriBadge}
+          </div>
+          <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+            {headerActions}
+          </div>
+        </div>
+      )}
+
       {/* ── NOTIFICATION BANNER (ERROR ONLY) ── */}
       {notification && notification.type === "error" && (
-        <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl text-xs font-medium bg-red-50 text-red-800 border border-red-200 transition-all duration-300">
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 px-4 py-3 rounded-2xl text-xs font-medium bg-red-50 text-red-800 border border-red-200 transition-all duration-300"
+        >
           <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
           <span>{notification.message}</span>
         </div>
       )}
-
-      {/* ── HEADER PENGELOLAAN STRUKTUR ORGANISASI ── */}
-      <div
-        style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-      >
-        <div className="flex items-center gap-2.5">
-          <h3 className="text-base font-bold text-gray-900 leading-tight">
-            Pengelolaan Struktur Organisasi
-          </h3>
-          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-            {activeKategori}
-          </span>
-        </div>
-
-        {/* Action Controls: Mode Switcher & Tombol Tambah Kelompok */}
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          {/* View Mode Toggle */}
-          <div className="flex items-center p-1 bg-gray-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setViewMode("builder")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${viewMode === "builder"
-                ? "bg-white text-gray-900 font-semibold shadow-xs"
-                : "text-gray-500 hover:text-gray-900"
-                }`}
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>Form Builder</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("preview")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${viewMode === "preview"
-                ? "bg-white text-gray-900 font-semibold shadow-xs"
-                : "text-gray-500 hover:text-gray-900"
-                }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Live Preview</span>
-            </button>
-          </div>
-
-          {viewMode === "builder" && (
-            <Button
-              type="button"
-              variant="default"
-              onClick={handleOpenGroupModal}
-              className="text-xs h-8.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5 mr-1" />
-              <span>Tambah Kelompok</span>
-            </Button>
-          )}
-        </div>
-      </div>
 
       {/* ── KONTROL TINGKAT 1: PEMILIHAN LEMBAGA (PKD vs FKD) ── */}
       <div

@@ -98,7 +98,10 @@ export function BidanUserContainer({
         <div key={activeTab}>
           {/* TAB 1: DATA KADER */}
           {activeTab === "data-kader" && (
-            <DataKaderTab initialKaderList={initialKaderList} />
+            <DataKaderTab
+              initialKaderList={initialKaderList}
+              showMenuHeader={hideTabBar}
+            />
           )}
 
           {/* TAB 2: STRUKTUR ORGANISASI (revisi.md Bagian C) */}
@@ -107,6 +110,7 @@ export function BidanUserContainer({
               initialPkdGroups={initialPkdGroups}
               initialFkdGroups={initialFkdGroups}
               bidanProfile={initialBidanProfile}
+              showMenuHeader={hideTabBar}
             />
           )}
 

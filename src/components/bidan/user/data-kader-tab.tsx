@@ -13,9 +13,11 @@ import {
   Settings2,
   Pencil,
   UserRound,
+  UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { OP_REVEAL_DELAY, cardStaggerStyle, revealStyle } from "@/components/ui/stagger";
 import { TambahKaderModal } from "./tambah-kader-modal";
 import { LihatKaderModal } from "./lihat-kader-modal";
@@ -34,6 +36,8 @@ import { cn } from "@/lib/utils";
 
 interface DataKaderTabProps {
   initialKaderList: KaderWithDerived[];
+  /** Tampilkan MenuHeaderCard terintegrasi dengan badge dan tombol aksi (default: true). */
+  showMenuHeader?: boolean;
 }
 
 const FILTER_REORDER_BLOCKED_TOOLTIP =
@@ -159,7 +163,10 @@ function TooltipIconButton({
   );
 }
 
-export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
+export function DataKaderTab({
+  initialKaderList,
+  showMenuHeader = true,
+}: DataKaderTabProps) {
   const [kaderList, setKaderList] = useState<KaderWithDerived[]>(() =>
     sortKaderList(initialKaderList),
   );
@@ -391,11 +398,96 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
     await commitReorderedGroups(nextAllGroups);
   };
 
+  const headerBadgeLabel = viewMode === "preview" ? "K2 & K3" : activeKategori;
+
+  const kategoriBadge = (
+    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap">
+      {headerBadgeLabel}
+    </span>
+  );
+
+  const headerActions = (
+    <>
+      {/* View Mode Toggle */}
+      <div
+        role="group"
+        aria-label="Mode tampilan data kader"
+        className="flex w-full items-center p-1 bg-gray-100 rounded-xl sm:w-auto"
+      >
+        <button
+          type="button"
+          aria-pressed={viewMode === "builder"}
+          onClick={() => setViewMode("builder")}
+          className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+            viewMode === "builder"
+              ? "bg-white text-gray-900 font-semibold shadow-sm"
+              : "text-gray-500 hover:text-gray-900"
+          }`}
+        >
+          <Settings2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Form Builder</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={viewMode === "preview"}
+          onClick={() => setViewMode("preview")}
+          className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+            viewMode === "preview"
+              ? "bg-white text-gray-900 font-semibold shadow-sm"
+              : "text-gray-500 hover:text-gray-900"
+          }`}
+        >
+          <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Live Preview</span>
+        </button>
+      </div>
+
+      {/* Tombol Tambah Kader */}
+      <Button
+        id="btn-tambah-kader"
+        type="button"
+        variant="default"
+        onClick={() => setIsTambahOpen(true)}
+        className="text-xs h-9 w-full sm:w-auto px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm shrink-0 gap-1"
+      >
+        <Plus className="h-3.5 w-3.5 stroke-[2]" aria-hidden="true" />
+        <span>Tambah Kader</span>
+      </Button>
+    </>
+  );
+
   return (
     <div className="space-y-4">
+      {/* ── HEADER TERINTEGRASI (MODE SUBMENU) ATAU BARIS KONTROL RINGKAS (MODE TAB DEFAULT) ── */}
+      {showMenuHeader ? (
+        <MenuHeaderCard
+          icon={UsersRound}
+          title="Data Kader"
+          titleBadge={kategoriBadge}
+          description="Kelola daftar, status keaktifan, dan urutan tampil kader posyandu."
+          actions={headerActions}
+          delayMs={OP_REVEAL_DELAY.banner}
+          className="sm:flex-col sm:items-stretch sm:!gap-3 lg:flex-row lg:items-center lg:justify-between lg:!gap-4"
+          actionsClassName="flex-col items-stretch sm:flex-row sm:items-center sm:w-full sm:!justify-start lg:w-auto lg:!justify-end"
+        />
+      ) : (
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.banner)}
+          className="op-reveal flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {kategoriBadge}
+          </div>
+          <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+            {headerActions}
+          </div>
+        </div>
+      )}
+
       {/* ── NOTIFICATION BANNER ── */}
       {notification && (
         <div
+          role={notification.type === "error" ? "alert" : "status"}
           className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl text-xs font-medium transition-all duration-300 ${
             notification.type === "success"
               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
@@ -411,95 +503,45 @@ export function DataKaderTab({ initialKaderList }: DataKaderTabProps) {
         </div>
       )}
 
-      {/* ── HEADER PENGELOLAAN DATA KADER (Gaya PKD) ── */}
-      <div
-        style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-      >
-        <div className="flex items-center gap-2.5">
-          <h3 className="text-base font-bold text-gray-900 leading-tight">
-            Daftar Data Kader Posyandu
-          </h3>
-          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-            {activeKategori}
-          </span>
-        </div>
-
-        {/* Action Controls: Mode Switcher & Tombol Tambah Kader */}
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          {/* View Mode Toggle */}
-          <div className="flex items-center p-1 bg-gray-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setViewMode("builder")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                viewMode === "builder"
-                  ? "bg-white text-gray-900 font-semibold shadow-sm"
-                  : "text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>Form Builder</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("preview")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                viewMode === "preview"
-                  ? "bg-white text-gray-900 font-semibold shadow-sm"
-                  : "text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Live Preview</span>
-            </button>
-          </div>
-
-          {/* Tombol Tambah Kader */}
-          <Button
-            id="btn-tambah-kader"
-            type="button"
-            variant="default"
-            onClick={() => setIsTambahOpen(true)}
-            className="text-xs h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm shrink-0 gap-1"
-          >
-            <Plus className="h-3.5 w-3.5 stroke-[2]" />
-            <span>Tambah Kader</span>
-          </Button>
-        </div>
-      </div>
-
       {/* ── KONTROL TINGKAT 1: PEMILIHAN KATEGORI (Kader K2 vs Kader K3) ── */}
       <div
         style={revealStyle(OP_REVEAL_DELAY.controls)}
-        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 sm:p-3.5 bg-white rounded-2xl border border-gray-100 shadow-sm"
+        className="op-reveal flex flex-col gap-2.5 p-3 sm:p-3.5 bg-white rounded-2xl border border-gray-100 shadow-sm"
       >
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-bold text-gray-700">Pilih Kategori:</span>
-          <div className="flex items-center gap-1.5">
-            {(["Kader K2", "Kader K3"] as const).map((kategori) => (
-              <button
-                key={kategori}
-                type="button"
-                onClick={() => setActiveKategori(kategori)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 ${
-                  activeKategori === kategori
-                    ? "bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/20"
-                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                }`}
-              >
-                {kategori}
-              </button>
-            ))}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-bold text-gray-700">Pilih Kategori:</span>
+            <div className="flex items-center gap-1.5">
+              {(["Kader K2", "Kader K3"] as const).map((kategori) => (
+                <button
+                  key={kategori}
+                  type="button"
+                  onClick={() => setActiveKategori(kategori)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 ${
+                    activeKategori === kategori
+                      ? "bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/20"
+                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                  }`}
+                >
+                  {kategori}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-500 font-medium">
+              Total <strong className="text-gray-800">{activeCategoryRwGroups.length}</strong> kelompok RW,{" "}
+              <strong className="text-gray-800">{activeCategoryTotalKaders}</strong> kader
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-500 font-medium">
-            Total <strong className="text-gray-800">{activeCategoryRwGroups.length}</strong> kelompok RW,{" "}
-            <strong className="text-gray-800">{activeCategoryTotalKaders}</strong> kader
-          </span>
-        </div>
+        {viewMode === "preview" && (
+          <p className="text-[11px] text-emerald-700 border-t border-gray-100 pt-2">
+            Live Preview menampilkan seluruh kader aktif dari K2 dan K3 secara bersamaan. Pilihan kategori di atas berlaku untuk mode Form Builder.
+          </p>
+        )}
       </div>
 
       {/* ── VIEW 1: FORM BUILDER MODE ── */}

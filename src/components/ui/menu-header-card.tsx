@@ -7,6 +7,8 @@ export interface MenuHeaderCardProps {
   icon: React.ElementType;
   /** Judul ringkas halaman submenu. */
   title: string;
+  /** Badge kategori opsional di sebelah judul. */
+  titleBadge?: React.ReactNode;
   /** Deskripsi singkat 1–2 baris menjelaskan tujuan halaman. */
   description: string;
   /** Kelas CSS tambahan opsional untuk kontainer kartu. */
@@ -26,6 +28,7 @@ export interface MenuHeaderCardProps {
 export function MenuHeaderCard({
   icon: Icon,
   title,
+  titleBadge,
   description,
   className,
   actions,
@@ -33,6 +36,18 @@ export function MenuHeaderCard({
   delayMs = 0,
 }: Readonly<MenuHeaderCardProps>) {
   const hasActions = Boolean(actions);
+  const titleElement = titleBadge ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight whitespace-normal break-words">
+        {title}
+      </h2>
+      <span className="inline-flex shrink-0">{titleBadge}</span>
+    </div>
+  ) : (
+    <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
+      {title}
+    </h2>
+  );
 
   if (!hasActions) {
     return (
@@ -47,9 +62,7 @@ export function MenuHeaderCard({
           <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
-            {title}
-          </h2>
+          {titleElement}
           <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
             {description}
           </p>
@@ -71,9 +84,7 @@ export function MenuHeaderCard({
           <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
-            {title}
-          </h2>
+          {titleElement}
           <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
             {description}
           </p>

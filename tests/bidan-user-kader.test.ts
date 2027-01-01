@@ -678,9 +678,16 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           });
           await flushAsync();
 
-          // 1. Header & Pemilih Kategori gaya PKD
+          // 1. Header Terintegrasi & Pemilih Kategori gaya PKD
           const textInitial = container.textContent || "";
-          assert.ok(textInitial.includes("Daftar Data Kader Posyandu"));
+          assert.ok(textInitial.includes("Data Kader"));
+          assert.equal(textInitial.includes("Daftar Data Kader Posyandu"), false);
+          assert.equal(container.querySelector("h2")?.textContent?.trim(), "Data Kader");
+          assert.equal(
+            container.querySelector("h2")?.nextElementSibling?.textContent?.trim(),
+            "Kader K2",
+            "Badge header awal harus menampilkan Kader K2",
+          );
           assert.ok(textInitial.includes("Form Builder") && textInitial.includes("Live Preview"));
           assert.ok(textInitial.includes("Pilih Kategori:"));
           assert.ok(textInitial.includes("Total 2 kelompok RW, 3 kader"));
@@ -836,6 +843,15 @@ test("Modul Bidan – Menu User: Suite Pengujian Navigasi Terpadu, Tab Data Kade
           await flushAsync();
 
           const previewText = container.textContent || "";
+          assert.equal(
+            container.querySelector("h2")?.nextElementSibling?.textContent?.trim(),
+            "K2 & K3",
+            "Badge header pada mode Live Preview harus menampilkan K2 & K3",
+          );
+          assert.ok(
+            previewText.includes("Live Preview menampilkan seluruh kader aktif dari K2 dan K3"),
+            "Keterangan singkat pada kartu filter harus tampil saat mode Live Preview",
+          );
           assert.ok(previewText.includes("Pratinjau Langsung Publik"));
           assert.ok(previewText.includes("Kader K2") && previewText.includes("Kader K3"));
           assert.ok(previewText.includes("Siti Aminah") && previewText.includes("Dewi Sartika"));

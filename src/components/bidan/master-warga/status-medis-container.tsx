@@ -639,7 +639,7 @@ export function StatusMedisContainer({
             </div>
 
             {/* 4. Status Keaktifan (default: Semua Status) */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="flex flex-col space-y-1 min-w-0 col-span-2 sm:col-span-1">
               <label
                 htmlFor="status-medis-dropdown-keaktifan"
                 className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"

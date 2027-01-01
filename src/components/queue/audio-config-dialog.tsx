@@ -266,16 +266,44 @@ export function AudioConfigPanel({
   const content = (
       <div className="space-y-3">
         {/* ── 1. Kontrol Audio 1 (Layar Publik) — Tersinkron Lintas Perangkat via Server ── */}
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/30 px-4 py-3 shadow-2xs transition-colors duration-200">
-          <div className="min-w-0 space-y-0.5">
-            <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
+        <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 space-y-0.5 shadow-2xs transition-colors duration-200">
+          <div className="flex items-start justify-between gap-4">
+            <p className="min-w-0 text-sm font-medium text-foreground flex items-start gap-1.5 leading-snug">
               {effectiveTvAudio ? (
-                <Volume2 size={16} className="text-primary shrink-0" aria-hidden="true" />
+                <Volume2 size={16} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />
               ) : (
-                <VolumeX size={16} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                <VolumeX size={16} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
               )}
-              Audio 1 (Layar Publik)
+              <span>
+                Audio 1 (Layar Publik)
+              </span>
             </p>
+            <button
+            id="public-display-audio-toggle"
+            type="button"
+            role="switch"
+            disabled={isUpdatingTvAudio}
+            aria-checked={effectiveTvAudio}
+            aria-label={
+              effectiveTvAudio
+                ? 'Nonaktifkan Audio 1 (Layar Publik)'
+                : 'Aktifkan Audio 1 (Layar Publik)'
+            }
+            title={
+              effectiveTvAudio
+                ? 'Audio 1 (Layar Publik) Aktif (Klik untuk mematikan suara TV)'
+                : 'Audio 1 (Layar Publik) Nonaktif (Klik untuk mengaktifkan suara TV)'
+            }
+            onClick={() => void handleToggleTvAudio()}
+            className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${isUpdatingTvAudio ? 'opacity-60 cursor-wait' : 'cursor-pointer'} ${effectiveTvAudio ? 'bg-primary' : 'bg-muted-foreground/30'}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-300 ease-in-out ${effectiveTvAudio ? 'translate-x-5' : 'translate-x-0'}`}
+            />
+            </button>
+          </div>
+          <div className="pl-[22px] space-y-0.5">
             <p className="text-[11px] text-muted-foreground leading-relaxed">
               {effectiveTvAudio
                 ? publicDisplayAudioStatus?.connectedCount === 0
@@ -305,44 +333,48 @@ export function AudioConfigPanel({
               </p>
             )}
           </div>
-          <button
-            id="public-display-audio-toggle"
-            type="button"
-            role="switch"
-            disabled={isUpdatingTvAudio}
-            aria-checked={effectiveTvAudio}
-            aria-label={
-              effectiveTvAudio
-                ? 'Nonaktifkan Audio 1 (Layar Publik)'
-                : 'Aktifkan Audio 1 (Layar Publik)'
-            }
-            title={
-              effectiveTvAudio
-                ? 'Audio 1 (Layar Publik) Aktif (Klik untuk mematikan suara TV)'
-                : 'Audio 1 (Layar Publik) Nonaktif (Klik untuk mengaktifkan suara TV)'
-            }
-            onClick={() => void handleToggleTvAudio()}
-            className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${isUpdatingTvAudio ? 'opacity-60 cursor-wait' : 'cursor-pointer'} ${effectiveTvAudio ? 'bg-primary' : 'bg-muted-foreground/30'}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-300 ease-in-out ${effectiveTvAudio ? 'translate-x-5' : 'translate-x-0'}`}
-            />
-          </button>
         </div>
 
         {/* ── 2. Kontrol Audio 2 (Meja Pendaftaran) — Lokal Per Browser ── */}
         {showDeskAudio && (
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/30 px-4 py-3 shadow-2xs transition-colors duration-200">
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
+          <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 space-y-0.5 shadow-2xs transition-colors duration-200">
+            <div className="flex items-start justify-between gap-4">
+              <p className="min-w-0 text-sm font-medium text-foreground flex items-start gap-1.5 leading-snug">
                 {effectiveDeskAudio ? (
-                  <Volume2 size={16} className="text-primary shrink-0" aria-hidden="true" />
+                  <Volume2 size={16} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />
                 ) : (
-                  <VolumeX size={16} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                  <VolumeX size={16} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
                 )}
-                Audio 2 (Meja Pendaftaran)
+                <span>
+                  Audio 2 (Meja Pendaftaran)
+                </span>
               </p>
+              <button
+                id="btn-desk-audio-toggle"
+                type="button"
+                role="switch"
+                disabled={isEnablingMasterForDesk}
+                aria-checked={effectiveDeskAudio}
+                aria-label={
+                  effectiveDeskAudio
+                    ? 'Nonaktifkan Audio 2 (Meja Pendaftaran)'
+                    : 'Aktifkan Audio 2 (Meja Pendaftaran)'
+                }
+                title={
+                  effectiveDeskAudio
+                    ? 'Audio 2 (Meja Pendaftaran) Aktif (Klik untuk mematikan suara laptop)'
+                    : 'Audio 2 (Meja Pendaftaran) Nonaktif (Klik untuk mengaktifkan suara laptop)'
+                }
+                onClick={() => void handleToggleDeskAudio()}
+                className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${isEnablingMasterForDesk ? 'opacity-60 cursor-wait' : 'cursor-pointer'} ${effectiveDeskAudio ? 'bg-primary' : 'bg-muted-foreground/30'}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-300 ease-in-out ${effectiveDeskAudio ? 'translate-x-5' : 'translate-x-0'}`}
+                />
+              </button>
+            </div>
+            <div className="pl-[22px] space-y-0.5">
               <p className="text-[11px] text-muted-foreground leading-relaxed">
                 {effectiveDeskAudio
                   ? 'Aktif lokal di browser perangkat ini (mode cadangan saat TV bermasalah).'
@@ -363,65 +395,41 @@ export function AudioConfigPanel({
                 </p>
               )}
             </div>
-            <button
-              id="btn-desk-audio-toggle"
-              type="button"
-              role="switch"
-              disabled={isEnablingMasterForDesk}
-              aria-checked={effectiveDeskAudio}
-              aria-label={
-                effectiveDeskAudio
-                  ? 'Nonaktifkan Audio 2 (Meja Pendaftaran)'
-                  : 'Aktifkan Audio 2 (Meja Pendaftaran)'
-              }
-              title={
-                effectiveDeskAudio
-                  ? 'Audio 2 (Meja Pendaftaran) Aktif (Klik untuk mematikan suara laptop)'
-                  : 'Audio 2 (Meja Pendaftaran) Nonaktif (Klik untuk mengaktifkan suara laptop)'
-              }
-              onClick={() => void handleToggleDeskAudio()}
-              className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-all duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${isEnablingMasterForDesk ? 'opacity-60 cursor-wait' : 'cursor-pointer'} ${effectiveDeskAudio ? 'bg-primary' : 'bg-muted-foreground/30'}`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-300 ease-in-out ${effectiveDeskAudio ? 'translate-x-5' : 'translate-x-0'}`}
-              />
-            </button>
           </div>
         )}
 
         {/* ── 3. Kontrol Bluetooth & Output Device (§2.5.1, §2.5.3, §1.3 Global 01) ── */}
         <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 space-y-2.5 shadow-2xs transition-colors duration-200">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
+          <div className="space-y-0.5">
+            <div className="flex items-start justify-between gap-4">
+              <p className="min-w-0 text-sm font-medium text-foreground flex items-start gap-1.5 leading-snug">
                 {bluetoothToggle ? (
-                  <Bluetooth size={16} className="text-primary shrink-0" aria-hidden="true" />
+                  <Bluetooth size={16} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />
                 ) : (
-                  <BluetoothOff size={16} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                  <BluetoothOff size={16} className="text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
                 )}
                 <span>Bluetooth (Speaker Lokal / Cadangan)</span>
               </p>
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Mengarahkan suara dari <strong className="font-semibold text-foreground">perangkat/browser ini saja</strong> (saat Audio 2 aktif atau saat Uji Suara) ke speaker/headset yang sudah terhubung di pengaturan perangkat. Tidak mengatur speaker Bluetooth Smart TV / Layar Publik, berbeda dari Bluetooth di <strong className="font-semibold text-foreground">Printer Portabel</strong>, dan hanya disimpan lokal di browser ini.
-              </p>
-            </div>
-            <button
-              id="bluetooth-toggle-btn"
-              type="button"
-              role="switch"
-              aria-checked={bluetoothToggle}
-              aria-label={bluetoothToggle ? 'Nonaktifkan kontrol Bluetooth' : 'Aktifkan kontrol Bluetooth'}
-              onClick={() => setBluetoothToggle(!bluetoothToggle)}
-              className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${bluetoothToggle ? 'bg-primary' : 'bg-muted-foreground/30'
-                }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${bluetoothToggle ? 'translate-x-5' : 'translate-x-0'
+              <button
+                id="bluetooth-toggle-btn"
+                type="button"
+                role="switch"
+                aria-checked={bluetoothToggle}
+                aria-label={bluetoothToggle ? 'Nonaktifkan kontrol Bluetooth' : 'Aktifkan kontrol Bluetooth'}
+                onClick={() => setBluetoothToggle(!bluetoothToggle)}
+                className={`relative mt-0.5 inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${bluetoothToggle ? 'bg-primary' : 'bg-muted-foreground/30'
                   }`}
-              />
-            </button>
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${bluetoothToggle ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                />
+              </button>
+            </div>
+            <p className="pl-[22px] text-[11px] text-muted-foreground leading-relaxed">
+              Mengarahkan suara dari <strong className="font-semibold text-foreground">perangkat/browser ini saja</strong> (saat Audio 2 aktif atau saat Uji Suara) ke speaker/headset yang sudah terhubung di pengaturan perangkat. Tidak mengatur speaker Bluetooth Smart TV / Layar Publik, berbeda dari Bluetooth di <strong className="font-semibold text-foreground">Printer Portabel</strong>, dan hanya disimpan lokal di browser ini.
+            </p>
           </div>
 
           {/* Ringkasan output audio aktif lokal saat ini */}

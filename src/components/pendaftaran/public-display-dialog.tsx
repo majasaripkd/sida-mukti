@@ -682,102 +682,125 @@ export function PublicDisplayPanel({
                   Belum ada TV atau proyektor nirkabel yang dipairing saat ini.
                 </div>
               ) : (
-                pairings.map((item) => (
-                  <div
-                    key={item.displayId}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-3.5 hover:bg-muted/10 transition-colors"
-                  >
-                    <div className="space-y-1.5 min-w-0">
-                      {/* Baris 1: Ikon TV, Judul Cakupan Meja, dan Badge Status (Desktop) */}
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Tv size={15} className="text-primary shrink-0" />
-                        <span className="text-xs font-semibold text-foreground leading-snug">
-                          {scopeLabels[item.scope]}
-                        </span>
-                        {/* Badge pada layar desktop/tablet (sm ke atas) */}
-                        <div className="hidden sm:inline-flex shrink-0">
-                          {renderStatusBadge(item.status)}
+                pairings.map((item) => {
+                  const isExpired = item.status === 'EXPIRED';
+                  const deleteLabel = isExpired
+                    ? `Hapus riwayat kedaluwarsa ${scopeLabels[item.scope]}`
+                    : `Hapus sesi pairing ${scopeLabels[item.scope]}`;
+
+                  return (
+                    <div
+                      key={item.displayId}
+                      className={
+                        isExpired
+                          ? 'flex flex-row items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-3.5 hover:bg-muted/10 transition-colors'
+                          : 'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-3.5 hover:bg-muted/10 transition-colors'
+                      }
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        {/* Baris 1: Ikon TV, Judul Cakupan Meja, dan Badge Status (Layar Lega md+) */}
+                        <div className="flex items-start md:items-center gap-2 min-w-0">
+                          <Tv size={15} className="text-primary shrink-0 mt-0.5 md:mt-0" />
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                            <span className="text-xs font-semibold text-foreground leading-snug">
+                              {scopeLabels[item.scope]}
+                            </span>
+                            {/* Badge pada layar lebih lega (md ke atas) agar judul tidak terjepit */}
+                            <div className="hidden md:inline-flex shrink-0">
+                              {renderStatusBadge(item.status)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Baris 2: Badge Status (Mobile & tablet sempit) + Info Waktu Kedaluwarsa */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
+                          {/* Badge khusus tampilan mobile & tablet sempit (< md) agar judul tidak terhimpit */}
+                          <div className="inline-flex md:hidden shrink-0">
+                            {renderStatusBadge(item.status)}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                            <Clock size={11} className="shrink-0 text-muted-foreground/80" />
+                            <span>
+                              {item.expiresAt ? (
+                                <>Berakhir: {formatExpiration(item.expiresAt)}</>
+                              ) : (
+                                'Menunggu aktivasi browser TV'
+                              )}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Baris 2: Badge Status (Mobile) + Info Waktu Kedaluwarsa */}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
-                        {/* Badge khusus tampilan mobile (< sm) agar judul tidak terhimpit */}
-                        <div className="inline-flex sm:hidden shrink-0">
-                          {renderStatusBadge(item.status)}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                          <Clock size={11} className="shrink-0 text-muted-foreground/80" />
-                          <span>
-                            {item.expiresAt ? (
-                              <>Berakhir: {formatExpiration(item.expiresAt)}</>
-                            ) : (
-                              'Menunggu aktivasi browser TV'
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Deretan Tombol Aksi */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 sm:pt-0 sm:self-center sm:shrink-0">
-                      {item.status !== 'EXPIRED' && (
-                        <>
-                          <button
-                            type="button"
-                            id={`copy-url-btn-${item.displayId}`}
-                            disabled={isWorking}
-                            onClick={() => copyPairingUrl(item.displayId)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50"
-                            title="Salin URL layar publik untuk browser TV / proyektor"
-                          >
-                            {copiedDisplayId === item.displayId ? (
-                              <>
-                                <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">Tersalin!</span>
-                              </>
-                            ) : (
-                              <>
-                                {/* Outline icon tautan / link rantai URL */}
-                                <Link size={12} className="shrink-0" />
-                                <span>Salin URL</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isWorking}
-                            onClick={() =>
-                              void changeConnection(
-                                item.displayId,
-                                item.status === 'DISCONNECTED' ? 'connect' : 'disconnect'
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50"
-                            title={item.status === 'DISCONNECTED' ? 'Aktifkan display' : 'Putuskan koneksi'}
-                          >
-                            <Power size={12} className="shrink-0" />
-                            <span>{item.status === 'DISCONNECTED' ? 'Aktifkan' : 'Putuskan'}</span>
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isWorking}
-                        onClick={() =>
-                          item.status === 'EXPIRED'
-                            ? void clearExpiredPairings(item.displayId)
-                            : void cancelPairing(item.displayId)
+                      {/* Deretan Tombol Aksi */}
+                      <div
+                        className={
+                          isExpired
+                            ? 'flex items-center justify-end shrink-0 self-center'
+                            : 'flex flex-wrap items-center gap-2 pt-0.5 sm:pt-0 sm:flex-nowrap sm:self-center shrink-0'
                         }
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 px-2.5 py-1 text-[11px] font-medium text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50"
-                        title={item.status === 'EXPIRED' ? 'Hapus riwayat kedaluwarsa' : 'Hapus sesi pairing'}
                       >
-                        <Trash2 size={12} className="shrink-0" />
-                        <span>Hapus</span>
-                      </button>
+                        {!isExpired && (
+                          <>
+                            <button
+                              type="button"
+                              id={`copy-url-btn-${item.displayId}`}
+                              disabled={isWorking}
+                              onClick={() => copyPairingUrl(item.displayId)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap"
+                              title="Salin URL layar publik untuk browser TV / proyektor"
+                            >
+                              {copiedDisplayId === item.displayId ? (
+                                <>
+                                  <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">Tersalin!</span>
+                                </>
+                              ) : (
+                                <>
+                                  {/* Outline icon tautan / link rantai URL */}
+                                  <Link size={12} className="shrink-0" />
+                                  <span>Salin URL</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isWorking}
+                              onClick={() =>
+                                void changeConnection(
+                                  item.displayId,
+                                  item.status === 'DISCONNECTED' ? 'connect' : 'disconnect'
+                                )
+                              }
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap"
+                              title={item.status === 'DISCONNECTED' ? 'Aktifkan display' : 'Putuskan koneksi'}
+                            >
+                              <Power size={12} className="shrink-0" />
+                              <span>{item.status === 'DISCONNECTED' ? 'Aktifkan' : 'Putuskan'}</span>
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isWorking}
+                          onClick={() =>
+                            isExpired
+                              ? void clearExpiredPairings(item.displayId)
+                              : void cancelPairing(item.displayId)
+                          }
+                          className={
+                            isExpired
+                              ? 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50'
+                              : 'ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50'
+                          }
+                          title={isExpired ? 'Hapus riwayat kedaluwarsa' : 'Hapus sesi pairing'}
+                          aria-label={deleteLabel}
+                        >
+                          <Trash2 size={14} className="shrink-0" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

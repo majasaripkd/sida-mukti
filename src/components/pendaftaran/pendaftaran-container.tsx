@@ -58,7 +58,7 @@ const DOMISILI_FILTER_OPTIONS = [
 ] as const;
 
 const JENIS_KELAMIN_FILTER_OPTIONS = [
-  { value: "", label: "Semua Jenis Kelamin" },
+  { value: "", label: "Semua" },
   { value: "Laki-laki", label: "Laki-laki" },
   { value: "Perempuan", label: "Perempuan" },
 ] as const;
@@ -1258,7 +1258,7 @@ export function PendaftaranContainer({
                 <span className="truncate">
                   {JENIS_KELAMIN_FILTER_OPTIONS.find(
                     (opt) => opt.value === jenisKelaminFilter,
-                  )?.label || "Semua Jenis Kelamin"}
+                  )?.label || "Semua"}
                 </span>
               </div>
               <ChevronDown

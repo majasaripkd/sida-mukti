@@ -477,7 +477,7 @@ export function SidebarLayout({
         id="desktop-sidebar"
         suppressHydrationWarning
         className={`hidden lg:flex flex-col border-r bg-background lg:sticky lg:top-0 lg:h-screen lg:shrink-0 z-20 ${isMounted ? "transition-all duration-300" : ""
-          } ${isCollapsed ? "w-[4.5rem]" : "w-[15rem]"}`}
+          } ${isCollapsed ? "w-[4.5rem]" : "w-[16.5rem]"}`}
       >
         {/* Style & Script sinkron sebelum paint untuk mencegah FOUC (flash expand) saat refresh browser */}
         <style
@@ -539,7 +539,7 @@ export function SidebarLayout({
         <div className="flex h-16 shrink-0 items-center border-b px-3 overflow-hidden">
           <div
             aria-hidden={isCollapsed || undefined}
-            className={`sidebar-text flex items-center min-w-0 flex-1 overflow-hidden transition-all duration-300 ease-in-out ${isCollapsed ? "max-w-0 opacity-0" : "max-w-[11.5rem] opacity-100 pl-1 pr-1"
+            className={`sidebar-text flex items-center min-w-0 flex-1 overflow-hidden transition-all duration-300 ease-in-out ${isCollapsed ? "max-w-0 opacity-0" : "max-w-[13rem] opacity-100 pl-1 pr-1"
               }`}
           >
             {roleLabel ? (
@@ -583,7 +583,7 @@ export function SidebarLayout({
 
         <nav
           aria-label={`Navigasi ${title}`}
-          className={`flex flex-1 flex-col gap-1.5 p-3 ${isCollapsed ? "overflow-visible" : "overflow-y-auto overflow-x-hidden"}`}
+          className={`flex flex-1 flex-col gap-1.5 px-2.5 py-3 ${isCollapsed ? "overflow-visible" : "overflow-y-auto overflow-x-hidden sidebar-scrollbar-thin"}`}
         >
           {items.map((item) => {
             const hasChildren = Boolean(item.children && item.children.length > 0);
@@ -654,7 +654,7 @@ export function SidebarLayout({
                     <span
                       className={`sidebar-text flex-1 min-w-0 text-left whitespace-nowrap overflow-hidden truncate transition-all duration-300 ease-in-out ${isCollapsed
                         ? "max-w-0 opacity-0 ml-0"
-                        : "max-w-[9.5rem] opacity-100 ml-3"
+                        : "max-w-[11rem] opacity-100 ml-3"
                         }`}
                     >
                       {item.label}
@@ -681,7 +681,7 @@ export function SidebarLayout({
                         }`}
                     >
                       <div className="overflow-hidden">
-                        <div className="ml-[1.35rem] border-l border-border/80 pl-2.5 py-0.5 flex flex-col gap-1">
+                        <div className="ml-[1.125rem] border-l border-border/80 pl-2 py-0.5 flex flex-col gap-1">
                           {item.children.map((sub) => {
                             const subActive = isActive(sub.href);
                             const SubIcon = sub.icon;
@@ -690,6 +690,7 @@ export function SidebarLayout({
                               <Link
                                 key={sub.href}
                                 href={sub.href}
+                                title={sub.label}
                                 prefetch={true}
                                 scroll={false}
                                 tabIndex={isGroupOpen ? undefined : -1}
@@ -700,7 +701,7 @@ export function SidebarLayout({
                                   handleNavClick(e, sub.href);
                                 }}
                                 aria-current={subActive ? "page" : undefined}
-                                className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] transition-colors duration-200 ease-in-out ${subActive
+                                className={`flex items-center gap-2 rounded-md px-2 py-2 text-[13px] transition-colors duration-200 ease-in-out ${subActive
                                   ? "bg-primary text-primary-foreground font-medium shadow-xs"
                                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
                                   }`}
@@ -846,7 +847,7 @@ export function SidebarLayout({
                   <span
                     className={`sidebar-text whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${isCollapsed
                       ? "max-w-0 opacity-0 ml-0"
-                      : "max-w-[10rem] opacity-100 ml-3"
+                      : "max-w-[11.5rem] opacity-100 ml-3"
                       }`}
                   >
                     {item.label}

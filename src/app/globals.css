@@ -295,6 +295,36 @@ select.field-error-pulse {
     display: none;
   }
 
+  /* ── Thin scrollbar for desktop sidebar navigation ───────────── */
+  .sidebar-scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .sidebar-scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .sidebar-scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--muted-foreground) / 0.28);
+    border-radius: 9999px;
+  }
+
+  .sidebar-scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.45);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .sidebar-scrollbar-thin {
+      scrollbar-width: thin;
+      scrollbar-color: hsl(var(--muted-foreground) / 0.28) transparent;
+    }
+
+    .sidebar-scrollbar-thin:hover {
+      scrollbar-color: hsl(var(--muted-foreground) / 0.45) transparent;
+    }
+  }
+
   /* ─── §19.1 Landing Page Animation Utilities ──────────────────── */
 
   /* §19.1.1 Staggered Animation */

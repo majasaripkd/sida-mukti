@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { Plus, AlertCircle, CheckCircle2, HeartPulse } from "lucide-react";
+import { Plus, AlertCircle, CheckCircle2, HeartPulse, Stethoscope } from "lucide-react";
 import {
   formatHeaderSyncTimeWib,
   useRegisterHeaderSync,
 } from "@/components/header-sync-provider";
 import { Button } from "@/components/ui/button";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
 import { LayananKesehatanCard } from "./layanan-kesehatan-card";
 import { skeletonStaggerStyle } from "@/components/ui/stagger";
@@ -39,7 +40,14 @@ function notifyLayananPublicSync(detail?: unknown): void {
   }
 }
 
-export function LayananKesehatanTab() {
+export interface LayananKesehatanTabProps {
+  /** Tampilkan MenuHeaderCard terintegrasi dengan tombol aksi (default: true). */
+  showMenuHeader?: boolean;
+}
+
+export function LayananKesehatanTab({
+  showMenuHeader = true,
+}: Readonly<LayananKesehatanTabProps> = {}) {
   const [items, setItems] = useState<layanan_kesehatan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -361,6 +369,27 @@ export function LayananKesehatanTab() {
     }
   };
 
+  const actionControls = (
+    <>
+      {isAtLimit && (
+        <span className="w-full text-left text-xs font-medium text-muted-foreground sm:w-auto sm:text-right">
+          Maksimal {MAX_LAYANAN_KESEHATAN_ITEMS} layanan tercapai
+        </span>
+      )}
+      <Button
+        id="btn-tambah-layanan"
+        type="button"
+        size="sm"
+        onClick={handleAddClick}
+        disabled={isAtLimit}
+        className="h-9 w-full rounded-xl px-4 text-xs font-semibold shadow-xs sm:w-auto"
+      >
+        <Plus className="mr-1.5 h-4 w-4" />
+        Tambah Layanan
+      </Button>
+    </>
+  );
+
   return (
     <section
       aria-label="Panel Layanan Kesehatan"
@@ -369,25 +398,19 @@ export function LayananKesehatanTab() {
       role="tabpanel"
       tabIndex={0}
     >
-      {/* Baris Aksi Tipis Kanan Atas (Tanpa Card Banner Memanjang) */}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {isAtLimit && (
-          <span className="text-xs font-medium text-muted-foreground">
-            Maksimal {MAX_LAYANAN_KESEHATAN_ITEMS} layanan tercapai
-          </span>
-        )}
-        <Button
-          id="btn-tambah-layanan"
-          type="button"
-          size="sm"
-          onClick={handleAddClick}
-          disabled={isAtLimit}
-          className="h-9 rounded-xl px-4 text-xs font-semibold shadow-xs"
-        >
-          <Plus className="mr-1.5 h-4 w-4" />
-          Tambah Layanan
-        </Button>
-      </div>
+      {/* Header Terintegrasi (Mode Submenu) atau Baris Aksi Ringkas (Mode Tab Default) */}
+      {showMenuHeader ? (
+        <MenuHeaderCard
+          icon={Stethoscope}
+          title="Layanan Kesehatan"
+          description="Kelola kartu layanan kesehatan yang tampil di halaman beranda publik."
+          actions={actionControls}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {actionControls}
+        </div>
+      )}
 
       {/* Feedback Hapus Sukses */}
       {feedbackNotice && (

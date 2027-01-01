@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Plus,
   Calendar,
+  CalendarDays,
   AlertCircle,
   FileDown,
   Check,
@@ -12,9 +13,14 @@ import {
   MessageSquare,
   Download,
 } from "lucide-react";
+import {
+  formatHeaderSyncTimeWib,
+  useRegisterHeaderSync,
+} from "@/components/header-sync-provider";
 import { Button } from "@/components/ui/button";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
-import { OperationalCardSkeleton, OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
+import { OperationalCardSkeleton, revealStyle } from "@/components/ui/stagger";
 import { JadwalPosyanduCard } from "./jadwal-posyandu-card";
 import { JadwalPosyanduForm } from "./jadwal-posyandu-form";
 import {
@@ -75,11 +81,22 @@ function sortJadwalList(list: JadwalPosyanduItem[]): JadwalPosyanduItem[] {
  * - §3.10: Ekspor PDF tepat di sebelah Tambah Jadwal, status disabled saat tanpa jadwal aktif, pilihan A4/A5, dropdown aksi.
  * - _Global/03.md §13.2: Grid responsif 4 kolom desktop (>= 1024px), 1 kolom mobile/tablet (< 1024px).
  */
-export function JadwalPosyanduTab() {
+export interface JadwalPosyanduTabProps {
+  /** Tampilkan MenuHeaderCard terintegrasi dengan tombol aksi (default: true). */
+  showMenuHeader?: boolean;
+}
+
+export function JadwalPosyanduTab({
+  showMenuHeader = true,
+}: Readonly<JadwalPosyanduTabProps> = {}) {
   const [jadwalList, setJadwalList] = useState<JadwalPosyanduItem[]>([]);
   const [namaBidan, setNamaBidan] = useState<string>("Bidan Desa Sida Mukti");
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // State Ekspor PDF Modal & Ukuran Kertas
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -102,10 +119,33 @@ export function JadwalPosyanduTab() {
   // Success notification modal state (tambah / edit jadwal)
   const [successModalAction, setSuccessModalAction] = useState<JadwalNotificationAction | null>(null);
 
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
   // Fetch data dari API backend
-  const fetchJadwal = useCallback(async (signal?: AbortSignal) => {
+  const fetchJadwal = useCallback(async (quiet = false, externalSignal?: AbortSignal) => {
+    let localController: AbortController | null = null;
+    if (!externalSignal) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      localController = new AbortController();
+      abortControllerRef.current = localController;
+    }
+    const signal = externalSignal ?? localController?.signal;
+
     try {
-      setIsLoading(true);
+      if (quiet) setIsRefreshing(true);
+      else setIsLoading(true);
       setErrorMessage(null);
       const res = await fetchClient("/api/bidan/layanan/jadwal", {
         cache: "no-store",
@@ -121,20 +161,26 @@ export function JadwalPosyanduTab() {
         error?: string;
         message?: string;
       }>(res);
-      if (json?.success && Array.isArray(json.data)) {
+      if (signal?.aborted) return;
+
+      if (res.ok && json?.success && Array.isArray(json.data)) {
         const sorted = sortJadwalList(json.data);
         setJadwalList(sorted);
         if (json.namaBidan) {
           setNamaBidan(json.namaBidan);
         }
+        setIsOnline(true);
+        setLastSyncTime(formatHeaderSyncTimeWib());
       } else {
+        setIsOnline(false);
         setErrorMessage(
           extractResponseErrorMessage(json, "Gagal memuat jadwal posyandu."),
         );
       }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || signal?.aborted) return;
       console.error("Error fetching jadwal posyandu:", err);
+      setIsOnline(false);
       setErrorMessage(
         getFriendlyErrorMessage(
           err,
@@ -143,17 +189,43 @@ export function JadwalPosyanduTab() {
         ),
       );
     } finally {
+      if (localController && abortControllerRef.current === localController) {
+        abortControllerRef.current = null;
+      }
       if (!signal?.aborted) {
         setIsLoading(false);
+        setIsRefreshing(false);
       }
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchJadwal(controller.signal);
-    return () => controller.abort();
+    void fetchJadwal(false, controller.signal);
+    return () => {
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [fetchJadwal]);
+
+  const handleManualRefresh = useCallback(() => {
+    void fetchJadwal(true);
+  }, [fetchJadwal]);
+
+  useRegisterHeaderSync({
+    buttonId: "btn-refresh-jadwal-posyandu",
+    connectionText: isOnline
+      ? "Tersinkron dengan data jadwal posyandu terbaru."
+      : "Terputus — Periksa koneksi internet Anda.",
+    isLoading: isRefreshing,
+    isOnline,
+    lastSyncTime,
+    refreshLabel: "Segarkan",
+    onRefresh: handleManualRefresh,
+  });
 
   // Trigger sinkronisasi real-time ke landing page publik (§3.6, §5.2)
   const notifyPublicSync = () => {
@@ -373,64 +445,81 @@ export function JadwalPosyanduTab() {
     window.location.href = "whatsapp://send";
   };
 
+  const isExportDisabled = jadwalList.length === 0 || isLoading;
+  const exportDisabledTitle = isLoading
+    ? "Memuat daftar jadwal posyandu..."
+    : jadwalList.length === 0
+      ? "Tambahkan minimal satu jadwal aktif untuk mengekspor PDF."
+      : undefined;
+
+  const actionControls =
+    viewMode === "list" ? (
+      <>
+        <Button
+          id="btn-tambah-jadwal"
+          type="button"
+          variant="default"
+          size="sm"
+          onClick={handleOpenAddForm}
+          className="h-9 flex-1 justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold shadow-xs sm:flex-initial sm:w-auto"
+        >
+          <Plus className="h-4 w-4 shrink-0" />
+          <span>Tambah Jadwal</span>
+        </Button>
+
+        {/* Tombol Ekspor PDF Utama (Aksi Sekunder Outline) */}
+        <div
+          id="ekspor-pdf-jadwal-wrapper"
+          data-testid="pemicu-ekspor-pdf-root"
+          title={exportDisabledTitle}
+          className={cn(
+            "inline-flex flex-1 sm:flex-initial",
+            isExportDisabled && "cursor-not-allowed",
+          )}
+        >
+          <Button
+            id="btn-ekspor-pdf-jadwal"
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isExportDisabled}
+            onClick={() => setIsExportModalOpen(true)}
+            title={exportDisabledTitle}
+            className="h-9 w-full justify-center gap-1.5 rounded-xl border-emerald-200 bg-white px-4 text-xs font-semibold text-emerald-700 shadow-xs transition-all hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 disabled:border-gray-200 disabled:bg-gray-50 disabled:text-gray-500 disabled:opacity-65 sm:w-auto cursor-pointer"
+            data-testid="tombol-ekspor-pdf"
+            aria-haspopup="dialog"
+            aria-expanded={isExportModalOpen}
+          >
+            <FileDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Ekspor PDF</span>
+          </Button>
+        </div>
+      </>
+    ) : undefined;
+
   return (
     <section
       aria-label="Panel Jadwal Posyandu"
-      className="space-y-6"
+      className="space-y-4"
       id="panel-jadwal-posyandu"
       role="tabpanel"
       tabIndex={0}
     >
-      {/* ─── HEADER TAB DENGAN TOMBOL TAMBAH JADWAL & EKSPOR PDF DI KANAN ATAS (§3.3, §3.10) ─── */}
-      <div
-        style={revealStyle(OP_REVEAL_DELAY.banner)}
-        className="op-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl border bg-card p-3.5 sm:px-5 sm:py-3.5 shadow-xs"
-      >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0 shadow-xs">
-            <Calendar className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+      {/* ─── HEADER TERINTEGRASI (MODE SUBMENU) ATAU BARIS AKSI RINGKAS (MODE TAB DEFAULT) (§3.3, §3.10) ─── */}
+      {showMenuHeader ? (
+        <MenuHeaderCard
+          icon={CalendarDays}
+          title="Jadwal Posyandu"
+          description="Atur jadwal kegiatan posyandu tiap RW yang tampil di halaman beranda publik."
+          actions={actionControls}
+        />
+      ) : (
+        actionControls && (
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {actionControls}
           </div>
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm md:text-base font-bold text-foreground leading-tight whitespace-nowrap">
-              Jadwal Posyandu
-            </h2>
-          </div>
-        </div>
-
-        {/* Tombol Tambah Jadwal & Ekspor PDF (§3.3, §3.10) */}
-        {viewMode === "list" && (
-          <div className="flex items-center gap-2 sm:gap-3 self-stretch sm:self-center shrink-0">
-            <Button
-              id="btn-tambah-jadwal"
-              type="button"
-              variant="default"
-              onClick={handleOpenAddForm}
-              className="h-9 sm:h-10 flex-1 sm:flex-initial sm:w-[150px] justify-center gap-1.5 sm:gap-2 shadow-sm font-medium text-xs sm:text-sm whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span>Tambah Jadwal</span>
-            </Button>
-
-            {/* Tombol Ekspor PDF Utama (Kontrol yang Disederhanakan) */}
-            <div id="ekspor-pdf-jadwal-wrapper" data-testid="pemicu-ekspor-pdf-root" className="flex-1 sm:flex-initial inline-flex">
-              <Button
-                id="btn-ekspor-pdf-jadwal"
-                type="button"
-                variant="default"
-                disabled={jadwalList.length === 0 || isLoading}
-                onClick={() => setIsExportModalOpen(true)}
-                className="h-9 sm:h-10 w-full sm:w-[150px] justify-center gap-1.5 sm:gap-2 font-medium shadow-sm transition-all cursor-pointer text-xs sm:text-sm whitespace-nowrap"
-                data-testid="tombol-ekspor-pdf"
-                aria-haspopup="dialog"
-                aria-expanded={isExportModalOpen}
-              >
-                <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Ekspor PDF</span>
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
+        )
+      )}
 
       {/* Pesan Error */}
       {errorMessage && (

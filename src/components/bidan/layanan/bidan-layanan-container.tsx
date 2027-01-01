@@ -66,13 +66,19 @@ export function BidanLayananContainer(
       <div className="min-h-[400px]">
         <div key={activeTab}>
           {/* TAB 1: LAYANAN KESEHATAN */}
-          {activeTab === "layanan-kesehatan" && <LayananKesehatanTab />}
+          {activeTab === "layanan-kesehatan" && (
+            <LayananKesehatanTab showMenuHeader={hideTabBar} />
+          )}
 
           {/* TAB 2: JADWAL POSYANDU */}
-          {activeTab === "jadwal-posyandu" && <JadwalPosyanduTab />}
+          {activeTab === "jadwal-posyandu" && (
+            <JadwalPosyanduTab showMenuHeader={hideTabBar} />
+          )}
 
           {/* TAB 3: DOKUMENTASI (§4) */}
-          {activeTab === "dokumentasi" && <DokumentasiTab />}
+          {activeTab === "dokumentasi" && (
+            <DokumentasiTab showMenuHeader={hideTabBar} />
+          )}
         </div>
       </div>
     </div>

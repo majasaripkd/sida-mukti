@@ -11,6 +11,10 @@ export interface MenuHeaderCardProps {
   description: string;
   /** Kelas CSS tambahan opsional untuk kontainer kartu. */
   className?: string;
+  /** Area tombol/aksi opsional di sisi kanan header (desktop/tablet) atau bawah (mobile). */
+  actions?: React.ReactNode;
+  /** Kelas CSS tambahan opsional untuk kontainer area aksi. */
+  actionsClassName?: string;
   /** Jeda animasi op-reveal (ms). Default: 0. */
   delayMs?: number;
 }
@@ -24,26 +28,64 @@ export function MenuHeaderCard({
   title,
   description,
   className,
+  actions,
+  actionsClassName,
   delayMs = 0,
 }: Readonly<MenuHeaderCardProps>) {
+  const hasActions = Boolean(actions);
+
+  if (!hasActions) {
+    return (
+      <div
+        style={revealStyle(delayMs)}
+        className={cn(
+          "op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm",
+          className,
+        )}
+      >
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
+          <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
+            {title}
+          </h2>
+          <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
+            {description}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       style={revealStyle(delayMs)}
       className={cn(
-        "op-reveal flex items-center gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm",
+        "op-reveal flex flex-col gap-3 rounded-2xl border border-gray-100/90 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:gap-4",
         className,
       )}
     >
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
-        <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-green-100 bg-green-50 text-green-700">
+          <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
+            {title}
+          </h2>
+          <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
+            {description}
+          </p>
+        </div>
       </div>
-      <div className="min-w-0">
-        <h2 className="text-sm sm:text-base font-bold text-gray-900 leading-tight">
-          {title}
-        </h2>
-        <p className="mt-0.5 text-[11px] sm:text-xs text-gray-500 leading-snug">
-          {description}
-        </p>
+      <div
+        className={cn(
+          "flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end",
+          actionsClassName,
+        )}
+      >
+        {actions}
       </div>
     </div>
   );

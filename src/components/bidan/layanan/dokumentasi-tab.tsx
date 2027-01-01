@@ -9,6 +9,7 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
+  Images,
   Image as ImageIcon,
 } from "lucide-react";
 import {
@@ -17,6 +18,7 @@ import {
 } from "@/components/header-sync-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { MenuHeaderCard } from "@/components/ui/menu-header-card";
 import { ActionDeleteModal } from "@/components/ui/action-delete-modal";
 import { OperationalCardSkeleton, revealStyle } from "@/components/ui/stagger";
 import { DokumentasiCard } from "./dokumentasi-card";
@@ -51,11 +53,18 @@ function notifyDokumentasiPublicSync(detail?: unknown): void {
 
 /**
  * DokumentasiTab — Manajemen Dinamis Foto Dokumentasi Beranda.
- * - Tanpa card banner memanjang di atas grid.
+ * - Mendukung mode kartu header terintegrasi (`showMenuHeader`, default: true).
  * - Mendukung Tambah Foto baru (slot_urutan otomatis MAX + 1), Update Foto, dan Hapus Foto dengan konfirmasi.
  * - Tidak memakai fallback DEFAULT_SLOTS saat DB mengembalikan 0 data.
  */
-export function DokumentasiTab() {
+export interface DokumentasiTabProps {
+  /** Tampilkan MenuHeaderCard terintegrasi dengan tombol aksi (default: true). */
+  showMenuHeader?: boolean;
+}
+
+export function DokumentasiTab({
+  showMenuHeader = true,
+}: Readonly<DokumentasiTabProps> = {}) {
   const [items, setItems] = useState<dokumentasi_beranda[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -533,6 +542,27 @@ export function DokumentasiTab() {
     </div>
   );
 
+  const actionControls = (
+    <>
+      {isAtLimit && (
+        <span className="w-full text-left text-xs font-medium text-muted-foreground sm:w-auto sm:text-right">
+          Maksimal {MAX_DOKUMENTASI_ITEMS} foto tercapai
+        </span>
+      )}
+      <Button
+        id="btn-tambah-foto"
+        type="button"
+        size="sm"
+        onClick={handleOpenAddPhoto}
+        disabled={isAtLimit || isAddingPhoto}
+        className="h-9 w-full rounded-xl px-4 text-xs font-semibold shadow-xs sm:w-auto"
+      >
+        <Plus className="mr-1.5 h-4 w-4" />
+        Tambah Foto
+      </Button>
+    </>
+  );
+
   return (
     <section
       aria-label="Panel Dokumentasi"
@@ -541,25 +571,19 @@ export function DokumentasiTab() {
       role="tabpanel"
       tabIndex={0}
     >
-      {/* Baris Aksi Tipis Kanan Atas (Tanpa Card Banner Memanjang) */}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {isAtLimit && (
-          <span className="text-xs font-medium text-muted-foreground">
-            Maksimal {MAX_DOKUMENTASI_ITEMS} foto tercapai
-          </span>
-        )}
-        <Button
-          id="btn-tambah-foto"
-          type="button"
-          size="sm"
-          onClick={handleOpenAddPhoto}
-          disabled={isAtLimit || isAddingPhoto}
-          className="h-9 rounded-xl px-4 text-xs font-semibold shadow-xs"
-        >
-          <Plus className="mr-1.5 h-4 w-4" />
-          Tambah Foto
-        </Button>
-      </div>
+      {/* Header Terintegrasi (Mode Submenu) atau Baris Aksi Ringkas (Mode Tab Default) */}
+      {showMenuHeader ? (
+        <MenuHeaderCard
+          icon={Images}
+          title="Dokumentasi"
+          description="Kelola galeri foto dan dokumentasi kegiatan yang tampil di halaman beranda publik."
+          actions={actionControls}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {actionControls}
+        </div>
+      )}
 
       {/* Feedback Hapus Sukses */}
       {feedbackNotice && (
@@ -650,29 +674,6 @@ export function DokumentasiTab() {
           ))}
 
           {isAddingPhoto && renderAddPhotoCard()}
-
-          {!isAddingPhoto && !isAtLimit && items.length > 0 && (
-            <button
-              type="button"
-              id="btn-card-tambah-foto"
-              onClick={handleOpenAddPhoto}
-              className={cn(
-                "group flex min-h-[290px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-200 bg-white/60 p-6 text-center",
-                "transition-all duration-300 ease-in-out",
-                "hover:border-emerald-500 hover:bg-emerald-50/40 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1",
-              )}
-            >
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 transition-transform duration-300 group-hover:scale-105 group-hover:bg-primary group-hover:text-white">
-                <Plus className="h-6 w-6" />
-              </div>
-              <span className="text-sm font-bold text-gray-800 group-hover:text-emerald-700">
-                Tambah Foto
-              </span>
-              <span className="text-xs text-muted-foreground">
-                .jpg / .png • Maks 1 MB
-              </span>
-            </button>
-          )}
         </div>
       )}
 

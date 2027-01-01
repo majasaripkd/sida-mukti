@@ -493,6 +493,7 @@ export function LaporanContainer({
   const downloadStartTimeRef = useRef<number>(0);
   const isFirstYearsFetchRef = useRef<boolean>(Boolean(initialYears && initialYears.length > 0));
   const lastYearsKategoriRef = useRef<string>(SASARAN_LAPORAN_OPTIONS[0]!.kategori);
+  const lastRekapBulanRef = useRef<string>("all");
 
   const isMonthlyMode = jenisFile === "Tabel_Rekapitulasi" && bulan !== "all";
   const isK3 = selectedSasaran.kategori === "K3";
@@ -783,17 +784,22 @@ export function LaporanContainer({
 
   // ── Handlers ──
   const handleSelectJenis = (nextJenis: JenisLaporan) => {
+    if (nextJenis === jenisFile) return;
     setJenisFile(nextJenis);
     setDownloadError(null);
     setSnapshotSuccessMessage(null);
     if (nextJenis === "Data_Register") {
+      lastRekapBulanRef.current = bulan;
       setBulan("all");
       setRegisterSearchQuery("");
       setRegisterVisibleCount(REGISTER_PREVIEW_PAGE_SIZE);
+    } else {
+      setBulan(lastRekapBulanRef.current);
     }
   };
 
   const handleSelectSasaran = (opt: SasaranLaporanOption) => {
+    if (opt.id === selectedSasaran.id) return;
     setSelectedSasaran(opt);
     setDownloadError(null);
     setSnapshotSuccessMessage(null);
@@ -832,6 +838,7 @@ export function LaporanContainer({
 
   const handleBulanChange = (nextBulan: string) => {
     setBulan(nextBulan);
+    lastRekapBulanRef.current = nextBulan;
     setDownloadError(null);
     setSnapshotSuccessMessage(null);
   };
@@ -1341,6 +1348,11 @@ export function LaporanContainer({
 
   const isDownloadBlockedBySnapshot =
     isMonthlyMode && isSnapshotAvailable === false;
+  const isSelectionLocked = isDownloading || isCreatingSnapshot;
+  const isBulanDisabled = jenisFile === "Data_Register";
+  const displayedBulanLabel = isBulanDisabled
+    ? "Otomatis 12 Bulan (Jan–Des)"
+    : selectedBulanLabel;
 
   // ── Render Cell Bulan pada Data Register ──
   const renderRegisterMonthCell = (
@@ -1376,141 +1388,9 @@ export function LaporanContainer({
           description="Pratinjau tabel rekapitulasi, data register 12 bulan, dan unduh laporan resmi Posyandu dalam format Excel."
         />
 
-        {/* ── 1. Pemilih Jenis Laporan ── */}
+        {/* ── 1. Panel Gabungan Filter, Pilihan Laporan & Ekspor Excel ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.tabs)}
-          className="op-reveal grid grid-cols-1 sm:grid-cols-2 gap-3"
-          role="tablist"
-          aria-label="Pilih jenis laporan"
-        >
-          <button
-            type="button"
-            id="btn-jenis-tabel-rekapitulasi"
-            role="tab"
-            aria-selected={jenisFile === "Tabel_Rekapitulasi"}
-            onClick={() => handleSelectJenis("Tabel_Rekapitulasi")}
-            className={cn(
-              "flex items-center justify-between rounded-2xl border-2 p-4 text-left transition-all duration-200 cursor-pointer",
-              jenisFile === "Tabel_Rekapitulasi"
-                ? "border-green-600 bg-green-50/70 ring-2 ring-green-500/15 shadow-sm"
-                : "border-gray-200 bg-white hover:border-green-300 hover:bg-green-50/30",
-            )}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={cn(
-                  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors",
-                  jenisFile === "Tabel_Rekapitulasi"
-                    ? "bg-green-600 text-white"
-                    : "bg-gray-100 text-gray-600",
-                )}
-              >
-                <FileSpreadsheet className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <span className="block text-sm font-semibold text-gray-900">
-                  Tabel Rekapitulasi
-                </span>
-                <span className="block text-xs text-gray-500 mt-0.5 truncate">
-                  Ringkasan indikator bulanan atau tahunan (Jan–Des)
-                </span>
-              </div>
-            </div>
-            {jenisFile === "Tabel_Rekapitulasi" && (
-              <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 ml-2" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            id="btn-jenis-data-register"
-            role="tab"
-            aria-selected={jenisFile === "Data_Register"}
-            onClick={() => handleSelectJenis("Data_Register")}
-            className={cn(
-              "flex items-center justify-between rounded-2xl border-2 p-4 text-left transition-all duration-200 cursor-pointer",
-              jenisFile === "Data_Register"
-                ? "border-green-600 bg-green-50/70 ring-2 ring-green-500/15 shadow-sm"
-                : "border-gray-200 bg-white hover:border-green-300 hover:bg-green-50/30",
-            )}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={cn(
-                  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors",
-                  jenisFile === "Data_Register"
-                    ? "bg-green-600 text-white"
-                    : "bg-gray-100 text-gray-600",
-                )}
-              >
-                <FileText className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <span className="block text-sm font-semibold text-gray-900">
-                  Data Register
-                </span>
-                <span className="block text-xs text-gray-500 mt-0.5 truncate">
-                  Daftar kunjungan per individu otomatis 12 bulan (Jan–Des)
-                </span>
-              </div>
-            </div>
-            {jenisFile === "Data_Register" && (
-              <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 ml-2" />
-            )}
-          </button>
-        </div>
-
-        {/* ── 2. Pemilih Grup Sasaran (4 Kartu Responsif, Tanpa Slider) ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
-          className="op-reveal grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
-          role="radiogroup"
-          aria-label="Pilih grup sasaran laporan"
-        >
-          {sasaranLaporanOptions.map((opt) => {
-            const isSelected = selectedSasaran.id === opt.id;
-            const IconComponent = opt.icon;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                id={`btn-laporan-sasaran-${opt.slug.replace(/\s+/g, "-")}`}
-                role="radio"
-                aria-checked={isSelected}
-                onClick={() => handleSelectSasaran(opt)}
-                className={cn(
-                  "w-full flex items-center justify-between gap-2 rounded-2xl border-2 px-3.5 py-3 min-h-[60px] text-left transition-all duration-200 cursor-pointer",
-                  isSelected
-                    ? "border-green-600 bg-green-50/70 ring-2 ring-green-500/15 shadow-sm"
-                    : "border-gray-200 bg-white hover:border-green-300 hover:bg-green-50/30",
-                )}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors",
-                      isSelected
-                        ? "bg-green-600 text-white"
-                        : "bg-gray-100 text-gray-600",
-                    )}
-                  >
-                    <IconComponent className="h-4 w-4" />
-                  </div>
-                  <span className="text-xs font-semibold text-gray-900 leading-snug">
-                    {opt.label}
-                  </span>
-                </div>
-                {isSelected && (
-                  <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ── 3. Panel Filter, Ringkasan Nama File & Tombol Unduh Excel ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal flex flex-col space-y-4 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm"
         >
           {/* Baris Atas: Ringkasan Nama File + Tombol Unduh Excel */}
@@ -1531,29 +1411,6 @@ export function LaporanContainer({
               >
                 {previewFilename}
               </p>
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
-                  {jenisFile === "Tabel_Rekapitulasi"
-                    ? "Tabel Rekapitulasi"
-                    : "Data Register"}
-                </span>
-                <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
-                  {selectedSasaran.label}
-                </span>
-                <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
-                  {selectedRwLabel}
-                </span>
-                {rt && (
-                  <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
-                    {selectedRtLabel}
-                  </span>
-                )}
-                <span className="inline-flex items-center rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-gray-700 border border-gray-200">
-                  {jenisFile === "Tabel_Rekapitulasi" && bulan !== "all"
-                    ? `${NAMA_BULAN_MAP[bulan]} ${tahun}`
-                    : `Semua Bulan ${tahun}`}
-                </span>
-              </div>
             </div>
 
             <div className="flex items-center shrink-0">
@@ -1597,34 +1454,125 @@ export function LaporanContainer({
             </div>
           </div>
 
-          {/* Baris Bawah: Filter Resmi (4 Kolom untuk Tabel Rekapitulasi, 3 Kolom untuk Data Register) */}
-          <div
-            className={cn(
-              "grid gap-2.5 pt-2 border-t border-gray-100",
-              jenisFile === "Tabel_Rekapitulasi"
-                ? "grid-cols-2 lg:grid-cols-4"
-                : "grid-cols-1 sm:grid-cols-3",
-            )}
-          >
+          {/* Baris Tengah: Pemilih Jenis Laporan & Grup Sasaran */}
+          <div className="flex flex-col space-y-3 pt-3 border-t border-gray-100">
+            {/* Kelompok Jenis Laporan */}
+            <div className="flex flex-col space-y-1.5">
+              <span className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug">
+                <FileSpreadsheet className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Jenis Laporan</span>
+              </span>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                role="tablist"
+                aria-label="Pilih jenis laporan"
+              >
+                <button
+                  type="button"
+                  id="btn-jenis-tabel-rekapitulasi"
+                  role="tab"
+                  aria-selected={jenisFile === "Tabel_Rekapitulasi"}
+                  disabled={isSelectionLocked}
+                  onClick={() => handleSelectJenis("Tabel_Rekapitulasi")}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1.5 min-h-9 w-full rounded-lg border px-3 py-2 text-xs font-medium text-center whitespace-normal break-words leading-snug transition-colors cursor-pointer",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1",
+                    "disabled:pointer-events-none disabled:opacity-60 disabled:cursor-not-allowed",
+                    jenisFile === "Tabel_Rekapitulasi"
+                      ? "border-primary bg-primary/10 text-green-800 shadow-sm"
+                      : "border-input bg-background text-foreground hover:bg-muted",
+                  )}
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                  <span>Tabel Rekapitulasi</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-jenis-data-register"
+                  role="tab"
+                  aria-selected={jenisFile === "Data_Register"}
+                  disabled={isSelectionLocked}
+                  onClick={() => handleSelectJenis("Data_Register")}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1.5 min-h-9 w-full rounded-lg border px-3 py-2 text-xs font-medium text-center whitespace-normal break-words leading-snug transition-colors cursor-pointer",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1",
+                    "disabled:pointer-events-none disabled:opacity-60 disabled:cursor-not-allowed",
+                    jenisFile === "Data_Register"
+                      ? "border-primary bg-primary/10 text-green-800 shadow-sm"
+                      : "border-input bg-background text-foreground hover:bg-muted",
+                  )}
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span>Data Register</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Kelompok Grup Sasaran */}
+            <div className="flex flex-col space-y-1.5">
+              <span className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug">
+                <Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Grup Sasaran</span>
+              </span>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2"
+                role="radiogroup"
+                aria-label="Pilih grup sasaran laporan"
+              >
+                {sasaranLaporanOptions.map((opt) => {
+                  const isSelected = selectedSasaran.id === opt.id;
+                  const IconComponent = opt.icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`btn-laporan-sasaran-${opt.slug.replace(/\s+/g, "-")}`}
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isSelectionLocked}
+                      onClick={() => handleSelectSasaran(opt)}
+                      className={cn(
+                        "inline-flex items-center justify-center gap-1.5 min-h-9 w-full rounded-lg border px-3 py-2 text-xs font-medium text-center whitespace-normal break-words leading-snug transition-colors cursor-pointer",
+                        "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1",
+                        "disabled:pointer-events-none disabled:opacity-60 disabled:cursor-not-allowed",
+                        isSelected
+                          ? "border-primary bg-primary/10 text-green-800 shadow-sm"
+                          : "border-input bg-background text-foreground hover:bg-muted",
+                      )}
+                    >
+                      <IconComponent className="h-3.5 w-3.5 shrink-0" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Baris Bawah: Filter Resmi (Tetap 4 Kolom di Desktop agar Tidak Bergeser) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100">
             {/* 1. Wilayah RW */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label
                 htmlFor="laporan-dropdown-rw"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug"
               >
                 <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                 <span>Wilayah RW</span>
               </label>
-              <div className="group relative w-full min-w-0">
+              <div className="group relative w-full min-w-0 flex-1 flex">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "flex items-center justify-center min-h-9 w-full rounded-lg border border-gray-200 bg-white px-7 py-2 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
                     "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
                     rw !== "SEMUA" &&
                       "border-green-200 bg-green-50/20 text-green-800 font-medium",
                   )}
                 >
-                  <span className="truncate">{selectedRwLabel}</span>
+                  <span className="whitespace-normal break-words leading-snug text-center">
+                    {selectedRwLabel}
+                  </span>
                 </div>
                 <ChevronDown
                   className={cn(
@@ -1660,21 +1608,23 @@ export function LaporanContainer({
             <div className="flex flex-col space-y-1 min-w-0">
               <label
                 htmlFor="laporan-dropdown-rt"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug"
               >
                 <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                 <span>Wilayah RT</span>
               </label>
-              <div className="group relative w-full min-w-0">
+              <div className="group relative w-full min-w-0 flex-1 flex">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "flex items-center justify-center min-h-9 w-full rounded-lg border border-gray-200 bg-white px-7 py-2 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
                     "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
                     rt !== "" &&
                       "border-green-200 bg-green-50/20 text-green-800 font-medium",
                   )}
                 >
-                  <span className="truncate">{selectedRtLabel}</span>
+                  <span className="whitespace-normal break-words leading-snug text-center">
+                    {selectedRtLabel}
+                  </span>
                 </div>
                 <ChevronDown
                   className={cn(
@@ -1706,11 +1656,11 @@ export function LaporanContainer({
               </div>
             </div>
 
-            {/* 2. Tahun Pelaporan */}
+            {/* 3. Tahun Pelaporan */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label
                 htmlFor="laporan-dropdown-tahun"
-                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug"
               >
                 <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                 <span>Tahun Pelaporan</span>
@@ -1718,14 +1668,16 @@ export function LaporanContainer({
                   <Loader2 className="h-3 w-3 animate-spin text-green-600 shrink-0" />
                 )}
               </label>
-              <div className="group relative w-full min-w-0">
+              <div className="group relative w-full min-w-0 flex-1 flex">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    "flex items-center justify-center min-h-9 w-full rounded-lg border border-gray-200 bg-white px-7 py-2 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
                     "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
                   )}
                 >
-                  <span className="truncate">{tahun}</span>
+                  <span className="whitespace-normal break-words leading-snug text-center">
+                    {tahun}
+                  </span>
                 </div>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 text-gray-400 z-10" />
                 <select
@@ -1752,57 +1704,68 @@ export function LaporanContainer({
               </div>
             </div>
 
-            {/* 3. Bulan Pelaporan (hanya untuk Tabel Rekapitulasi) */}
-            {jenisFile === "Tabel_Rekapitulasi" && (
-              <div className="flex flex-col space-y-1 min-w-0">
-                <label
-                  htmlFor="laporan-dropdown-bulan"
-                  className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
+            {/* 4. Bulan Pelaporan (Nonaktif otomatis 12 bulan pada mode Data Register) */}
+            <div className="flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="laporan-dropdown-bulan"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full whitespace-normal break-words leading-snug"
+              >
+                <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                <span>Bulan Pelaporan</span>
+              </label>
+              <div className="group relative w-full min-w-0 flex-1 flex">
+                <div
+                  className={cn(
+                    "flex items-center justify-center min-h-9 w-full rounded-lg border py-2 text-xs font-roboto font-medium text-center pointer-events-none transition-all duration-200 ease-in-out",
+                    isBulanDisabled
+                      ? "border-gray-200 bg-gray-100/80 px-3 text-gray-500"
+                      : cn(
+                          "border-gray-200 bg-white px-7 text-gray-800 group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
+                          bulan !== "all" &&
+                            "border-green-200 bg-green-50/20 text-green-800 font-medium",
+                        ),
+                  )}
                 >
-                  <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                  <span>Bulan Pelaporan</span>
-                </label>
-                <div className="group relative w-full min-w-0">
-                  <div
-                    className={cn(
-                      "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-roboto font-medium text-gray-800 text-center pointer-events-none transition-all duration-200 ease-in-out",
-                      "group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20",
-                      bulan !== "all" &&
-                        "border-green-200 bg-green-50/20 text-green-800 font-medium",
-                    )}
-                  >
-                    <span className="truncate">{selectedBulanLabel}</span>
-                  </div>
+                  <span className="whitespace-normal break-words leading-snug text-center">
+                    {displayedBulanLabel}
+                  </span>
+                </div>
+                {!isBulanDisabled && (
                   <ChevronDown
                     className={cn(
                       "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 shrink-0 z-10",
                       bulan !== "all" ? "text-green-700" : "text-gray-400",
                     )}
                   />
-                  <select
-                    id="laporan-dropdown-bulan"
-                    value={bulan}
-                    aria-label="Filter bulan pelaporan"
-                    onChange={(e) => handleBulanChange(e.target.value)}
-                    style={{
-                      fontFamily: "var(--font-roboto), Roboto, sans-serif",
-                      fontSize: "12px",
-                    }}
-                    className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-                  >
-                    {BULAN_LAPORAN_OPTIONS.map((opt) => (
-                      <option
-                        key={opt.value}
-                        value={opt.value}
-                        className="text-center font-roboto text-xs"
-                      >
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                )}
+                <select
+                  id="laporan-dropdown-bulan"
+                  value={isBulanDisabled ? "all" : bulan}
+                  disabled={isBulanDisabled}
+                  aria-label={
+                    isBulanDisabled
+                      ? "Bulan pelaporan otomatis 12 bulan untuk Data Register"
+                      : "Filter bulan pelaporan"
+                  }
+                  onChange={(e) => handleBulanChange(e.target.value)}
+                  style={{
+                    fontFamily: "var(--font-roboto), Roboto, sans-serif",
+                    fontSize: "12px",
+                  }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {BULAN_LAPORAN_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-center font-roboto text-xs"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
+            </div>
           </div>
 
           {/* ── Catatan Error Unduhan ── */}
@@ -1896,10 +1859,10 @@ export function LaporanContainer({
           )}
         </div>
 
-        {/* ── 4. Kartu KPI Ringkasan (Adaptif K2 vs K3) ── */}
+        {/* ── 2. Kartu KPI Ringkasan (Adaptif K2 vs K3) ── */}
         <section
           aria-label="Ringkasan KPI Laporan"
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
+          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
           className="op-reveal space-y-2.5"
         >
           {isLoadingPreview ? (
@@ -2050,10 +2013,10 @@ export function LaporanContainer({
           )}
         </section>
 
-        {/* ── 5. Tabel Pratinjau (Tabel Rekapitulasi & Data Register) ── */}
+        {/* ── 3. Tabel Pratinjau (Tabel Rekapitulasi & Data Register) ── */}
         <section
           aria-label="Tabel pratinjau laporan"
-          style={revealStyle(OP_REVEAL_DELAY.content)}
+          style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal"
         >
           {isLoadingPreview ? (

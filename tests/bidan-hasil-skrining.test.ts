@@ -237,15 +237,57 @@ test("Submenu Hasil Skrining: sorting, ekspor massal & individu, header standar,
     assert.ok(container.includes("Jenis Form Skrining"));
     assert.ok(!container.includes("Kunjungan Rutin / Bulanan"), "Badge Kunjungan Rutin / Bulanan wajib dihapus");
     assert.ok(!container.includes("Form Tahunan (1× per Tahun Kalender)"), "Badge Form Tahunan wajib dihapus");
-    assert.ok(container.includes("Ekspor Form Ini Untuk Semua Warga"), "Nama tombol ekspor massal wajib diperbarui");
     assert.ok(!container.includes("1 Baris = 1 Kunjungan"), "Badge 1 Baris = 1 Kunjungan wajib dihapus");
-    assert.ok(container.includes("lg:grid-cols-4"), "Pilihan 8 form & filter memakai grid proporsional");
+
+    // Tombol ekspor massal wajib berada di dalam MenuHeaderCard.actions dengan label responsif & aria-label/title lengkap
+    const headerStartIdx = container.indexOf("<MenuHeaderCard");
+    const headerEndIdx = container.indexOf("\n        />", headerStartIdx);
+    assert.ok(headerStartIdx !== -1 && headerEndIdx > headerStartIdx, "MenuHeaderCard wajib ditemukan");
+    const headerBlock = container.slice(headerStartIdx, headerEndIdx + 11);
+    assert.ok(headerBlock.includes("actions={"), "Tombol ekspor massal wajib ditempatkan pada prop actions MenuHeaderCard");
+    assert.ok(headerBlock.includes('id="btn-ekspor-excel-hasil-skrining"'), "ID tombol ekspor massal wajib dipertahankan");
+    assert.ok(headerBlock.includes("Ekspor Form Ini Untuk Semua Warga"), "Nama tombol ekspor massal lengkap wajib ada pada MenuHeaderCard");
+    assert.ok(headerBlock.includes('aria-label="Ekspor Form Ini Untuk Semua Warga"'), "aria-label lengkap tombol ekspor massal wajib tersedia");
+    assert.ok(headerBlock.includes('title="Ekspor Form Ini Untuk Semua Warga"'), "title lengkap tombol ekspor massal wajib tersedia");
+    assert.ok(headerBlock.includes("Ekspor Excel"), "Label ringkas Ekspor Excel wajib tersedia untuk layar mobile/tablet");
+    assert.ok(headerBlock.includes("xl:hidden") && headerBlock.includes("hidden xl:inline"), "Label tombol ekspor massal wajib adaptif pada breakpoint xl");
+
+    // Dropdown Jenis Form Skrining (pengganti 8 tab pill)
+    assert.ok(!container.includes("tab-form-"), "8 tombol tab pill lama tab-form-* wajib diganti menjadi dropdown");
+    const formSectionStartIdx = container.indexOf('htmlFor="hs-filter-jenis-form"');
+    const formSelectStartIdx = container.indexOf('id="hs-filter-jenis-form"');
+    const formSelectEndIdx = container.indexOf("</select>", formSelectStartIdx);
+    assert.ok(
+      formSectionStartIdx !== -1 && formSelectStartIdx > formSectionStartIdx && formSelectEndIdx > formSelectStartIdx,
+      "Dropdown Jenis Form Skrining wajib ditemukan",
+    );
+    const formTriggerBlock = container.slice(formSectionStartIdx, formSelectStartIdx);
+    assert.ok(formTriggerBlock.includes("1×/thn"), "Trigger tertutup Jenis Form wajib menampilkan penanda 1×/thn untuk form tahunan");
+    assert.ok(formTriggerBlock.includes("{isAnnual && ("), "Penanda 1×/thn pada trigger tertutup hanya muncul pada form tahunan");
+    assert.ok(formTriggerBlock.includes("{activeFormCount}"), "Trigger tertutup Jenis Form wajib menampilkan pil jumlah angka");
+    const formSelectBlock = container.slice(formSelectStartIdx, formSelectEndIdx + 9);
+    assert.ok(formSelectBlock.includes('<optgroup label="Kluster 2"'), "Dropdown Jenis Form wajib memuat optgroup Kluster 2");
+    assert.ok(formSelectBlock.includes('<optgroup label="Kluster 3"'), "Dropdown Jenis Form wajib memuat optgroup Kluster 3");
+    assert.ok(formSelectBlock.includes("formCounts[f.canonical]"), "Opsi dropdown Jenis Form wajib menampilkan jumlah kunjungan formCounts");
+    assert.ok(formSelectBlock.includes("1×/thn"), "Opsi dropdown Jenis Form wajib menandai form tahunan 1×/thn");
+    assert.ok(formSelectBlock.includes("onChange={(e) => handleSelectForm(e.target.value)}"), "Dropdown Jenis Form wajib memanggil handleSelectForm");
+    assert.ok(!formSelectBlock.includes("filter-select-options"), "Dropdown Jenis Form tidak boleh memakai filter-select-options agar optgroup tetap rata kiri");
+
+    // Grid filter responsif (xl:grid-cols-4 agar tidak terpotong di 1024px) & bentang penuh Urutkan/Sasaran di mobile/tablet
+    assert.ok(container.includes("grid grid-cols-2 xl:grid-cols-4 gap-3"), "Baris filter 4 kolom wajib memakai breakpoint xl:grid-cols-4");
+    assert.ok(container.includes('showSasaranFilter ? "xl:grid-cols-4" : "xl:grid-cols-3"'), "Baris filter kedua wajib bebas celah kosong untuk 7 maupun 8 filter");
+    const sasaranMarkerIdx = container.indexOf("{/* Sasaran Individu");
+    const urutkanMarkerIdx = container.indexOf("{/* Urutkan */}");
+    assert.ok(sasaranMarkerIdx !== -1 && urutkanMarkerIdx > sasaranMarkerIdx, "Blok filter Sasaran & Urutkan wajib ditemukan");
+    const sasaranBlock = container.slice(sasaranMarkerIdx, urutkanMarkerIdx);
+    const urutkanBlock = container.slice(urutkanMarkerIdx, urutkanMarkerIdx + 400);
+    assert.ok(sasaranBlock.includes("col-span-2 xl:col-span-1"), "Filter Sasaran wajib membentang penuh di mobile/tablet dan 1 kolom di xl");
+    assert.ok(urutkanBlock.includes("col-span-2 xl:col-span-1"), "Filter Urutkan wajib membentang penuh di mobile/tablet dan 1 kolom di xl");
     assert.ok(container.includes("flex flex-col items-center justify-center text-center"), "4 KPI card wajib rata tengah");
     assert.ok(!container.includes("md:max-w-lg"), "Search bar wajib melebar penuh hingga sisi kanan");
-    assert.ok(container.includes("border-primary bg-primary text-primary-foreground"), "Tab form aktif wajib memakai warna tema utama primary");
     assert.ok(container.includes("border-primary bg-primary/5"), "Pilihan cakupan periode aktif modal wajib memakai border-primary");
     assert.ok(container.includes("bg-primary/10 text-primary"), "Ikon hijau modal ekspor wajib selaras dengan primary");
-    assert.ok(!container.includes("bg-green-600"), "Tab form aktif tidak boleh lagi memakai bg-green-600");
+    assert.ok(!container.includes("bg-green-600"), "Aksen aktif tidak boleh lagi memakai bg-green-600");
     assert.ok(!container.includes("border-green-600"), "Aksen aktif tidak boleh lagi memakai border-green-600");
     assert.ok(container.includes("useMemo(\n    () => (detailTarget ? toWargaWithDerived(detailTarget.warga) : null),"), "Objek warga modal detail wajib dimemoisasi");
     assert.ok(container.includes("useMemo(\n    () => (editTarget ? toWargaWithDerived(editTarget.warga) : null),"), "Objek warga modal edit wajib dimemoisasi");

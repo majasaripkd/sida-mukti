@@ -627,6 +627,9 @@ export function HasilSkriningContainer({
     TINDAK_LANJUT_OPTIONS.find((o) => o.value === statusFilter)?.label ?? "Semua Hasil";
   const selectedSortLabel = SORT_OPTIONS.find((o) => o.value === sort)?.label ?? "Kunjungan Terbaru";
 
+  const activeFormLabel = activeMeta?.label ?? activeForm;
+  const activeFormCount = formCounts[activeForm] ?? 0;
+
   const k2Forms = HASIL_SKRINING_FORMS.filter((f) => f.kategori === "K2");
   const k3Forms = HASIL_SKRINING_FORMS.filter((f) => f.kategori === "K3");
 
@@ -656,133 +659,103 @@ export function HasilSkriningContainer({
   return (
     <MenuPage title={title}>
       <div className="flex flex-col space-y-5 pb-8">
-        {/* ── Header Judul & Keterangan Ringkas ── */}
+        {/* ── Header Judul, Keterangan Ringkas & Tombol Ekspor Massal ── */}
         <MenuHeaderCard
           icon={ClipboardList}
           title="Hasil Skrining"
           description="Pratinjau tabel hasil skrining per form, perbarui data, dan ekspor berkas Excel."
-        />
-
-        {/* ── 1. Pemilih Utama: 8 Jenis Form Skrining ── */}
-        <div
-          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
-          className="op-reveal rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-gray-700">
-              Jenis Form Skrining
-            </span>
-
+          actions={
             <Button
               type="button"
               id="btn-ekspor-excel-hasil-skrining"
               variant="default"
+              size="sm"
               onClick={handleOpenExportModal}
-              className="h-9 rounded-lg px-3.5 text-xs font-semibold flex items-center gap-1.5 shadow-sm whitespace-nowrap"
+              aria-label="Ekspor Form Ini Untuk Semua Warga"
+              title="Ekspor Form Ini Untuk Semua Warga"
+              className="h-9 w-full sm:w-auto rounded-lg px-3.5 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap"
             >
-              <FileSpreadsheet className="h-4 w-4 stroke-[2]" />
-              <span>Ekspor Form Ini Untuk Semua Warga</span>
+              <FileSpreadsheet className="h-4 w-4 stroke-[2] shrink-0" aria-hidden="true" />
+              <span className="xl:hidden">Ekspor Excel</span>
+              <span className="hidden xl:inline">Ekspor Form Ini Untuk Semua Warga</span>
             </Button>
-          </div>
+          }
+        />
 
-          <div className="space-y-2.5 pt-1">
-            {/* Baris Kluster 2 */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 sm:w-[72px] shrink-0">
-                Kluster 2
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
-                {k2Forms.map((f) => {
-                  const isActive = activeForm === f.canonical;
-                  const count = formCounts[f.canonical] ?? 0;
-                  return (
-                    <button
-                      key={f.canonical}
-                      type="button"
-                      id={`tab-form-${f.fileSlug.toLowerCase()}`}
-                      onClick={() => handleSelectForm(f.canonical)}
-                      className={cn(
-                        "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
-                        isActive
-                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-primary/40 hover:bg-primary/5",
-                      )}
-                    >
-                      <span className="truncate">{f.label}</span>
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                          isActive
-                            ? "bg-white/95 text-green-800"
-                            : "bg-white border border-gray-200 text-gray-600",
-                        )}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Baris Kluster 3 */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-gray-100">
-              <span className="text-xs font-semibold text-gray-500 sm:w-[72px] shrink-0">
-                Kluster 3
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-0">
-                {k3Forms.map((f) => {
-                  const isActive = activeForm === f.canonical;
-                  const count = formCounts[f.canonical] ?? 0;
-                  return (
-                    <button
-                      key={f.canonical}
-                      type="button"
-                      id={`tab-form-${f.fileSlug.toLowerCase()}`}
-                      onClick={() => handleSelectForm(f.canonical)}
-                      className={cn(
-                        "w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap",
-                        isActive
-                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                          : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-primary/40 hover:bg-primary/5",
-                      )}
-                    >
-                      <span className="truncate">{f.label}</span>
-                      <span className="shrink-0 inline-flex items-center gap-1.5">
-                        {f.frekuensi === "tahunan" && (
-                          <span
-                            className={cn(
-                              "text-[10px] font-semibold",
-                              isActive ? "text-primary-foreground/95" : "text-amber-700",
-                            )}
-                          >
-                            1×/thn
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                            isActive
-                              ? "bg-white/95 text-green-800"
-                              : "bg-white border border-gray-200 text-gray-600",
-                          )}
-                        >
-                          {count}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ── 2. Panel Pencarian & Filter ── */}
+        {/* ── 1. Panel Jenis Form Skrining, Pencarian & Filter ── */}
         <div
-          style={revealStyle(OP_REVEAL_DELAY.controls)}
+          style={revealStyle(OP_REVEAL_DELAY.statsBase)}
           className="op-reveal flex flex-col space-y-3 rounded-2xl bg-white p-4 border border-gray-100/90 shadow-sm"
         >
+          {/* Pemilih Utama: Dropdown 8 Jenis Form Skrining */}
+          <div className="flex flex-col space-y-1.5 w-full min-w-0">
+            <label
+              htmlFor="hs-filter-jenis-form"
+              className="flex items-center gap-1.5 text-xs font-semibold text-gray-700"
+            >
+              <ClipboardList className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>Jenis Form Skrining</span>
+            </label>
+            <div className="group relative w-full min-w-0">
+              <div className="pointer-events-none flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/[0.04] pl-3 pr-9 text-left text-xs font-semibold text-gray-900 transition-all duration-200 ease-in-out group-hover:border-primary/60 group-focus-within:border-primary group-focus-within:ring-2 group-focus-within:ring-primary/20">
+                <span className="min-w-0 whitespace-nowrap">{activeFormLabel}</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5">
+                  {isAnnual && (
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 whitespace-nowrap">
+                      1×/thn
+                    </span>
+                  )}
+                  <span className="rounded-full border border-primary/25 bg-white px-2 py-0.5 text-[10px] font-bold text-green-800 tabular-nums whitespace-nowrap">
+                    {activeFormCount}
+                  </span>
+                </span>
+              </div>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-primary transition-colors"
+                aria-hidden="true"
+              />
+              <select
+                id="hs-filter-jenis-form"
+                value={activeForm}
+                onChange={(e) => handleSelectForm(e.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer rounded-xl text-left text-xs opacity-0 focus:outline-none"
+              >
+                <optgroup label="Kluster 2" className="text-left font-semibold text-gray-500">
+                  {k2Forms.map((f) => {
+                    const count = formCounts[f.canonical] ?? 0;
+                    return (
+                      <option
+                        key={f.canonical}
+                        value={f.canonical}
+                        className="text-left text-gray-900"
+                      >
+                        {f.frekuensi === "tahunan"
+                          ? `${f.label} • 1×/thn (${count})`
+                          : `${f.label} (${count})`}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+                <optgroup label="Kluster 3" className="text-left font-semibold text-gray-500">
+                  {k3Forms.map((f) => {
+                    const count = formCounts[f.canonical] ?? 0;
+                    return (
+                      <option
+                        key={f.canonical}
+                        value={f.canonical}
+                        className="text-left text-gray-900"
+                      >
+                        {f.frekuensi === "tahunan"
+                          ? `${f.label} • 1×/thn (${count})`
+                          : `${f.label} (${count})`}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              </select>
+            </div>
+          </div>
+
           <div className="w-full min-w-0">
             <SearchInput
               id="hasil-skrining-search-input"
@@ -792,14 +765,7 @@ export function HasilSkriningContainer({
             />
           </div>
 
-          <div
-            className={cn(
-              "grid gap-3 pt-2 border-t border-gray-100",
-              showSasaranFilter
-                ? "grid-cols-2 lg:grid-cols-4"
-                : "grid-cols-2 lg:grid-cols-4",
-            )}
-          >
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 pt-3 border-t border-gray-100">
             {/* Bulan Kunjungan */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label htmlFor="hs-filter-bulan" className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5">
@@ -809,13 +775,13 @@ export function HasilSkriningContainer({
               <div className="group relative w-full min-w-0">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none",
                     bulan !== "ALL" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedBulanLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-bulan"
                   value={bulan}
@@ -838,10 +804,10 @@ export function HasilSkriningContainer({
                 <span>Tahun</span>
               </label>
               <div className="group relative w-full min-w-0">
-                <div className="flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none">
+                <div className="flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none">
                   <span className="truncate">{selectedTahunLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-tahun"
                   value={tahun}
@@ -867,13 +833,13 @@ export function HasilSkriningContainer({
               <div className="group relative w-full min-w-0">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none",
                     rw && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedRwLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-rw"
                   value={rw}
@@ -898,13 +864,13 @@ export function HasilSkriningContainer({
               <div className="group relative w-full min-w-0">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none",
                     rt && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedRtLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-rt"
                   value={rt}
@@ -923,13 +889,10 @@ export function HasilSkriningContainer({
 
           <div
             className={cn(
-              "grid gap-3",
-              showSasaranFilter
-                ? "grid-cols-2 lg:grid-cols-4"
-                : "grid-cols-1 sm:grid-cols-3",
+              "grid grid-cols-2 gap-3",
+              showSasaranFilter ? "xl:grid-cols-4" : "xl:grid-cols-3",
             )}
           >
-
             {/* Domisili */}
             <div className="flex flex-col space-y-1 min-w-0">
               <label htmlFor="hs-filter-domisili" className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5">
@@ -939,13 +902,13 @@ export function HasilSkriningContainer({
               <div className="group relative w-full min-w-0">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none",
                     domisili !== "Semua Domisili" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedDomisiliLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-domisili"
                   value={domisili}
@@ -970,13 +933,13 @@ export function HasilSkriningContainer({
               <div className="group relative w-full min-w-0">
                 <div
                   className={cn(
-                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white px-7 text-xs font-medium text-gray-800 pointer-events-none",
+                    "flex items-center justify-center h-9 w-full rounded-lg border border-gray-200 bg-white pl-2.5 pr-6 sm:px-7 text-xs font-medium text-gray-800 pointer-events-none",
                     statusFilter !== "ALL" && "border-primary/40 bg-primary/5 text-green-800",
                   )}
                 >
                   <span className="truncate">{selectedStatusLabel}</span>
                 </div>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
+                <ChevronDown className="pointer-events-none absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 z-10" />
                 <select
                   id="hs-filter-status"
                   value={statusFilter}
@@ -994,7 +957,7 @@ export function HasilSkriningContainer({
 
             {/* Sasaran Individu (Kontekstual untuk form gabungan) */}
             {showSasaranFilter && activeMeta && (
-              <div className="flex flex-col space-y-1 min-w-0">
+              <div className="col-span-2 xl:col-span-1 flex flex-col space-y-1 min-w-0">
                 <label htmlFor="hs-filter-sasaran" className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5">
                   <Users className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                   <span>Sasaran</span>
@@ -1027,7 +990,7 @@ export function HasilSkriningContainer({
             )}
 
             {/* Urutkan */}
-            <div className="flex flex-col space-y-1 min-w-0">
+            <div className="col-span-2 xl:col-span-1 flex flex-col space-y-1 min-w-0">
               <label htmlFor="hs-filter-sort" className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5">
                 <ArrowUpDown className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                 <span>Urutkan</span>
@@ -1071,7 +1034,7 @@ export function HasilSkriningContainer({
           )}
         </div>
 
-        {/* ── 3. Ringkasan KPI Mini (rata tengah horizontal & vertikal) ── */}
+        {/* ── 2. Ringkasan KPI Mini (rata tengah horizontal & vertikal) ── */}
         <div
           style={revealStyle(OP_REVEAL_DELAY.controls)}
           className="op-reveal grid grid-cols-2 lg:grid-cols-4 gap-3"
@@ -1132,7 +1095,7 @@ export function HasilSkriningContainer({
           )}
         </div>
 
-        {/* ── 4. Tabel Pratinjau Horizontal ── */}
+        {/* ── 3. Tabel Pratinjau Horizontal ── */}
         <HasilSkriningTable
           kategoriForm={activeForm}
           items={items}

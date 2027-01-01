@@ -1,13 +1,15 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { UserX } from 'lucide-react';
+import { FileDown, UserX } from 'lucide-react';
 import type { BidanDashboardSnapshot } from '@/server/bidan-dashboard';
 import { fetchClient, isAbortError, safeAbortController } from '@/lib/fetch-client';
 import { MenuPage } from '@/components/menu-page';
 import { MenuHeaderCard } from '@/components/ui/menu-header-card';
+import { Button } from '@/components/ui/button';
 import { useRegisterHeaderSync } from '@/components/header-sync-provider';
 import { BidanUnscreenedCitizens } from '@/components/bidan/dashboard/bidan-unscreened-citizens';
+import { cn } from '@/lib/utils';
 import {
   POLLING_INTERVAL_MS,
   BACKGROUND_POLLING_INTERVAL_MS,
@@ -34,6 +36,7 @@ export function WargaBelumSkriningContainer({
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
 
   const lastVersionRef = useRef<number>(Number(initialSnapshot.version) || 0);
   const retryCountRef = useRef<number>(0);
@@ -207,19 +210,68 @@ export function WargaBelumSkriningContainer({
     onRefresh: handleManualSync,
   });
 
+  const totalBelumSkrining = snapshot.daftarWargaBelumSkrining.length;
+  const formattedTotalBelumSkrining = totalBelumSkrining.toLocaleString('id-ID');
+  const isExportDisabled = totalBelumSkrining === 0;
+
+  const totalBadge = (
+    <span
+      data-testid="badge-total-warga-belum-skrining"
+      className="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 tabular-nums whitespace-nowrap"
+    >
+      {formattedTotalBelumSkrining} warga
+    </span>
+  );
+
+  const exportAction = (
+    <div
+      id="ekspor-pdf-wrapper"
+      data-testid="pemicu-ekspor-pdf-root"
+      title={
+        isExportDisabled
+          ? 'Tidak ada warga belum skrining untuk diekspor'
+          : undefined
+      }
+      className="w-full sm:w-auto shrink-0"
+    >
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        disabled={isExportDisabled}
+        onClick={() => setIsExportModalOpen(true)}
+        className={cn(
+          'flex items-center justify-center gap-2 font-medium shadow-sm transition-all h-9 w-full sm:w-auto rounded-lg px-3.5 text-xs sm:text-xs whitespace-nowrap',
+          isExportDisabled ? 'cursor-not-allowed' : 'cursor-pointer',
+        )}
+        data-testid="tombol-ekspor-pdf"
+        aria-haspopup="dialog"
+        aria-expanded={isExportModalOpen}
+      >
+        <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>Ekspor PDF</span>
+      </Button>
+    </div>
+  );
+
   return (
     <MenuPage title="Warga Belum Skrining">
       <div className="space-y-5 pb-8">
         <MenuHeaderCard
           icon={UserX}
           title="Warga Belum Skrining"
+          titleBadge={totalBadge}
           description="Pantau daftar warga yang belum memiliki riwayat skrining dalam 1 tahun terakhir."
+          actions={exportAction}
         />
         <BidanUnscreenedCitizens
           daftarWarga={snapshot.daftarWargaBelumSkrining}
           daftarRw={snapshot.daftarRw}
           wilayahOptions={snapshot.wilayahOptions}
           namaBidan={snapshot.namaBidan}
+          isExportModalOpen={isExportModalOpen}
+          onExportModalOpenChange={setIsExportModalOpen}
+          hideExportButton
         />
       </div>
     </MenuPage>

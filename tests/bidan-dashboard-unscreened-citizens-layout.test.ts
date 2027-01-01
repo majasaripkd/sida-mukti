@@ -28,131 +28,146 @@ test("Bidan Dashboard - Verifikasi Tata Letak Header & Kontrol Warga Belum Melak
     })
   );
 
-  await t.test("1. Indikator angka/badge berada di sebelah kiri sebelum teks judul", () => {
-    // Cari elemen <h2> header kartu
-    const h2Start = markup.indexOf("<h2");
-    const h2End = markup.indexOf("</h2>");
-    assert.ok(h2Start !== -1 && h2End !== -1, "Elemen <h2> harus ditemukan dalam markup");
-    const h2Content = markup.substring(h2Start, h2End);
-
-    const badgeMarkup = "rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground shrink-0";
-    const judulText = "Daftar Warga Belum Melakukan Skrining";
-
-    const badgeIndex = h2Content.indexOf(badgeMarkup);
-    const judulIndex = h2Content.indexOf(judulText);
-
-    assert.ok(badgeIndex !== -1, "Badge indikator angka harus ditemukan dalam <h2>");
-    assert.ok(judulIndex !== -1, "Teks judul harus ditemukan dalam <h2>");
+  await t.test("1. Kartu kontrol tidak menduplikasi judul/subteks namun mempertahankan aria-label aksesibilitas", () => {
     assert.ok(
-      badgeIndex < judulIndex,
-      "Badge angka wajib berada di posisi sebelah kiri SEBELUM teks judul dokumen di dalam <h2>"
+      markup.includes('aria-label="Daftar Warga Belum Melakukan Skrining"'),
+      "Pembungkus <section> wajib mempertahankan aria-label aksesibilitas"
+    );
+    assert.ok(
+      !markup.includes("<h2"),
+      "Kartu kontrol tidak boleh lagi merender heading <h2> duplikat"
+    );
+    assert.ok(
+      !markup.includes("Warga tanpa riwayat skrining selesai dalam 1 tahun terakhir"),
+      "Kartu kontrol tidak boleh lagi merender subteks duplikat"
     );
   });
 
-  await t.test("2. Teks judul dan subteks memiliki proteksi no-wrap pada desktop dan kontainer shrink-0", () => {
-    // 1. Teks judul tidak turun ke bawah / no wrap
+  await t.test("2. Indikator jumlah memakai format ribuan Indonesia dengan tabular-nums dan tombol kondisional tersembunyi di awal", () => {
     assert.ok(
-      markup.includes("sm:whitespace-nowrap"),
-      "Teks judul dan subteks wajib memiliki proteksi sm:whitespace-nowrap agar tidak turun ke bawah di desktop"
+      markup.includes('data-testid="indikator-jumlah-warga"'),
+      "Indikator jumlah warga harus tersedia di baris pertama kartu kontrol"
+    );
+    assert.ok(
+      markup.includes("tabular-nums"),
+      "Indikator jumlah warga wajib memakai tabular-nums agar lebar angka stabil"
+    );
+    assert.ok(
+      markup.includes("1 warga"),
+      "Indikator jumlah warga awal wajib menampilkan jumlah terformat diikuti kata 'warga'"
+    );
+    assert.ok(
+      !markup.includes('id="search-warga-clear-btn"'),
+      "Tombol hapus cepat pencarian (×) hanya boleh muncul saat ada kata kunci"
+    );
+    assert.ok(
+      !markup.includes('id="btn-reset-filter-warga-belum-skrining"'),
+      "Tombol Reset filter hanya boleh muncul saat ada filter atau pencarian aktif"
     );
 
-    // 2. Kontainer header memiliki shrink-0 agar tidak terkompresi oleh kontrol filter
-    assert.ok(
-      markup.includes("shrink-0 space-y-0.5"),
-      "Kontainer sisi kiri header wajib memiliki shrink-0 space-y-0.5 agar tetap stabil dan tidak terkompresi"
+    const mockRibuan = Array.from({ length: 1205 }, (_, i) => ({
+      ...mockDaftarWarga[0]!,
+      id: i + 1,
+      nik: String(3303025203540000 + i),
+      nama: `Warga ${i + 1}`,
+    }));
+    const markupRibuan = renderToStaticMarkup(
+      React.createElement(BidanUnscreenedCitizens, {
+        daftarWarga: mockRibuan,
+        daftarRw: ["RW 01", "RW 02"],
+        namaBidan: "Bidan Desa",
+      })
     );
-
-    // 3. Subteks ter-render dengan teks deskripsi lengkap
     assert.ok(
-      markup.includes("Warga tanpa riwayat skrining selesai dalam 1 tahun terakhir"),
-      "Subteks deskripsi wajib ter-render lengkap"
+      markupRibuan.includes("1.205 warga"),
+      "Indikator jumlah harus memformat ribuan Indonesia (contoh: 1.205 warga)"
     );
   });
 
-  await t.test("3. Seluruh 5 kontrol (1 search, 3 dropdown, 1 tombol) memiliki tinggi seragam h-9", () => {
-    // 1. Search bar input memiliki h-9
-    assert.ok(
-      markup.includes("id=\"search-warga-input\""),
-      "Input pencarian harus ditemukan"
-    );
+  await t.test("3. Seluruh kontrol baris atas dan filter memiliki tinggi seragam serta label dropdown tanpa truncate", () => {
+    assert.ok(markup.includes('id="search-warga-input"'), "Input pencarian harus ditemukan");
+    assert.ok(markup.includes('id="filter-domisili-select"'), "Filter domisili harus ditemukan");
+    assert.ok(markup.includes('id="filter-rw-select"'), "Filter RW harus ditemukan");
+    assert.ok(markup.includes('id="filter-rt-select"'), "Filter RT harus ditemukan");
+    assert.ok(markup.includes('id="sort-warga-select"'), "Filter Urutkan harus ditemukan");
+    assert.ok(markup.includes('data-testid="tombol-ekspor-pdf"'), "Tombol aksi ekspor PDF mandiri harus ditemukan");
 
-    // 2. Filter Domisili memiliki h-9
-    assert.ok(
-      markup.includes("id=\"filter-domisili-select\""),
-      "Filter domisili harus ditemukan"
-    );
+    const gridStart = markup.indexOf('id="warga-card-grid"');
+    const controlsMarkup = gridStart !== -1 ? markup.slice(0, gridStart) : markup;
 
-    // 3. Filter RW memiliki h-9
+    const occurrencesOfH9 = (controlsMarkup.match(/h-9/g) || []).length;
     assert.ok(
-      markup.includes("id=\"filter-rw-select\""),
-      "Filter RW harus ditemukan"
+      occurrencesOfH9 >= 7,
+      `Seluruh elemen kontrol (baris atas + 4 dropdown min-h-9) harus konsisten setinggi h-9 (ditemukan: ${occurrencesOfH9})`
     );
-
-    // 4. Urutan Nama memiliki h-9
     assert.ok(
-      markup.includes("id=\"sort-warga-select\""),
-      "Urutan nama harus ditemukan"
-    );
-
-    // 5. Tombol aksi Ekspor PDF memiliki h-9
-    assert.ok(
-      markup.includes("data-testid=\"tombol-ekspor-pdf\""),
-      "Tombol aksi ekspor PDF harus ditemukan"
-    );
-
-    // Pastikan seluruh elemen kontrol menggunakan tinggi h-9
-    const occurrencesOfH9 = (markup.match(/h-9/g) || []).length;
-    assert.ok(
-      occurrencesOfH9 >= 5,
-      `Harus terdapat minimal 5 elemen dengan tinggi h-9 (ditemukan: ${occurrencesOfH9})`
+      !controlsMarkup.includes("truncate"),
+      "Label opsi dropdown dan tombol kontrol tidak boleh memakai class truncate agar teks tidak terpotong menjadi '...'"
     );
   });
 
-  await t.test("4. Tata letak kontrol filter tersusun rapi menjadi 2 baris penuh pada desktop/tablet", () => {
+  await t.test("4. Baris 2 filter tersusun grid 4 kolom simetris (Domisili -> RW -> RT -> Urutkan) dan adaptif di mobile", () => {
     assert.ok(
-      markup.includes("sm:grid-cols-4"),
-      "Baris 1 kontrol harus menggunakan grid 4 kolom (Search span 2 + Urutkan + Ekspor PDF)"
-    );
-    assert.ok(
-      markup.includes("sm:grid-cols-3"),
-      "Baris 2 kontrol harus menggunakan grid 3 kolom penuh (Domisili + Wilayah RW + Wilayah RT)"
-    );
-  });
-
-  await t.test("5. Tata letak grid: Baris atas (Search, Urutkan, Ekspor PDF) dan Baris bawah (Domisili, Wilayah RW, Wilayah RT)", () => {
-    const searchIdx = markup.indexOf('id="search-warga-input"');
-    const sortIdx = markup.indexOf('id="sort-warga-select"');
-    const eksporIdx = markup.indexOf('data-testid="tombol-ekspor-pdf"');
-    const domisiliIdx = markup.indexOf('id="filter-domisili-select"');
-    const rwIdx = markup.indexOf('id="filter-rw-select"');
-    const rtIdx = markup.indexOf('id="filter-rt-select"');
-
-    assert.ok(searchIdx < sortIdx, "Search bar harus berada sebelum Filter Urutkan");
-    assert.ok(sortIdx < eksporIdx, "Filter Urutkan harus berada sebelum Tombol Ekspor PDF");
-    assert.ok(eksporIdx < domisiliIdx, "Baris 1 (Ekspor PDF) harus mendahului Baris 2 (Domisili)");
-    assert.ok(domisiliIdx < rwIdx, "Filter Domisili harus berada sebelum Filter RW");
-    assert.ok(rwIdx < rtIdx, "Filter Wilayah RW harus tepat di sebelah kiri Filter Wilayah RT");
-
-    // Verifikasi icon di dalam outline filter
-    assert.ok(
-      markup.includes("absolute left-2.5 top-1/2 -translate-y-1/2"),
-      "Outline icon harus digabungkan di dalam input filter"
-    );
-    assert.ok(
-      markup.includes("grid grid-cols-2 sm:grid-cols-4 gap-2.5"),
-      "Baris 1 kontrol harus menggunakan grid responsif 2 kolom mobile / 4 kolom desktop"
-    );
-    assert.ok(
-      markup.includes("grid grid-cols-2 sm:grid-cols-3 gap-2.5"),
-      "Baris 2 kontrol harus menggunakan grid responsif 2 kolom mobile / 3 kolom desktop tanpa ruang kosong"
+      markup.includes("grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100"),
+      "Baris 2 kontrol wajib menggunakan grid 2 kolom mobile / 4 kolom tablet-desktop"
     );
     assert.ok(
       markup.includes("col-span-2 sm:col-span-1"),
-      "Filter Domisili harus penuh 2 kolom pada mobile agar tidak meninggalkan celah ganjil"
+      "Filter label panjang (Domisili & Urutkan) wajib melebar 2 kolom di layar sempit agar teks utuh"
+    );
+
+    const searchIdx = markup.indexOf('id="search-warga-input"');
+    const countIdx = markup.indexOf('data-testid="indikator-jumlah-warga"');
+    const domisiliIdx = markup.indexOf('id="filter-domisili-select"');
+    const rwIdx = markup.indexOf('id="filter-rw-select"');
+    const rtIdx = markup.indexOf('id="filter-rt-select"');
+    const sortIdx = markup.indexOf('id="sort-warga-select"');
+
+    assert.ok(searchIdx < countIdx, "Search bar harus berada sebelum indikator jumlah warga");
+    assert.ok(countIdx < domisiliIdx, "Baris 1 harus mendahului Baris 2 (Domisili)");
+    assert.ok(domisiliIdx < rwIdx, "Filter Domisili harus berada sebelum Filter Wilayah RW");
+    assert.ok(rwIdx < rtIdx, "Filter Wilayah RW harus berada sebelum Filter Wilayah RT");
+    assert.ok(rtIdx < sortIdx, "Filter Wilayah RT harus berada sebelum Filter Urutkan");
+  });
+
+  await t.test("5. Mendukung kontrol ekspor eksternal (hideExportButton) dan menyembunyikan kontrol saat zero-state", () => {
+    const controlledMarkup = renderToStaticMarkup(
+      React.createElement(BidanUnscreenedCitizens, {
+        daftarWarga: mockDaftarWarga,
+        daftarRw: ["RW 01", "RW 02"],
+        namaBidan: "Bidan Desa",
+        isExportModalOpen: false,
+        onExportModalOpenChange: () => {},
+        hideExportButton: true,
+      })
     );
     assert.ok(
-      markup.includes("xl:min-w-[500px]"),
-      "Kontainer kontrol kanan harus memiliki lebar minimum proporsional pada layar xl"
+      !controlledMarkup.includes('data-testid="tombol-ekspor-pdf"'),
+      "Tombol Ekspor PDF bawaan wajib disembunyikan saat hideExportButton bernilai true"
+    );
+    assert.ok(
+      !controlledMarkup.includes('data-testid="pemicu-ekspor-pdf-root"'),
+      "Wrapper tombol Ekspor PDF bawaan wajib disembunyikan saat hideExportButton bernilai true"
+    );
+
+    const zeroStateMarkup = renderToStaticMarkup(
+      React.createElement(BidanUnscreenedCitizens, {
+        daftarWarga: [],
+        daftarRw: ["RW 01", "RW 02"],
+        namaBidan: "Bidan Desa",
+      })
+    );
+    assert.ok(
+      zeroStateMarkup.includes("Semua warga telah melakukan skrining"),
+      "Zero-state harus langsung menampilkan pesan seluruh warga sudah skrining"
+    );
+    assert.ok(
+      !zeroStateMarkup.includes('id="search-warga-input"'),
+      "Kartu kontrol pencarian dan filter wajib disembunyikan saat daftarWarga kosong"
+    );
+    assert.ok(
+      !zeroStateMarkup.includes('data-testid="indikator-jumlah-warga"'),
+      "Indikator jumlah wajib ikut disembunyikan saat seluruh warga sudah skrining"
     );
   });
 });

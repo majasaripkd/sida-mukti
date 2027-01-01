@@ -55,9 +55,9 @@ test("Bidan Unscreened Citizens - Penamaan File Ekspor PDF WhatsApp & Unduh", as
       })
     );
 
-    // Verifikasi bahwa komponen berhasil dirender
-    assert.ok(markup.includes("Daftar Warga Belum Melakukan Skrining"));
-    assert.ok(markup.includes("data-testid=\"pemicu-ekspor-pdf-root\""));
+    // Verifikasi bahwa komponen berhasil dirender dengan aria-label aksesibilitas dan pemicu ekspor
+    assert.ok(markup.includes('aria-label="Daftar Warga Belum Melakukan Skrining"'));
+    assert.ok(markup.includes('data-testid="pemicu-ekspor-pdf-root"'));
   });
 
   await t.test("4. Distribusi WhatsApp Fallback mempertahankan nama file 'Daftar_Warga_Belum_Melakukan_Skrining_Semua_RW_{tahun}.pdf'", async () => {

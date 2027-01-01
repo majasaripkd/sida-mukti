@@ -15,7 +15,9 @@ import {
   Lock,
   Home,
   MapPin,
-  ChevronDown
+  ChevronDown,
+  RotateCcw,
+  X
 } from 'lucide-react';
 import type { WargaBelumSkriningItem } from '@/server/bidan-dashboard';
 import { useWilayahOptions } from '@/hooks/use-wilayah-options';
@@ -52,6 +54,12 @@ interface BidanUnscreenedCitizensProps {
   daftarRw: string[];
   wilayahOptions?: WilayahOptionsPayload | null;
   namaBidan?: string;
+  /** Kontrol state eksternal opsional untuk modal ekspor PDF (mis. dipicu dari MenuHeaderCard). */
+  isExportModalOpen?: boolean;
+  /** Callback saat status buka/tutup modal ekspor PDF berubah. */
+  onExportModalOpenChange?: (open: boolean) => void;
+  /** Sembunyikan tombol Ekspor PDF bawaan jika pemicu sudah dirender di header halaman. */
+  hideExportButton?: boolean;
 }
 
 type SortOption = 'A-Z' | 'Z-A' | 'Baru-Lama' | 'Lama-Baru';
@@ -71,7 +79,10 @@ export function BidanUnscreenedCitizens({
   daftarWarga,
   daftarRw,
   wilayahOptions: initialWilayahOptions,
-  namaBidan
+  namaBidan,
+  isExportModalOpen: controlledExportModalOpen,
+  onExportModalOpenChange,
+  hideExportButton = false
 }: Readonly<BidanUnscreenedCitizensProps>) {
   const { wilayah: fetchedWilayahOptions } = useWilayahOptions({
     initialData: initialWilayahOptions ?? undefined,
@@ -86,8 +97,21 @@ export function BidanUnscreenedCitizens({
   const [selectedRt, setSelectedRt] = useState<string>('');
   const [selectedSort, setSelectedSort] = useState<SortOption>('A-Z');
 
-  // State untuk Modal Ekspor PDF Baru
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  // State untuk Modal Ekspor PDF Baru (mendukung mode terkontrol & mandiri)
+  const [internalExportModalOpen, setInternalExportModalOpen] = useState(false);
+  const isControlledExportModal = typeof controlledExportModalOpen === 'boolean';
+  const isExportModalOpen = isControlledExportModal
+    ? controlledExportModalOpen
+    : internalExportModalOpen;
+  const setExportModalOpen = useCallback(
+    (open: boolean) => {
+      if (!isControlledExportModal) {
+        setInternalExportModalOpen(open);
+      }
+      onExportModalOpenChange?.(open);
+    },
+    [isControlledExportModal, onExportModalOpenChange]
+  );
   const [selectedModalDomisili, setSelectedModalDomisili] = useState<string | null>(null);
   const [selectedModalRw, setSelectedModalRw] = useState<string | null>(null);
   const [selectedModalUkuran, setSelectedModalUkuran] = useState<UkuranKertasPdf | null>(null);
@@ -269,11 +293,33 @@ export function BidanUnscreenedCitizens({
 
   // Tutup modal dan reset seluruh pilihan (Langkah 4 - Tombol Kembali)
   const handleCloseModal = () => {
-    setIsExportModalOpen(false);
+    setExportModalOpen(false);
     setSelectedModalDomisili(null);
     setSelectedModalRw(null);
     setSelectedModalUkuran(null);
   };
+
+  // Status filter/pencarian aktif & aksi reset
+  const hasActiveSearch = searchTerm.trim().length > 0;
+  const hasActiveFilter =
+    selectedDomisili !== 'Semua Domisili' ||
+    selectedRw !== 'SEMUA' ||
+    selectedRt !== '';
+  const isFilteredOrSearched = debouncedSearch.length > 0 || hasActiveFilter;
+  const showResetFilter = hasActiveSearch || isFilteredOrSearched;
+  const formattedTotalCount = daftarWarga.length.toLocaleString('id-ID');
+  const formattedFilteredCount = filteredAndSortedWarga.length.toLocaleString('id-ID');
+  const countLabel = isFilteredOrSearched
+    ? `${formattedFilteredCount} dari ${formattedTotalCount} warga`
+    : `${formattedTotalCount} warga`;
+
+  const handleResetFilters = useCallback(() => {
+    setSearchTerm('');
+    setDebouncedSearch('');
+    setSelectedDomisili('Semua Domisili');
+    setSelectedRw('SEMUA');
+    setSelectedRt('');
+  }, []);
 
   // Status ketersediaan tombol aksi ekspor (Wajib pilih Domisili, RW dan ukuran kertas secara berurutan)
   const isExportEnabled = Boolean(selectedModalDomisili && selectedModalRw && selectedModalUkuran);
@@ -408,35 +454,19 @@ export function BidanUnscreenedCitizens({
 
   return (
     <section aria-label="Daftar Warga Belum Melakukan Skrining" className="space-y-4">
-      {/* ─── FITUR KONTROL DI ATAS CARD VIEW (§11 & §17.4) ─── */}
-      <div
-        style={revealStyle(210)}
-        className="op-reveal flex flex-col xl:flex-row xl:items-start justify-between gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs lg:flex-nowrap"
-      >
-        {/* Sisi Kiri: Badge Indikator Jumlah Warga, Judul Dokumen, dan Subteks */}
-        <div className="shrink-0 space-y-0.5">
-          <h2 className="text-sm xl:text-base font-bold text-foreground flex items-center gap-2.5">
-            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground shrink-0">
-              {filteredAndSortedWarga.length}
-            </span>
-            <span className="whitespace-normal sm:whitespace-nowrap">
-              Daftar Warga Belum Melakukan Skrining
-            </span>
-          </h2>
-          <p className="text-xs text-muted-foreground whitespace-normal sm:whitespace-nowrap">
-            Warga tanpa riwayat skrining selesai dalam 1 tahun terakhir
-          </p>
-        </div>
-
-        {/* Sisi Kanan: Kontrol Terpadu (Baris 1: Search + Urutkan + Ekspor PDF | Baris 2: Domisili + Wilayah RW + Wilayah RT) */}
-        <div className="flex flex-col gap-2.5 w-full xl:w-auto xl:min-w-[500px] shrink-0">
-          {/* Baris 1: Search (span 2) + Urutkan + Ekspor PDF */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {/* 1. Kolom Pencarian */}
-            <div className="col-span-2 relative w-full min-w-0">
+      {/* ─── KARTU KONTROL PENCARIAN & FILTER (§11 & §17.4) ─── */}
+      {daftarWarga.length > 0 && (
+        <div
+          style={revealStyle(OP_REVEAL_DELAY.controls)}
+          className="op-reveal flex flex-col gap-3.5 rounded-2xl border border-gray-100/90 bg-white p-4 shadow-sm"
+        >
+          {/* Baris 1: Kolom Pencarian + Indikator Jumlah Kontekstual + Reset Filter (kondisional) */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="relative w-full min-w-0 sm:flex-1">
               <Search
                 size={16}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                aria-hidden="true"
               />
               <input
                 type="text"
@@ -444,194 +474,280 @@ export function BidanUnscreenedCitizens({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Cari nama, NIK, No. KK"
-                className="h-9 w-full rounded-lg border border-input bg-background pl-9 pr-3 text-xs text-foreground placeholder:text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary transition-all [&::-webkit-search-cancel-button]:hidden"
+                className="h-9 w-full rounded-lg border border-gray-200 bg-background pl-9 pr-9 text-xs text-foreground placeholder:text-xs placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all [&::-webkit-search-cancel-button]:hidden"
               />
+              {searchTerm.length > 0 && (
+                <button
+                  type="button"
+                  id="search-warga-clear-btn"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-all hover:bg-gray-100 hover:text-foreground active:scale-90 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
             </div>
 
-            {/* 2. Filter Urutkan */}
-            <div className="group relative w-full min-w-0">
-              <ArrowUpDown
-                size={14}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
-              />
-              <div className="flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all">
-                <span className="truncate">{SORT_LABELS[selectedSort]}</span>
-              </div>
-              <ChevronDown
-                size={14}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10"
-              />
-              <select
-                id="sort-warga-select"
-                value={selectedSort}
-                aria-label="Urutkan data warga"
-                onChange={(e) => setSelectedSort(e.target.value as SortOption)}
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:shrink-0">
+              <span
+                data-testid="indikator-jumlah-warga"
+                className="inline-flex h-9 items-center rounded-lg border border-gray-200/80 bg-muted/60 px-3 text-xs font-semibold text-gray-700 tabular-nums whitespace-nowrap"
               >
-                <option value="A-Z" className="text-center font-roboto text-xs">Nama A-Z</option>
-                <option value="Z-A" className="text-center font-roboto text-xs">Nama Z-A</option>
-                <option value="Baru-Lama" className="text-center font-roboto text-xs">Terbaru Ditambahkan</option>
-                <option value="Lama-Baru" className="text-center font-roboto text-xs">Terlama Ditambahkan</option>
-              </select>
-            </div>
+                {countLabel}
+              </span>
 
-            {/* 3. Tombol Ekspor PDF Utama */}
-            <div
-              id="ekspor-pdf-wrapper"
-              data-testid="pemicu-ekspor-pdf-root"
-              className="w-full min-w-0"
-            >
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                onClick={() => setIsExportModalOpen(true)}
-                className="flex items-center justify-center gap-2 font-medium shadow-sm transition-all cursor-pointer h-9 w-full rounded-lg px-3 text-xs sm:text-xs"
-                data-testid="tombol-ekspor-pdf"
-                aria-haspopup="dialog"
-                aria-expanded={isExportModalOpen}
-              >
-                <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Ekspor PDF</span>
-              </Button>
+              {showResetFilter && (
+                <Button
+                  type="button"
+                  id="btn-reset-filter-warga-belum-skrining"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetFilters}
+                  className="h-9 rounded-lg border-gray-200 px-3 text-xs font-medium text-gray-700 hover:border-green-300 hover:bg-green-50/40 hover:text-green-800 whitespace-nowrap gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Reset filter</span>
+                </Button>
+              )}
+
+              {!hideExportButton && (
+                <div
+                  id="ekspor-pdf-wrapper"
+                  data-testid="pemicu-ekspor-pdf-root"
+                  className="w-full sm:w-auto shrink-0"
+                >
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={() => setExportModalOpen(true)}
+                    className="flex items-center justify-center gap-2 font-medium shadow-sm transition-all cursor-pointer h-9 w-full sm:w-auto rounded-lg px-3.5 text-xs sm:text-xs whitespace-nowrap"
+                    data-testid="tombol-ekspor-pdf"
+                    aria-haspopup="dialog"
+                    aria-expanded={isExportModalOpen}
+                  >
+                    <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Ekspor PDF</span>
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Baris 2: Domisili + Wilayah RW + Wilayah RT (3 kolom penuh tanpa ruang kosong) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {/* 4. Filter Dropdown Domisili */}
-            <div className="col-span-2 sm:col-span-1 group relative w-full min-w-0">
-              <Home
-                size={14}
-                className={cn(
-                  'absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedDomisili !== 'Semua Domisili' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <div
-                className={cn(
-                  'flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all',
-                  selectedDomisili !== 'Semua Domisili' && 'border-green-200 bg-green-50/20 text-green-800',
-                )}
+          {/* Baris 2: 4 Filter & Urutkan (Domisili → Wilayah RW → Wilayah RT → Urutkan) */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100">
+            {/* 1. Filter Dropdown Domisili */}
+            <div className="col-span-2 sm:col-span-1 flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="filter-domisili-select"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
               >
-                <span className="truncate">{selectedDomisili}</span>
+                <Home
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    selectedDomisili !== 'Semua Domisili' ? 'text-green-700' : 'text-gray-400',
+                  )}
+                  aria-hidden="true"
+                />
+                <span>Domisili</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-1 min-h-9 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-roboto font-medium text-gray-800 pointer-events-none transition-all duration-200 ease-in-out',
+                    'group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20',
+                    selectedDomisili !== 'Semua Domisili' && 'border-green-200 bg-green-50/20 text-green-800',
+                  )}
+                >
+                  <span className="hidden xl:block w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 text-center leading-tight whitespace-normal">
+                    {selectedDomisili}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={cn(
+                      'shrink-0 transition-colors',
+                      selectedDomisili !== 'Semua Domisili' ? 'text-green-700' : 'text-gray-400',
+                    )}
+                    aria-hidden="true"
+                  />
+                </div>
+                <select
+                  id="filter-domisili-select"
+                  value={selectedDomisili}
+                  aria-label="Filter berdasarkan domisili"
+                  onChange={(e) => setSelectedDomisili(e.target.value)}
+                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  <option value="Semua Domisili" className="text-center font-roboto text-xs">Semua Domisili</option>
+                  <option value="Warga Asli" className="text-center font-roboto text-xs">Warga Asli</option>
+                  <option value="Warga Luar" className="text-center font-roboto text-xs">Warga Luar</option>
+                </select>
               </div>
-              <ChevronDown
-                size={14}
-                className={cn(
-                  'absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedDomisili !== 'Semua Domisili' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <select
-                id="filter-domisili-select"
-                value={selectedDomisili}
-                aria-label="Filter berdasarkan domisili"
-                onChange={(e) => setSelectedDomisili(e.target.value)}
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-              >
-                <option value="Semua Domisili" className="text-center font-roboto text-xs">Semua Domisili</option>
-                <option value="Warga Asli" className="text-center font-roboto text-xs">Warga Asli</option>
-                <option value="Warga Luar" className="text-center font-roboto text-xs">Warga Luar</option>
-              </select>
             </div>
 
-            {/* 5. Filter Dropdown Wilayah RW */}
-            <div className="group relative w-full min-w-0">
-              <MapPin
-                size={14}
-                className={cn(
-                  'absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedRw !== 'SEMUA' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <div
-                className={cn(
-                  'flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all',
-                  selectedRw !== 'SEMUA' && 'border-green-200 bg-green-50/20 text-green-800',
-                )}
+            {/* 2. Filter Dropdown Wilayah RW */}
+            <div className="col-span-1 flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="filter-rw-select"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
               >
-                <span className="truncate">{selectedRw === 'SEMUA' ? 'Semua RW' : selectedRw}</span>
-              </div>
-              <ChevronDown
-                size={14}
-                className={cn(
-                  'absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedRw !== 'SEMUA' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <select
-                id="filter-rw-select"
-                value={selectedRw}
-                aria-label="Filter berdasarkan RW"
-                onChange={(e) => {
-                  const nextRw = e.target.value;
-                  setSelectedRw(nextRw);
-                  if (selectedRt) {
-                    const validRts = buildRtFilterOptions(activeWilayahOptions, nextRw);
-                    if (!validRts.some((opt) => opt.value === selectedRt)) {
-                      setSelectedRt('');
+                <MapPin
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    selectedRw !== 'SEMUA' ? 'text-green-700' : 'text-gray-400',
+                  )}
+                  aria-hidden="true"
+                />
+                <span>Wilayah RW</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-1 min-h-9 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-roboto font-medium text-gray-800 pointer-events-none transition-all duration-200 ease-in-out',
+                    'group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20',
+                    selectedRw !== 'SEMUA' && 'border-green-200 bg-green-50/20 text-green-800',
+                  )}
+                >
+                  <span className="hidden xl:block w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 text-center leading-tight whitespace-normal">
+                    {selectedRw === 'SEMUA' ? 'Semua RW' : selectedRw}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={cn(
+                      'shrink-0 transition-colors',
+                      selectedRw !== 'SEMUA' ? 'text-green-700' : 'text-gray-400',
+                    )}
+                    aria-hidden="true"
+                  />
+                </div>
+                <select
+                  id="filter-rw-select"
+                  value={selectedRw}
+                  aria-label="Filter berdasarkan RW"
+                  onChange={(e) => {
+                    const nextRw = e.target.value;
+                    setSelectedRw(nextRw);
+                    if (selectedRt) {
+                      const validRts = buildRtFilterOptions(activeWilayahOptions, nextRw);
+                      if (!validRts.some((opt) => opt.value === selectedRt)) {
+                        setSelectedRt('');
+                      }
                     }
-                  }
-                }}
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
-              >
-                <option value="SEMUA" className="text-center font-roboto text-xs">Semua RW</option>
-                {rwList.map((rw) => (
-                  <option key={rw} value={rw} className="text-center font-roboto text-xs">
-                    {rw}
-                  </option>
-                ))}
-              </select>
+                  }}
+                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  <option value="SEMUA" className="text-center font-roboto text-xs">Semua RW</option>
+                  {rwList.map((rw) => (
+                    <option key={rw} value={rw} className="text-center font-roboto text-xs">
+                      {rw}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {/* 6. Filter Dropdown Wilayah RT (Berjenjang mengikuti RW) */}
-            <div className="group relative w-full min-w-0">
-              <MapPin
-                size={14}
-                className={cn(
-                  'absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedRt !== '' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <div
-                className={cn(
-                  'flex items-center justify-center h-9 w-full rounded-lg border border-input bg-background px-7 text-xs font-roboto font-medium text-foreground text-center pointer-events-none group-focus-within:ring-2 group-focus-within:ring-primary group-focus-within:border-primary transition-all',
-                  selectedRt !== '' && 'border-green-200 bg-green-50/20 text-green-800',
-                )}
+            {/* 3. Filter Dropdown Wilayah RT (Berjenjang mengikuti RW) */}
+            <div className="col-span-1 flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="filter-rt-select"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
               >
-                <span className="truncate">
-                  {selectedRt ? `RT ${selectedRt}` : 'Semua RT'}
-                </span>
+                <MapPin
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    selectedRt !== '' ? 'text-green-700' : 'text-gray-400',
+                  )}
+                  aria-hidden="true"
+                />
+                <span>Wilayah RT</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-1 min-h-9 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-roboto font-medium text-gray-800 pointer-events-none transition-all duration-200 ease-in-out',
+                    'group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20',
+                    selectedRt !== '' && 'border-green-200 bg-green-50/20 text-green-800',
+                  )}
+                >
+                  <span className="hidden xl:block w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 text-center leading-tight whitespace-normal">
+                    {selectedRt ? `RT ${selectedRt}` : 'Semua RT'}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={cn(
+                      'shrink-0 transition-colors',
+                      selectedRt !== '' ? 'text-green-700' : 'text-gray-400',
+                    )}
+                    aria-hidden="true"
+                  />
+                </div>
+                <select
+                  id="filter-rt-select"
+                  value={selectedRt}
+                  aria-label="Filter berdasarkan RT"
+                  onChange={(e) => setSelectedRt(e.target.value)}
+                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  {rtFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="text-center font-roboto text-xs">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <ChevronDown
-                size={14}
-                className={cn(
-                  'absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10',
-                  selectedRt !== '' ? 'text-green-700' : 'text-muted-foreground',
-                )}
-              />
-              <select
-                id="filter-rt-select"
-                value={selectedRt}
-                aria-label="Filter berdasarkan RT"
-                onChange={(e) => setSelectedRt(e.target.value)}
-                style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
-                className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+            </div>
+
+            {/* 4. Filter Urutkan */}
+            <div className="col-span-2 sm:col-span-1 flex flex-col space-y-1 min-w-0">
+              <label
+                htmlFor="sort-warga-select"
+                className="text-xs font-medium text-gray-500 flex items-center justify-center gap-1.5 text-center w-full"
               >
-                {rtFilterOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value} className="text-center font-roboto text-xs">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
+                <span>Urutkan</span>
+              </label>
+              <div className="group relative w-full min-w-0">
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-1 min-h-9 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-roboto font-medium text-gray-800 pointer-events-none transition-all duration-200 ease-in-out',
+                    'group-focus-within:border-green-500 group-focus-within:ring-2 group-focus-within:ring-green-500/20',
+                  )}
+                >
+                  <span className="hidden xl:block w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 text-center leading-tight whitespace-normal">
+                    {SORT_LABELS[selectedSort]}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className="shrink-0 text-gray-400"
+                    aria-hidden="true"
+                  />
+                </div>
+                <select
+                  id="sort-warga-select"
+                  value={selectedSort}
+                  aria-label="Urutkan data warga"
+                  onChange={(e) => setSelectedSort(e.target.value as SortOption)}
+                  style={{ fontFamily: 'var(--font-roboto), Roboto, sans-serif', fontSize: '12px' }}
+                  className="filter-select-options absolute inset-0 w-full h-full opacity-0 cursor-pointer rounded-lg focus:outline-none font-roboto text-xs"
+                >
+                  <option value="A-Z" className="text-center font-roboto text-xs">Nama A-Z</option>
+                  <option value="Z-A" className="text-center font-roboto text-xs">Nama Z-A</option>
+                  <option value="Baru-Lama" className="text-center font-roboto text-xs">Terbaru Ditambahkan</option>
+                  <option value="Lama-Baru" className="text-center font-roboto text-xs">Terlama Ditambahkan</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ─── MODAL POP-UP CARD EKSPOR PDF DENGAN BACKDROP BLUR ─── */}
       {isMounted && isExportModalOpen && createPortal(
@@ -910,6 +1026,17 @@ export function BidanUnscreenedCitizens({
           <p className="text-xs text-muted-foreground mt-1">
             Coba sesuaikan kata kunci pencarian atau pilihan filter domisili dan RW Anda.
           </p>
+          <Button
+            type="button"
+            id="btn-reset-filter-empty-state"
+            variant="outline"
+            size="sm"
+            onClick={handleResetFilters}
+            className="mt-4 h-9 rounded-lg border-gray-200 px-3.5 text-xs font-medium text-gray-700 hover:border-green-300 hover:bg-green-50/40 hover:text-green-800 gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Reset filter</span>
+          </Button>
         </div>
       ) : (
         /* Responsive Card View Grid & Infinite Scroll (_Global/03.md §13.1, §13.2, §14.1, §15.1, §15.3, §21.1) */

@@ -158,23 +158,27 @@ test("Bidan Dashboard Mobile UI Adjustments Test Suite", async (t) => {
       })
     );
 
-    // 1. Grid 2 kolom di mobile untuk 3 dropdown dan 1 tombol ekspor
+    // 1. Grid 2 kolom di mobile dan 4 kolom di tablet/desktop untuk 4 dropdown filter & urutkan
     assert.ok(
-      markup.includes("grid grid-cols-2 gap-2.5"),
-      "Kontrol filter dan tombol harus menggunakan grid 2 kolom dengan gap-2.5 pada mobile"
+      markup.includes("grid grid-cols-2 md:grid-cols-4 gap-2.5"),
+      "Kontrol filter dan urutkan harus menggunakan grid 2 kolom dengan gap-2.5 pada mobile dan 4 kolom di tablet/desktop"
+    );
+    assert.ok(
+      markup.includes("col-span-2 sm:col-span-1"),
+      "Dropdown berlabel panjang (Domisili & Urutkan) harus melebar 2 kolom di layar mobile sempit agar teks utuh"
     );
 
-    // 2. Input pencarian full width di mobile
+    // 2. Input pencarian full width di mobile dan melebar proporsional di desktop
     assert.ok(
       markup.includes("id=\"search-warga-input\""),
       "Input pencarian harus ditemukan"
     );
     assert.ok(
-      markup.includes("w-full sm:w-64"),
-      "Input pencarian harus menggunakan w-full pada mobile dan sm:w-64 pada layar lebih besar"
+      markup.includes("w-full min-w-0 sm:flex-1"),
+      "Input pencarian harus menggunakan w-full pada mobile dan melebar proporsional (sm:flex-1) pada layar lebih besar"
     );
 
-    // 3. Dropdown dan tombol menggunakan w-full pada mobile dan tinggi h-9
+    // 3. Dropdown dan tombol menggunakan w-full pada mobile, tinggi konsisten h-9/min-h-9, dan tanpa truncate
     assert.ok(
       markup.includes("id=\"filter-domisili-select\""),
       "Filter domisili harus ditemukan"
@@ -182,6 +186,10 @@ test("Bidan Dashboard Mobile UI Adjustments Test Suite", async (t) => {
     assert.ok(
       markup.includes("id=\"filter-rw-select\""),
       "Filter RW harus ditemukan"
+    );
+    assert.ok(
+      markup.includes("id=\"filter-rt-select\""),
+      "Filter RT harus ditemukan"
     );
     assert.ok(
       markup.includes("id=\"sort-warga-select\""),
@@ -194,6 +202,12 @@ test("Bidan Dashboard Mobile UI Adjustments Test Suite", async (t) => {
     assert.ok(
       markup.includes("justify-center"),
       "Tombol ekspor PDF harus rata tengah saat melebar di mobile"
+    );
+    const gridStart = markup.indexOf('id="warga-card-grid"');
+    const controlsMarkup = gridStart !== -1 ? markup.slice(0, gridStart) : markup;
+    assert.ok(
+      !controlsMarkup.includes("truncate"),
+      "Label opsi dropdown tidak boleh memakai truncate agar tidak terpotong menjadi '...' di mobile"
     );
   });
 

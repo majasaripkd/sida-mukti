@@ -106,8 +106,33 @@ test("Restrukturisasi Navigasi Submenu & Pemisahan Warga Belum Skrining", async 
     assert.ok(html.includes(">Warga Belum Skrining<"), "Judul halaman wajib tetap tersedia (sr-only) sebagai 'Warga Belum Skrining'");
     assert.ok(html.includes("sr-only"), "Judul halaman wajib disembunyikan secara visual menggunakan sr-only");
     assert.ok(
-      html.includes("Daftar Warga Belum Melakukan Skrining"),
-      "Subjudul lengkap wajib tetap dipertahankan di dalam konten"
+      html.includes('aria-label="Daftar Warga Belum Melakukan Skrining"'),
+      "Section daftar wajib mempertahankan aria-label 'Daftar Warga Belum Melakukan Skrining'"
+    );
+    const sectionStart = html.indexOf('aria-label="Daftar Warga Belum Melakukan Skrining"');
+    assert.ok(sectionStart !== -1, "Pembungkus section daftar harus ditemukan");
+    const headerPart = html.slice(0, sectionStart);
+    const sectionPart = html.slice(sectionStart);
+
+    assert.ok(
+      headerPart.includes('data-testid="badge-total-warga-belum-skrining"') &&
+        headerPart.includes("1 warga") &&
+        headerPart.includes("tabular-nums"),
+      "Kartu header wajib menampilkan badge total warga belum skrining terformat dengan tabular-nums"
+    );
+    assert.ok(
+      headerPart.includes('data-testid="tombol-ekspor-pdf"') &&
+        headerPart.includes('data-testid="pemicu-ekspor-pdf-root"'),
+      "Tombol Ekspor PDF wajib dirender pada kartu header atas"
+    );
+    assert.ok(
+      !sectionPart.includes("tombol-ekspor-pdf"),
+      "Tombol Ekspor PDF tidak boleh terduplikasi di dalam kartu kontrol daftar"
+    );
+    assert.ok(
+      !sectionPart.includes("<h2") &&
+        !sectionPart.includes("Warga tanpa riwayat skrining selesai dalam 1 tahun terakhir"),
+      "Kartu kontrol tidak boleh lagi menampilkan judul atau subteks duplikat"
     );
     assert.ok(html.includes("Siti Aminah"), "Wajib menampilkan data warga belum skrining");
     assert.ok(

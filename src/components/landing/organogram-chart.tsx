@@ -15,73 +15,6 @@ interface OrganogramChartProps {
 
 type TimTabType = "pkd" | "fkd" | "kader";
 
-function orgDelayStyle(delayMs: number): React.CSSProperties {
-  return {
-    "--org-delay": `${Math.max(0, Math.round(delayMs))}ms`,
-  } as React.CSSProperties;
-}
-
-/**
- * Pemicu animasi masuk sekali jalan (once) yang aman untuk SSR, jsdom, dan reduced motion.
- * Default awal selalu visible agar tidak pernah macet di opacity: 0.
- * Hanya menunda animasi jika elemen benar-benar berada di bawah viewport browser nyata.
- */
-function useRevealOnce<T extends HTMLElement>(enabled = true) {
-  const ref = useRef<T | null>(null);
-  const [state, setState] = useState<{ revealed: boolean; fromScroll: boolean }>({
-    revealed: true,
-    fromScroll: false,
-  });
-
-  useEffect(() => {
-    if (!enabled) {
-      setState((prev) =>
-        prev.revealed && !prev.fromScroll ? prev : { revealed: true, fromScroll: false },
-      );
-      return;
-    }
-
-    if (typeof window === "undefined") return;
-
-    const prefersReduced =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-
-    const node = ref.current;
-    if (!node) return;
-
-    const rect = node.getBoundingClientRect();
-    // Fallback aman untuk jsdom atau container tersembunyi (dimensi 0x0)
-    if (rect.height === 0 && rect.width === 0) return;
-
-    // Jika sudah terlihat di viewport atau sudah dilewati ke atas, langsung animasikan tanpa sembunyi
-    if (rect.top < window.innerHeight) return;
-
-    setState({ revealed: false, fromScroll: false });
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight) {
-            setState({ revealed: true, fromScroll: true });
-            observer.disconnect();
-            break;
-          }
-        }
-      },
-      { threshold: 0.01, rootMargin: "0px 0px -24px 0px" },
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [enabled]);
-
-  return { ref, revealed: state.revealed, fromScroll: state.fromScroll };
-}
-
 /**
  * Kartu Anggota Standar untuk PKD dan FKD
  * Konten: Foto Profil, Nama Lengkap, dan Jabatan (revisi.md A.2)
@@ -93,8 +26,6 @@ function MemberCard({
   className = "",
   compact = false,
   largeAvatar = false,
-  animationClassName = "",
-  animationDelayMs = 0,
 }: {
   nama: string;
   jabatan: string;
@@ -102,8 +33,6 @@ function MemberCard({
   className?: string;
   compact?: boolean;
   largeAvatar?: boolean;
-  animationClassName?: string;
-  animationDelayMs?: number;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -136,7 +65,6 @@ function MemberCard({
   return (
     <div
       tabIndex={0}
-      style={animationClassName === "org-card-in" ? orgDelayStyle(animationDelayMs) : undefined}
       className={[
         "group relative flex flex-col items-center justify-between text-center",
         "rounded-2xl bg-white border border-gray-100/90 soft-shadow",
@@ -148,7 +76,6 @@ function MemberCard({
           ? "p-3 sm:p-4 w-full max-w-[200px] sm:max-w-none sm:w-48"
           : "p-3.5 sm:p-5 w-full max-w-[220px] sm:max-w-none sm:w-60",
         "h-full mx-auto",
-        animationClassName,
         className,
       ]
         .filter(Boolean)
@@ -237,15 +164,11 @@ function KaderPosyanduCard({
   rwLabel,
   fotoProfil,
   className = "",
-  animationClassName = "",
-  animationDelayMs = 0,
 }: {
   nama: string;
   rwLabel: string;
   fotoProfil?: string | null;
   className?: string;
-  animationClassName?: string;
-  animationDelayMs?: number;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -278,7 +201,6 @@ function KaderPosyanduCard({
   return (
     <div
       tabIndex={0}
-      style={animationClassName === "org-card-in" ? orgDelayStyle(animationDelayMs) : undefined}
       className={[
         "group relative flex flex-col items-center justify-start text-center",
         "p-4 sm:p-5 rounded-2xl bg-white border border-gray-100/90 soft-shadow",
@@ -287,7 +209,6 @@ function KaderPosyanduCard({
         "active:scale-[0.98] active:duration-150",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2",
         "w-full h-full min-h-[168px]",
-        animationClassName,
         className,
       ]
         .filter(Boolean)
@@ -352,39 +273,27 @@ type KaderShowcaseItem = Pick<
 function KaderRwBlock({
   rwLabel,
   items,
-  mountOrderIdx,
-  deferBelowFold,
+  enableScrollReveal,
 }: {
   rwLabel: string;
   items: KaderShowcaseItem[];
-  mountOrderIdx: number;
-  deferBelowFold: boolean;
+  enableScrollReveal: boolean;
 }) {
-  const { ref, revealed, fromScroll } = useRevealOnce<HTMLDivElement>(deferBelowFold);
-  const baseDelay = fromScroll ? 0 : Math.min(mountOrderIdx * 60, 120);
-
   return (
-    <div
-      ref={ref}
-      data-kader-rw-group={rwLabel}
-      className="w-full space-y-2.5"
-    >
+    <div data-kader-rw-group={rwLabel} className="w-full space-y-2.5">
       {/* Header Baris Kelompok RW */}
       <div
-        className={`flex items-center gap-2.5 px-1 ${revealed ? "org-group-in" : "org-reveal-pending"}`}
-        style={revealed ? orgDelayStyle(baseDelay) : undefined}
+        className={[
+          enableScrollReveal ? "scroll-reveal" : "",
+          "flex items-center gap-2.5 px-1",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-emerald-50/90 text-emerald-800 border border-emerald-200/80 shrink-0">
           {rwLabel}
         </span>
-        <div
-          className={`h-px flex-1 bg-emerald-100/90 ${revealed ? "org-line-x" : "org-reveal-pending"}`}
-          style={
-            revealed
-              ? { ...orgDelayStyle(baseDelay + 80), transformOrigin: "left center" }
-              : undefined
-          }
-        />
+        <div className="h-px flex-1 bg-emerald-100/90" />
       </div>
 
       {/* Grid Card Responsif per RW:
@@ -392,14 +301,21 @@ function KaderRwBlock({
           Tablet & Ponsel: konsisten 2 kartu per baris (grid-cols-2) */}
       <div className="w-full grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-5 py-2 px-1">
         {items.map((kader, idx) => (
-          <KaderPosyanduCard
+          <div
             key={kader.id}
-            nama={kader.nama_kader}
-            rwLabel={rwLabel}
-            fotoProfil={kader.foto_profil}
-            animationClassName={revealed ? "org-card-in" : "org-reveal-pending"}
-            animationDelayMs={baseDelay + 45 + Math.min(idx * 40, 280)}
-          />
+            className={enableScrollReveal ? "scroll-reveal h-full" : "h-full"}
+            style={
+              enableScrollReveal
+                ? { transitionDelay: `${Math.min(idx * 60, 240)}ms` }
+                : undefined
+            }
+          >
+            <KaderPosyanduCard
+              nama={kader.nama_kader}
+              rwLabel={rwLabel}
+              fotoProfil={kader.foto_profil}
+            />
+          </div>
         ))}
       </div>
     </div>
@@ -409,26 +325,23 @@ function KaderRwBlock({
 function KaderCategoryBlock({
   label,
   rwGroups,
-  categoryIdx,
-  deferBelowFold,
+  enableScrollReveal,
 }: {
   label: string;
   rwGroups: { rwKey: string; rwLabel: string; items: KaderShowcaseItem[] }[];
-  categoryIdx: number;
-  deferBelowFold: boolean;
+  enableScrollReveal: boolean;
 }) {
-  const { ref, revealed, fromScroll } = useRevealOnce<HTMLDivElement>(deferBelowFold);
-  const pillDelay = fromScroll ? 0 : Math.min(categoryIdx * 80, 120);
-
   return (
     <div className="w-full flex flex-col items-center">
       {/* Label Pill Hijau di Tengah (sama dengan kelompok PKD) */}
-      <div ref={ref} className="mb-4 sm:mb-5">
+      <div className="mb-4 sm:mb-5">
         <span
-          className={`inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-sm ${
-            revealed ? "org-pill-in" : "org-reveal-pending"
-          }`}
-          style={revealed ? orgDelayStyle(pillDelay) : undefined}
+          className={[
+            enableScrollReveal ? "scroll-reveal" : "",
+            "inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-sm",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         >
           {label}
         </span>
@@ -436,22 +349,24 @@ function KaderCategoryBlock({
 
       {rwGroups.length === 0 ? (
         <div
-          className={`w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500 ${
-            revealed ? "org-group-in" : "org-reveal-pending"
-          }`}
-          style={revealed ? orgDelayStyle(pillDelay + 60) : undefined}
+          className={[
+            enableScrollReveal ? "scroll-reveal" : "",
+            "w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          style={enableScrollReveal ? { transitionDelay: "80ms" } : undefined}
         >
           Belum ada kader aktif yang terdaftar pada kelompok ini.
         </div>
       ) : (
         <div className="w-full space-y-6 sm:space-y-7">
-          {rwGroups.map((rwGroup, rwIdx) => (
+          {rwGroups.map((rwGroup) => (
             <KaderRwBlock
               key={`${label}-${rwGroup.rwKey}`}
               rwLabel={rwGroup.rwLabel}
               items={rwGroup.items}
-              mountOrderIdx={categoryIdx === 0 ? rwIdx : rwIdx + 1}
-              deferBelowFold={deferBelowFold}
+              enableScrollReveal={enableScrollReveal}
             />
           ))}
         </div>
@@ -466,15 +381,22 @@ function KaderCategoryBlock({
  */
 export function KaderPosyanduShowcase({
   kaderList,
-  deferBelowFold = false,
+  enableScrollReveal = false,
 }: {
   kaderList: KaderShowcaseItem[];
-  /** Jika true, blok RW di bawah viewport menunggu scroll sebelum animasi masuk. Default false agar Live Preview langsung terlihat 100%. */
-  deferBelowFold?: boolean;
+  /** Jika true, aktifkan animasi gulir global .scroll-reveal. Default false agar Live Preview langsung terlihat 100%. */
+  enableScrollReveal?: boolean;
 }) {
   if ((kaderList?.length ?? 0) === 0) {
     return (
-      <div className="org-group-in text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
+      <div
+        className={[
+          enableScrollReveal ? "scroll-reveal" : "",
+          "text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <Users className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
         <h4 className="text-base font-bold text-gray-900 mb-1">
           Data Kader Belum Tersedia
@@ -494,13 +416,12 @@ export function KaderPosyanduShowcase({
 
   return (
     <div className="w-full space-y-8 sm:space-y-10">
-      {kaderCategories.map((category, categoryIdx) => (
+      {kaderCategories.map((category) => (
         <KaderCategoryBlock
           key={category.label}
           label={category.label}
           rwGroups={category.rwGroups}
-          categoryIdx={categoryIdx}
-          deferBelowFold={deferBelowFold}
+          enableScrollReveal={enableScrollReveal}
         />
       ))}
     </div>
@@ -509,33 +430,21 @@ export function KaderPosyanduShowcase({
 
 function PkdGroupSection({
   group,
-  groupIdx,
   isLastGroup,
   nextGroupAnggotaCount,
 }: {
   group: KelompokOrganisasiGroup;
-  groupIdx: number;
   isLastGroup: boolean;
   nextGroupAnggotaCount: number;
 }) {
-  const { ref, revealed, fromScroll } = useRevealOnce<HTMLDivElement>(true);
   const anggotaList = group?.anggota ?? [];
-  const baseDelay = fromScroll ? 0 : Math.min(groupIdx * 100, 180);
-  const lastCardDelay = baseDelay + 70 + Math.min(Math.max(anggotaList.length - 1, 0) * 55, 220);
-  const stemTopDelay = anggotaList.length > 0 ? Math.min(lastCardDelay + 70, baseDelay + 320) : baseDelay + 120;
-  const branchDelay = stemTopDelay + 110;
-  const stemBottomDelay = stemTopDelay + (nextGroupAnggotaCount > 1 ? 230 : 120);
+  const isCompact = anggotaList.length > 3;
 
   return (
-    <div ref={ref} className="w-full flex flex-col items-center">
+    <div className="w-full flex flex-col items-center">
       {/* Label Kelompok */}
       <div className="mb-2.5 sm:mb-3">
-        <span
-          className={`inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs ${
-            revealed ? "org-pill-in" : "org-reveal-pending"
-          }`}
-          style={revealed ? orgDelayStyle(baseDelay) : undefined}
-        >
+        <span className="scroll-reveal inline-block px-3.5 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10.5px] sm:text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs">
           {group.kelompok_pokja}
         </span>
       </div>
@@ -543,10 +452,8 @@ function PkdGroupSection({
       {/* Barisan Kartu Anggota */}
       {anggotaList.length === 0 ? (
         <div
-          className={`w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500 ${
-            revealed ? "org-group-in" : "org-reveal-pending"
-          }`}
-          style={revealed ? orgDelayStyle(baseDelay + 70) : undefined}
+          className="scroll-reveal w-full max-w-md mx-auto text-center py-4 px-4 bg-emerald-50/40 rounded-2xl border border-dashed border-emerald-200/70 text-[11px] sm:text-xs text-gray-500"
+          style={{ transitionDelay: "80ms" }}
         >
           Belum ada anggota yang terdaftar pada seksi ini.
         </div>
@@ -559,15 +466,23 @@ function PkdGroupSection({
           }
         >
           {anggotaList.map((member, mIdx) => (
-            <MemberCard
+            <div
               key={member.id}
-              nama={member.nama_anggota}
-              jabatan={member.jabatan}
-              fotoProfil={member.foto_profil}
-              compact={anggotaList.length > 3}
-              animationClassName={revealed ? "org-card-in" : "org-reveal-pending"}
-              animationDelayMs={baseDelay + 70 + Math.min(mIdx * 55, 220)}
-            />
+              className={[
+                "scroll-reveal h-full mx-auto w-full",
+                isCompact
+                  ? "max-w-[200px] sm:max-w-none sm:w-48"
+                  : "max-w-[220px] sm:max-w-none sm:w-60",
+              ].join(" ")}
+              style={{ transitionDelay: `${Math.min(mIdx * 80, 240)}ms` }}
+            >
+              <MemberCard
+                nama={member.nama_anggota}
+                jabatan={member.jabatan}
+                fotoProfil={member.foto_profil}
+                compact={isCompact}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -577,27 +492,27 @@ function PkdGroupSection({
         <div className="flex flex-col items-center my-3 sm:my-4 w-full">
           {/* Batang vertikal atas dari parent */}
           <div
-            className={`w-0.5 h-6 bg-emerald-300 ${revealed ? "org-line-y" : "org-reveal-pending"}`}
-            style={revealed ? orgDelayStyle(stemTopDelay) : undefined}
+            className="scroll-reveal w-0.5 h-6 bg-emerald-300"
+            style={{ transitionDelay: "80ms" }}
           />
 
           {/* Garis horizontal percabangan jika grup anak memiliki lebih dari 1 anggota */}
           {nextGroupAnggotaCount > 1 && (
             <div
-              className={`hidden md:block h-0.5 bg-emerald-300 rounded-full max-w-[calc(100vw-3rem)] ${
-                revealed ? "org-line-x" : "org-reveal-pending"
-              }`}
+              className="scroll-reveal hidden md:block h-0.5 bg-emerald-300 rounded-full max-w-[calc(100vw-3rem)]"
               style={{
                 width: `${Math.min(nextGroupAnggotaCount * 240, 850)}px`,
-                ...(revealed ? orgDelayStyle(branchDelay) : undefined),
+                transitionDelay: "120ms",
               }}
             />
           )}
 
           {/* Batang vertikal turun menuju anak */}
           <div
-            className={`w-0.5 h-6 bg-emerald-300 ${revealed ? "org-line-y" : "org-reveal-pending"}`}
-            style={revealed ? orgDelayStyle(stemBottomDelay) : undefined}
+            className="scroll-reveal w-0.5 h-6 bg-emerald-300"
+            style={{
+              transitionDelay: nextGroupAnggotaCount > 1 ? "160ms" : "120ms",
+            }}
           />
         </div>
       )}
@@ -612,21 +527,14 @@ function FkdGroupSection({
   group: KelompokOrganisasiGroup;
   groupIdx: number;
 }) {
-  const { ref, revealed, fromScroll } = useRevealOnce<HTMLDivElement>(true);
   const anggotaList = group?.anggota ?? [];
   const anggotaCount = anggotaList.length;
-  const baseDelay = fromScroll ? 0 : Math.min(groupIdx * 80, 160);
+  const isCompact = anggotaCount > 4;
 
   return (
-    <div
-      ref={ref}
-      style={revealed ? orgDelayStyle(baseDelay) : undefined}
-      className={`p-4 sm:p-7 rounded-3xl bg-white/80 border border-gray-200/80 shadow-xs relative ${
-        revealed ? "org-group-in" : "org-reveal-pending"
-      }`}
-    >
+    <div className="p-4 sm:p-7 rounded-3xl bg-white/80 border border-gray-200/80 shadow-xs relative">
       {/* Header Kelompok Pokja */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-3 sm:mb-4 border-b border-gray-100">
+      <div className="scroll-reveal flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-3 sm:mb-4 border-b border-gray-100">
         <div className="flex items-center gap-2.5">
           <span className="flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-xl bg-emerald-600 text-white font-bold text-[11px] sm:text-xs shadow-xs shrink-0">
             {groupIdx + 1}
@@ -642,7 +550,10 @@ function FkdGroupSection({
 
       {/* Susunan Kartu Anggota Pokja */}
       {anggotaCount === 0 ? (
-        <div className="w-full text-center py-6 px-4 bg-gray-50/70 rounded-2xl border border-dashed border-gray-200 text-[11px] sm:text-xs text-gray-500">
+        <div
+          className="scroll-reveal w-full text-center py-6 px-4 bg-gray-50/70 rounded-2xl border border-dashed border-gray-200 text-[11px] sm:text-xs text-gray-500"
+          style={{ transitionDelay: "80ms" }}
+        >
           Belum ada pengurus yang terdaftar pada seksi ini.
         </div>
       ) : (
@@ -654,16 +565,24 @@ function FkdGroupSection({
           }
         >
           {anggotaList.map((member, mIdx) => (
-            <MemberCard
+            <div
               key={member.id}
-              nama={member.nama_anggota}
-              jabatan={member.jabatan}
-              fotoProfil={member.foto_profil}
-              compact={anggotaCount > 4}
-              largeAvatar={true}
-              animationClassName={revealed ? "org-card-in" : "org-reveal-pending"}
-              animationDelayMs={baseDelay + 80 + Math.min(mIdx * 55, 220)}
-            />
+              className={[
+                "scroll-reveal h-full mx-auto w-full",
+                isCompact
+                  ? "max-w-[200px] sm:max-w-none sm:w-48"
+                  : "max-w-[220px] sm:max-w-none sm:w-60",
+              ].join(" ")}
+              style={{ transitionDelay: `${Math.min(mIdx * 80, 240)}ms` }}
+            >
+              <MemberCard
+                nama={member.nama_anggota}
+                jabatan={member.jabatan}
+                fotoProfil={member.foto_profil}
+                compact={isCompact}
+                largeAvatar={true}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -678,7 +597,6 @@ export function OrganogramChart({
 }: OrganogramChartProps) {
   // Tab 1 (PKD) dijadikan tampilan utama (revisi.md A.2)
   const [activeTab, setActiveTab] = useState<TimTabType>("pkd");
-  const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
 
   // Sliding pill indicator refs & state (SSR & jsdom safe)
   const tablistRef = useRef<HTMLDivElement | null>(null);
@@ -727,7 +645,6 @@ export function OrganogramChart({
 
   const handleSelectTab = (tabId: TimTabType) => {
     if (tabId === activeTab) return;
-    setHasSwitchedTab(true);
     setActiveTab(tabId);
   };
 
@@ -893,10 +810,9 @@ export function OrganogramChart({
             id="org-panel-pkd"
             role="tabpanel"
             aria-labelledby="org-tab-pkd"
-            className={hasSwitchedTab ? "org-panel-in" : undefined}
           >
             {pkdGroups.length === 0 ? (
-              <div className="org-group-in text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
+              <div className="scroll-reveal text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
                 <HeartPulse className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
                 <h4 className="text-base font-bold text-gray-900 mb-1">
                   Struktur PKD Belum Ditetapkan
@@ -911,7 +827,6 @@ export function OrganogramChart({
                   <PkdGroupSection
                     key={group.kelompok_pokja}
                     group={group}
-                    groupIdx={groupIdx}
                     isLastGroup={groupIdx === pkdGroups.length - 1}
                     nextGroupAnggotaCount={pkdGroups[groupIdx + 1]?.anggota?.length ?? 0}
                   />
@@ -932,10 +847,9 @@ export function OrganogramChart({
             id="org-panel-fkd"
             role="tabpanel"
             aria-labelledby="org-tab-fkd"
-            className={hasSwitchedTab ? "org-panel-in" : undefined}
           >
             {fkdGroups.length === 0 ? (
-              <div className="org-group-in text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
+              <div className="scroll-reveal text-center py-12 px-6 bg-white/60 rounded-2xl border border-dashed border-gray-200 max-w-lg mx-auto">
                 <Building2 className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
                 <h4 className="text-base font-bold text-gray-900 mb-1">
                   Struktur FKD Belum Ditetapkan
@@ -970,9 +884,8 @@ export function OrganogramChart({
             id="org-panel-kader"
             role="tabpanel"
             aria-labelledby="org-tab-kader"
-            className={hasSwitchedTab ? "org-panel-in" : undefined}
           >
-            <KaderPosyanduShowcase kaderList={kaderList} deferBelowFold={true} />
+            <KaderPosyanduShowcase kaderList={kaderList} enableScrollReveal={true} />
           </div>
         )}
       </div>

@@ -2,11 +2,13 @@ import "server-only";
 
 import webpush from "web-push";
 import prisma from "@/lib/prisma";
+import { isAllowedWebPushEndpoint } from "@/lib/security";
 
 // Konfigurasi VAPID details untuk autentikasi pengiriman Web Push
 const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
-const vapidSubject = process.env.VAPID_SUBJECT || "mailto:admin@posyandusidamukti.id";
+const vapidSubject =
+  process.env.VAPID_SUBJECT || "mailto:admin@posyandusidamukti.id";
 
 if (vapidPublicKey && vapidPrivateKey) {
   try {
@@ -16,6 +18,8 @@ if (vapidPublicKey && vapidPrivateKey) {
   }
 }
 
+const PUSH_TIMEOUT_MS = 5000;
+
 export interface WebPushPayload {
   title: string;
   body: string;
@@ -24,12 +28,16 @@ export interface WebPushPayload {
 
 /**
  * Mengirim Web Push Notification ke seluruh perangkat terdaftar milik modul Bidan.
- * Menghapus otomatis langganan yang sudah kedaluwarsa atau tidak valid (HTTP 410 / 404).
+ * - Memvalidasi ulang endpoint terhadap allowlist anti-SSRF sebelum request keluar.
+ * - Menetapkan timeout 5000 ms per notifikasi agar tidak menggantung fungsi serverless.
+ * - Menghapus otomatis langganan kedaluwarsa/tidak valid (HTTP 410 / 404).
  */
 export async function kirimWebPushBidan(payload: WebPushPayload): Promise<void> {
   try {
     if (!vapidPublicKey || !vapidPrivateKey) {
-      console.warn("Kunci VAPID belum dikonfigurasi lengkap di environment. Web push dilewati.");
+      console.warn(
+        "Kunci VAPID belum dikonfigurasi lengkap di environment. Web push dilewati.",
+      );
       return;
     }
 
@@ -39,7 +47,9 @@ export async function kirimWebPushBidan(payload: WebPushPayload): Promise<void> 
     });
 
     if (!bidanAccount) {
-      console.warn("Akun modul Bidan tidak ditemukan saat mengirim push notification.");
+      console.warn(
+        "Akun modul Bidan tidak ditemukan saat mengirim push notification.",
+      );
       return;
     }
 
@@ -51,10 +61,17 @@ export async function kirimWebPushBidan(payload: WebPushPayload): Promise<void> 
       return;
     }
 
+    const safeUrl =
+      typeof payload.url === "string" &&
+      payload.url.startsWith("/") &&
+      !payload.url.startsWith("//")
+        ? payload.url
+        : "/bidan/dashboard";
+
     const pushPayloadString = JSON.stringify({
       title: payload.title || "Notifikasi Posyandu Sida Mukti",
       body: payload.body,
-      url: payload.url || "/bidan/dashboard",
+      url: safeUrl,
       icon: "/icons/icon-192x192.png",
       badge: "/icons/icon-192x192.png",
       vibrate: [100, 50, 100],
@@ -64,6 +81,15 @@ export async function kirimWebPushBidan(payload: WebPushPayload): Promise<void> 
 
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
+        if (!isAllowedWebPushEndpoint(sub.endpoint)) {
+          console.warn(
+            "[kirimWebPushBidan] Endpoint ditolak allowlist keamanan:",
+            sub.id,
+          );
+          expiredSubscriptionIds.push(sub.id);
+          return;
+        }
+
         const pushSubscriptionObj = {
           endpoint: sub.endpoint,
           keys: {
@@ -73,20 +99,26 @@ export async function kirimWebPushBidan(payload: WebPushPayload): Promise<void> 
         };
 
         try {
-          await webpush.sendNotification(pushSubscriptionObj, pushPayloadString);
+          await webpush.sendNotification(pushSubscriptionObj, pushPayloadString, {
+            timeout: PUSH_TIMEOUT_MS,
+          });
         } catch (err: unknown) {
           const error = err as { statusCode?: number; message?: string };
           // Status 410 (Gone) atau 404 (Not Found) menandakan subscription sudah kedaluwarsa / dihapus oleh browser
           if (error?.statusCode === 410 || error?.statusCode === 404) {
             expiredSubscriptionIds.push(sub.id);
           } else {
-            console.error("Gagal mengirim notifikasi ke subscriber:", sub.id, error?.message || err);
+            console.error(
+              "Gagal mengirim notifikasi ke subscriber:",
+              sub.id,
+              error?.message || err,
+            );
           }
         }
-      })
+      }),
     );
 
-    // Bersihkan subscription kedaluwarsa dari database
+    // Bersihkan subscription kedaluwarsa / tidak valid dari database
     if (expiredSubscriptionIds.length > 0) {
       await prisma.push_subscription.deleteMany({
         where: {

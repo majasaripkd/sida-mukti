@@ -9,13 +9,13 @@ const prismaProd = new PrismaClient({ datasources: { db: { url: envProd.DIRECT_U
 const prismaTest = new PrismaClient({ datasources: { db: { url: envTest.DIRECT_URL } } });
 
 async function main() {
-  const prodCols: any[] = await prismaProd.$queryRaw`
+  const prodCols = await prismaProd.$queryRaw<Array<{ column_name: string; data_type: string; udt_name: string }>>`
     SELECT column_name, data_type, udt_name 
     FROM information_schema.columns 
     WHERE table_name = 'riwayat_pendaftaran'
     ORDER BY ordinal_position;
   `;
-  const testCols: any[] = await prismaTest.$queryRaw`
+  const testCols = await prismaTest.$queryRaw<Array<{ column_name: string; data_type: string; udt_name: string }>>`
     SELECT column_name, data_type, udt_name 
     FROM information_schema.columns 
     WHERE table_name = 'riwayat_pendaftaran'

@@ -30,8 +30,9 @@ try {
   );
   console.error("✗ SENSOR GAGAL: Subproses tidak dihentikan!");
   process.exit(1);
-} catch (err: any) {
-  const stderr = err.stderr ? err.stderr.toString() : err.message;
+} catch (err: unknown) {
+  const execErr = err as { stderr?: Buffer; message?: string };
+  const stderr = execErr.stderr ? execErr.stderr.toString() : (execErr.message ?? String(err));
   if (stderr.includes("SENSOR PENGAMAN OTOMATIS TERPICU") || stderr.includes("EMERGENCY ABORT")) {
     console.log("✓ TEST 2 BERHASIL: Sensor mencegat dan menghentikan seketika subproses yang mencoba mengakses neondb!");
   } else {
@@ -50,8 +51,9 @@ try {
     }
   );
   console.log("✓ TEST 3 BERHASIL: Subproses berjalan normal tanpa gangguan ketika menggunakan sida_mukti_test.");
-} catch (err: any) {
-  console.error("✗ Subproses aman gagal:", err.message);
+} catch (err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error("✗ Subproses aman gagal:", message);
   process.exit(1);
 }
 

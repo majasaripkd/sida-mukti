@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -743,10 +743,10 @@ async function run() {
   // ──────────────────────────────────────────────────────────────────────────
   console.log("Test 5: Integrasi Engine _buildLaporanPeriodeInTx (K3)");
 
-  const fakeTx: any = {
+  const fakeTx = {
     snapshot_sasaran_bulanan: {
       count: async () => 2,
-      findMany: async (args: any) => {
+      findMany: async (args: { where?: { sasaran_individu_snapshot?: { in?: string[] } } }) => {
         // Shared component query
         if (
           args?.where?.sasaran_individu_snapshot?.in &&
@@ -798,7 +798,7 @@ async function run() {
       findMany: async () => [],
     },
     hasil_skrining: {
-      findMany: async (args: any) => {
+      findMany: async (args: { where: { kategori_form_skrining?: { in?: string[] } } }) => {
         if (args.where.kategori_form_skrining?.in?.includes("Form Kesehatan Jiwa")) {
           // shared KJ for 301
           return [
@@ -845,7 +845,7 @@ async function run() {
       bulan: 5,
       tahun: 2026,
     },
-    fakeTx,
+    fakeTx as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1],
   );
 
   assert.equal(res.snapshot_tersedia, true);

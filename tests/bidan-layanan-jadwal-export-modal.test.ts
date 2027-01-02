@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { JadwalPosyanduTab } from "../src/components/bidan/layanan/jadwal-posyandu-tab";
 import {
@@ -92,7 +92,7 @@ test("Tab Jadwal Posyandu - Refactor Fitur Ekspor PDF & Modal Pop-up Card", asyn
 
     assert.ok(shareData.files && shareData.files.length === 1);
     assert.equal(shareData.files?.[0]?.name, filename);
-    assert.equal((shareData as any).text, undefined);
-    assert.equal((shareData as any).title, undefined);
+    assert.equal((shareData as { text?: unknown }).text, undefined);
+    assert.equal((shareData as { title?: unknown }).title, undefined);
   });
 });

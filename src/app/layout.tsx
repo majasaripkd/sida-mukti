@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { Roboto } from "next/font/google";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { PwaRegister } from "@/components/pwa-register";
 import {
@@ -13,6 +15,13 @@ import {
 } from "@/lib/seo";
 
 import "./globals.css";
+
+const roboto = Roboto({
+  subsets: ["latin"],
+  weight: ["400", "500", "700", "900"],
+  variable: "--font-roboto",
+  display: "swap",
+});
 
 const siteUrl = resolveSiteUrl();
 const googleSiteVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
@@ -81,22 +90,22 @@ interface RootLayoutProps {
   children: ReactNode;
 }
 
-export default function RootLayout({ children }: Readonly<RootLayoutProps>) {
+export default async function RootLayout({
+  children,
+}: Readonly<RootLayoutProps>) {
+  const headerStore = await headers();
+  const nonce = headerStore.get("x-nonce") ?? undefined;
+
   return (
-    <html lang="id" style={{ colorScheme: "light" }} suppressHydrationWarning>
+    <html
+      lang="id"
+      className={roboto.variable}
+      style={{ colorScheme: "light" }}
+      suppressHydrationWarning
+    >
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap"
-        />
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `
               try {
@@ -116,7 +125,7 @@ export default function RootLayout({ children }: Readonly<RootLayoutProps>) {
           }}
         />
       </head>
-      <body className="font-sans">
+      <body className={`${roboto.variable} font-sans`}>
         <PwaRegister />
         {children}
       </body>

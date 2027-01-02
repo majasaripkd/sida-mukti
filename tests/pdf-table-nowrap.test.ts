@@ -196,28 +196,28 @@ test("PDF Table Layout & Single Line No-Wrap Test Suite", async (t) => {
       });
 
       // Validasi baris tabel dari instance autoTable internal
-      const lastTable = (doc as any).lastAutoTable;
+      const lastTable = (doc as unknown as { lastAutoTable?: { body: { cells: Record<number, { text: string[] }> }[] } }).lastAutoTable;
       assert.ok(lastTable, "lastAutoTable harus terdefinisi");
 
       for (const row of lastTable.body) {
         // Kolom 0 (No.): harus 1 baris (length === 1)
-        assert.equal(row.cells[0].text.length, 1, `Ukuran ${ukuran}: Kolom No harus 1 baris, tidak boleh wrap`);
+        assert.equal(row.cells[0]!.text.length, 1, `Ukuran ${ukuran}: Kolom No harus 1 baris, tidak boleh wrap`);
         // Kolom 1 (Nama): diizinkan memotong teks ke baris baru (length >= 1)
-        assert.ok(row.cells[1].text.length >= 1, `Ukuran ${ukuran}: Kolom Nama valid`);
+        assert.ok(row.cells[1]!.text.length >= 1, `Ukuran ${ukuran}: Kolom Nama valid`);
         // Kolom 2 (NIK): harus 1 baris
-        assert.equal(row.cells[2].text.length, 1, `Ukuran ${ukuran}: Kolom NIK harus 1 baris`);
+        assert.equal(row.cells[2]!.text.length, 1, `Ukuran ${ukuran}: Kolom NIK harus 1 baris`);
         // Kolom 3 (JK): harus 1 baris
-        assert.equal(row.cells[3].text.length, 1, `Ukuran ${ukuran}: Kolom JK harus 1 baris`);
+        assert.equal(row.cells[3]!.text.length, 1, `Ukuran ${ukuran}: Kolom JK harus 1 baris`);
         // Kolom 4 (RT/RW): harus 1 baris
-        assert.equal(row.cells[4].text.length, 1, `Ukuran ${ukuran}: Kolom RT/RW harus 1 baris`);
+        assert.equal(row.cells[4]!.text.length, 1, `Ukuran ${ukuran}: Kolom RT/RW harus 1 baris`);
         // Kolom 5 (Domisili): harus 1 baris
-        assert.equal(row.cells[5].text.length, 1, `Ukuran ${ukuran}: Kolom Domisili harus 1 baris`);
+        assert.equal(row.cells[5]!.text.length, 1, `Ukuran ${ukuran}: Kolom Domisili harus 1 baris`);
         // Kolom 6 (No. KK): harus 1 baris
-        assert.equal(row.cells[6].text.length, 1, `Ukuran ${ukuran}: Kolom No. KK harus 1 baris`);
+        assert.equal(row.cells[6]!.text.length, 1, `Ukuran ${ukuran}: Kolom No. KK harus 1 baris`);
         // Kolom 7 (Tgl. Lahir): harus 1 baris
-        assert.equal(row.cells[7].text.length, 1, `Ukuran ${ukuran}: Kolom Tgl. Lahir harus 1 baris`);
+        assert.equal(row.cells[7]!.text.length, 1, `Ukuran ${ukuran}: Kolom Tgl. Lahir harus 1 baris`);
         // Kolom 8 (Status): harus 1 baris
-        assert.equal(row.cells[8].text.length, 1, `Ukuran ${ukuran}: Kolom Status harus 1 baris`);
+        assert.equal(row.cells[8]!.text.length, 1, `Ukuran ${ukuran}: Kolom Status harus 1 baris`);
       }
     }
   });

@@ -6,6 +6,7 @@ import {
   type HasilSkriningStatusFilter,
 } from "@/server/hasil-skrining";
 import { isValidScreeningFormName } from "@/lib/screening-form-definitions";
+import { sanitizeHeaderFilename } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -70,13 +71,14 @@ export async function GET(request: NextRequest) {
     });
 
     const buffer = await workbook.xlsx.writeBuffer();
+    const safeFilename = `${sanitizeHeaderFilename(filename.replace(/\.xlsx$/i, ""), "Hasil_Skrining", 140)}.xlsx`;
 
     return new NextResponse(Buffer.from(buffer), {
       status: 200,
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Disposition": `attachment; filename="${safeFilename}"`,
         "Cache-Control": "no-store, max-age=0",
       },
     });

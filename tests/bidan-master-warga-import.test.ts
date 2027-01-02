@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -22,7 +22,7 @@ import {
  * Helper untuk membuat Buffer berkas Excel (.xlsx) dengan kolom dan baris kustom.
  */
 async function createTestExcelBuffer(
-  rows: Record<string, any>[],
+  rows: Record<string, unknown>[],
   headers: readonly string[] = IMPORT_WARGA_EXPECTED_HEADERS,
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
@@ -48,7 +48,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
   const mockExistingNikDb = ["3303010101010099", "3303010101010088"];
   const mockDbClient = {
     master_warga: {
-      findMany: async (args: any) => {
+      findMany: async (args: { where?: { nik?: { in?: string[] } } }) => {
         const queryNiks: string[] = args?.where?.nik?.in || [];
         return queryNiks
           .filter((nik) => mockExistingNikDb.includes(nik))
@@ -56,6 +56,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
       },
     },
   };
+  const typedMockDb = mockDbClient as unknown as Parameters<typeof parseAndValidateImportExcel>[2];
 
   // ─── 1. FILE DAN BATAS IMPORT (§12.1) ───
   await t.test("1. File dan Batas Import (§12.1)", async (tSub) => {
@@ -64,7 +65,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const resultTxt = await parseAndValidateImportExcel(
       txtBuffer,
       "data_warga.csv",
-      mockDbClient as any,
+      typedMockDb,
     );
     assert.strictEqual(resultTxt.isValid, false);
     assert.ok(
@@ -78,7 +79,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const resultLarge = await parseAndValidateImportExcel(
       largeDummyBuffer,
       "data_warga.xlsx",
-      mockDbClient as any,
+      typedMockDb,
     );
     assert.strictEqual(resultLarge.isValid, false);
     assert.ok(
@@ -88,7 +89,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     );
 
     // 1.3 Batas maksimal 1.000 baris data
-    const rows1001: Record<string, any>[] = [];
+    const rows1001: Record<string, unknown>[] = [];
     for (let i = 1; i <= 1001; i++) {
       rows1001.push({
         nama: `Warga ${i}`,
@@ -106,7 +107,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const result1001 = await parseAndValidateImportExcel(
       buffer1001,
       "import_1001.xlsx",
-      mockDbClient as any,
+      typedMockDb,
     );
     assert.strictEqual(result1001.isValid, false);
     assert.ok(
@@ -159,7 +160,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const result = await parseAndValidateImportExcel(
       mixedBuffer,
       "mixed.xlsx",
-      mockDbClient as any,
+      typedMockDb,
     );
 
     // Sesuai prinsip All-or-Nothing: satu kesalahan membatalkan seluruh import
@@ -220,7 +221,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const result = await parseAndValidateImportExcel(
       dupBuffer,
       "duplicates.xlsx",
-      mockDbClient as any,
+      typedMockDb,
     );
 
     assert.strictEqual(result.isValid, false);
@@ -366,7 +367,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
         rt_rw: "01/01",
         no_kk: "3303010101000001",
         tanggal_lahir: "2000-01-01",
-        status_keluarga: "Keluarga Jauh" as any, // Invalid ENUM
+        status_keluarga: "Keluarga Jauh" as unknown as ImportWargaRowInput["status_keluarga"], // Invalid ENUM
         status_keaktifan_warga: "Aktif",
         status_pernikahan: "Belum Kawin",
       });
@@ -382,7 +383,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
         no_kk: "3303010101000001",
         tanggal_lahir: "2000-01-01",
         status_keluarga: "Kepala Keluarga",
-        status_keaktifan_warga: "Non-Aktif" as any, // Invalid ENUM (harus Aktif/Pindah/Meninggal)
+        status_keaktifan_warga: "Non-Aktif" as unknown as ImportWargaRowInput["status_keaktifan_warga"], // Invalid ENUM (harus Aktif/Pindah/Meninggal)
         status_pernikahan: "Belum Kawin",
       });
     });
@@ -393,7 +394,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
         importWargaRowSchema.parse({
           nama: "Testing Enum",
           nik: "3303010101010001",
-          jenis_kelamin: "Laki-laki" as any, // Format lama ditolak
+          jenis_kelamin: "Laki-laki" as unknown as ImportWargaRowInput["jenis_kelamin"], // Format lama ditolak
           rt_rw: "01/01",
           no_kk: "3303010101000001",
           tanggal_lahir: "2000-01-01",
@@ -402,8 +403,8 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
           status_pernikahan: "Belum Kawin",
         });
       },
-      (err: any) =>
-        err.message.includes("Jenis kelamin harus 'Laki-Laki' atau 'Perempuan'."),
+      (err: unknown) =>
+        (err as Error).message.includes("Jenis kelamin harus 'Laki-Laki' atau 'Perempuan'."),
     );
 
     // Jenis kelamin format baru (Laki-Laki) diterima
@@ -459,7 +460,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
     const result = await parseAndValidateImportExcel(
       buf,
       "derived.xlsx",
-      mockDbClient as any,
+      typedMockDb,
     );
 
     assert.strictEqual(result.isValid, true);
@@ -513,16 +514,17 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
       async () => {
         await executeImportWarga([]);
       },
-      (err: any) => err.message.includes("Tidak ada data warga"),
+      (err: unknown) => (err as Error).message.includes("Tidak ada data warga"),
     );
 
     // 10.2 Input dengan baris tidak valid ditolak sebelum transaksi
-    const invalidBatch: any[] = [
+    const invalidBatch: ImportWargaRowInput[] = [
       {
         nama: "Valid Person",
         nik: "3303010101010077",
         jenis_kelamin: "Laki-Laki",
         rt_rw: "01/01",
+        domisili: "Warga Asli",
         no_kk: "3303010101000001",
         tanggal_lahir: "1990-01-01",
         status_keluarga: "Kepala Keluarga",
@@ -534,6 +536,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
         nik: "123", // Invalid NIK
         jenis_kelamin: "Laki-Laki",
         rt_rw: "01/01",
+        domisili: "Warga Asli",
         no_kk: "3303010101000001",
         tanggal_lahir: "1990-01-01",
         status_keluarga: "Kepala Keluarga",
@@ -546,7 +549,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
       async () => {
         await executeImportWarga(invalidBatch);
       },
-      (err: any) => err.message.includes("Baris 3"),
+      (err: unknown) => (err as Error).message.includes("Baris 3"),
     );
 
     // 10.3 Eksekusi batch 27 warga berhasil secara atomik tanpa transaction timeout
@@ -645,7 +648,7 @@ test("Bidan Master Warga — Import Warga (.xlsx) Test Suite", async (t) => {
         async () => {
           await importWarga(rollbackBatch);
         },
-        (err: any) => err.message.includes("sudah terdaftar di database"),
+        (err: unknown) => (err as Error).message.includes("sudah terdaftar di database"),
       );
 
       // Verifikasi All-or-Nothing mutlak: Warga Baru 2 TIDAK BOLEH tersimpan di DB

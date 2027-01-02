@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getBidanDashboardSnapshot } from "@/server/bidan-dashboard";
 import { matchesRtRwFilter } from "@/lib/wilayah-config";
-import { requireAuthenticatedModule } from "../../../_authorization";
+import { requireBidanModule } from "../../../_authorization";
 import {
   generateHtmlDokumenPdf,
+  generatePdfBinary,
   formatFilenameWargaBelumSkrining,
   formatFilenameWargaBelumSkriningSemuaRw,
   formatSubjudulRwWargaBelumSkrining,
@@ -16,12 +17,14 @@ import {
   formatJenisKelaminPdf
 } from "@/lib/pdf";
 
+import { sanitizeHeaderFilename } from "@/lib/security";
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
   }
@@ -136,36 +139,52 @@ export async function GET(req: NextRequest) {
     };
 
     const html = generateHtmlDokumenPdf(doc);
+    const safeFilename = sanitizeHeaderFilename(
+      filename.replace(/\.pdf$/i, ""),
+      "Warga_Belum_Skrining",
+      120,
+    ) + ".pdf";
 
     if (format === "json") {
-      return NextResponse.json({
-        success: true,
-        filename,
-        html,
-        totalItems: wargaList.length
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          filename: safeFilename,
+          html,
+          totalItems: wargaList.length,
+        },
+        {
+          headers: { "Cache-Control": "no-store, max-age=0" },
+        },
+      );
     }
 
-    if (format === "download") {
-      return new NextResponse(html, {
+    if (format === "download" || format === "pdf") {
+      const pdfBytes = generatePdfBinary(doc);
+      return new NextResponse(Buffer.from(pdfBytes), {
         headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${filename}"`
-        }
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${safeFilename}"`,
+          "Cache-Control": "no-store, max-age=0",
+        },
       });
     }
 
     // Default: render HTML untuk cetak / preview
     return new NextResponse(html, {
       headers: {
-        "Content-Type": "text/html; charset=utf-8"
-      }
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store, max-age=0",
+      },
     });
   } catch (error) {
     console.error("Error exporting unscreened citizens PDF:", error);
     return NextResponse.json(
-      { error: "Internal Server Error" },
-      { status: 500 }
+      { error: "Terjadi gangguan sementara saat membuat dokumen PDF." },
+      {
+        status: 500,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
     );
   }
 }

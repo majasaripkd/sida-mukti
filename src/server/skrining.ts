@@ -65,6 +65,8 @@ import {
 import { advanceSynchronizationVersion, getOperationalDate, formatQueueNumber } from "@/server/queue";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { hitungStatusUsia, hitungDerivedWarga, TIMEZONE_CANONICAL, getCalendarDateInJakarta } from "@/lib/usia";
+import { hasDangerousObjectKey, isPlainObject } from "@/lib/security";
+import { SCREENING_FORM_SECTIONS } from "@/lib/screening-form-definitions";
 import { getAmbangUsia, type AturanStatusUsiaItem } from "@/lib/status-usia-config";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
 import { sinkronisasiDanSnapshotProfilSkrining } from "@/server/riwayat-data-awal";
@@ -509,6 +511,146 @@ export function deriveTanggalKunjungan(waktuDaftar: Date): Date {
   return new Date(`${year}-${month}-${day}T00:00:00.000Z`);
 }
 
+const ALLOWED_ANNUAL_FORMS_K2 = new Set(["Form Kesehatan Jiwa"]);
+const ALLOWED_ANNUAL_FORMS_K3 = new Set([
+  "Form Kesehatan Jiwa",
+  "Form SKILAS",
+  "Form AKS",
+]);
+
+function normalizeValidatedSkippedAnnualForms(
+  rawForms: string[] | undefined,
+  allowedSet: ReadonlySet<string>,
+): Set<string> {
+  const result = new Set<string>();
+  if (!Array.isArray(rawForms)) return result;
+  for (const item of rawForms.slice(0, 10)) {
+    if (typeof item === "string" && allowedSet.has(item)) {
+      result.add(item);
+    }
+  }
+  return result;
+}
+
+const COMPUTED_EDIT_METADATA_KEYS: Record<string, readonly string[]> = {
+  "Form Kesehatan Jiwa": ["skor", "label_skor", "jawaban_pertanyaan"],
+  "Form Dewasa/Lansia": ["imt", "imt_klasifikasi", "skor_puma", "puma_kategori"],
+  "Form AKS": ["total_skor", "tingkat_ketergantungan"],
+  "Form Ibu Hamil": ["kek"],
+  "Form Ibu Nifas/Menyusui": ["kek"],
+  "Form Anak/Remaja": ["imt", "klasifikasi_imt"],
+};
+
+function getAllowedEditableKeys(kategoriForm: string): Set<string> {
+  const allowed = new Set<string>();
+  const sections = SCREENING_FORM_SECTIONS[kategoriForm];
+  if (sections) {
+    for (const sec of sections) {
+      for (const field of sec.fields) {
+        if (!field.disabled && !field.readOnly) {
+          allowed.add(field.key);
+          if (field.aliasKeys) {
+            for (const alias of field.aliasKeys) {
+              allowed.add(alias);
+            }
+          }
+        }
+      }
+    }
+  }
+  const extra = COMPUTED_EDIT_METADATA_KEYS[kategoriForm];
+  if (extra) {
+    for (const k of extra) allowed.add(k);
+  }
+  // Juga izinkan field kontak opsional non-locked bila dikirim saat edit
+  allowed.add("no_hp");
+  return allowed;
+}
+
+function sanitizeUpdatedFields(
+  kategoriForm: string,
+  updatedFields: Record<string, unknown>,
+  lockedKeys: readonly string[],
+): Record<string, unknown> {
+  if (!isPlainObject(updatedFields)) {
+    throw new Error("Payload pembaruan hasil skrining harus berupa objek.");
+  }
+  if (hasDangerousObjectKey(updatedFields)) {
+    throw new Error("Payload pembaruan mengandung kunci yang tidak diizinkan.");
+  }
+  const allowedKeys = getAllowedEditableKeys(kategoriForm);
+  const lockedSet = new Set(lockedKeys);
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(updatedFields)) {
+    if (lockedSet.has(key)) continue;
+    if (!allowedKeys.has(key)) continue;
+    sanitized[key] = value;
+  }
+  return sanitized;
+}
+
+function resolveHasilSkriningOriginCluster(record: {
+  kategori_form_skrining: string;
+  sesi_kehamilan_id: string | null;
+  riwayat_pendaftaran?: {
+    sasaran_saat_daftar?: string | null;
+    hasil_skrining?: Array<{ kategori_form_skrining: string }>;
+    antrean?: { kategori?: string | null } | null;
+  } | null;
+}): "KLUSTER_2" | "KLUSTER_3" {
+  if (K2_PRIMARY_FORMS.includes(record.kategori_form_skrining as (typeof K2_PRIMARY_FORMS)[number])) {
+    return "KLUSTER_2";
+  }
+  if (
+    record.kategori_form_skrining === "Form Dewasa/Lansia" ||
+    record.kategori_form_skrining === "Form SKILAS" ||
+    record.kategori_form_skrining === "Form AKS"
+  ) {
+    return "KLUSTER_3";
+  }
+  const siblings = record.riwayat_pendaftaran?.hasil_skrining ?? [];
+  if (
+    siblings.some((s) =>
+      K2_PRIMARY_FORMS.includes(s.kategori_form_skrining as (typeof K2_PRIMARY_FORMS)[number]),
+    )
+  ) {
+    return "KLUSTER_2";
+  }
+  if (
+    siblings.some(
+      (s) =>
+        s.kategori_form_skrining === "Form Dewasa/Lansia" ||
+        s.kategori_form_skrining === "Form SKILAS" ||
+        s.kategori_form_skrining === "Form AKS",
+    )
+  ) {
+    return "KLUSTER_3";
+  }
+  if (record.sesi_kehamilan_id !== null) {
+    return "KLUSTER_2";
+  }
+  if (record.riwayat_pendaftaran?.antrean?.kategori === "KLUSTER_2") {
+    return "KLUSTER_2";
+  }
+  if (record.riwayat_pendaftaran?.antrean?.kategori === "KLUSTER_3") {
+    return "KLUSTER_3";
+  }
+  const sasaran = record.riwayat_pendaftaran?.sasaran_saat_daftar ?? "";
+  if (
+    sasaran === "Ibu Hamil" ||
+    sasaran === "Ibu Nifas" ||
+    sasaran === "Ibu Menyusui" ||
+    sasaran === "Bayi" ||
+    sasaran === "Balita" ||
+    sasaran === "Apras" ||
+    sasaran === "Anak" ||
+    sasaran === "Remaja"
+  ) {
+    return "KLUSTER_2";
+  }
+  return "KLUSTER_3";
+}
+
 export async function simpanHasilSkriningK2(
   payload: SplitPayloadK2Input,
   options?: SimpanHasilSkriningK2Options,
@@ -631,7 +773,10 @@ export async function simpanHasilSkriningK2(
         );
         const isKjEligible = formsEligible.some((f) => f.jenis_form === "Form Kesehatan Jiwa");
         const kjSudahTerisi = isKjEligible ? await cekRiwayatKesehatanJiwa(payload_utama.warga_id, tahunBerjalan, tx) : true;
-        const skippedSet = new Set(options?.skippedAnnualForms ?? []);
+        const skippedSet = normalizeValidatedSkippedAnnualForms(
+          options?.skippedAnnualForms,
+          ALLOWED_ANNUAL_FORMS_K2,
+        );
         if (isKjEligible && !kjSudahTerisi && !skippedSet.has("Form Kesehatan Jiwa")) {
           pendingRec.push("Form Kesehatan Jiwa");
         }
@@ -838,10 +983,14 @@ export async function simpanHasilSkriningK2(
 
     // ─── §13 Split — Form Kesehatan Jiwa (shared component K2) ───────────────
     if (payload_kesehatan_jiwa != null && !options?.skipAnnualFollowUp) {
-      // §14.1 — Backend security: validasi usia server-side ≥ 18
-      if (usiaServerSide < 18) {
+      const ambangK2 = getAmbangUsia(aturanAktifK2);
+      const isKjAllowedK2 = formsEligible.some(
+        (f) => f.jenis_form === "Form Kesehatan Jiwa",
+      );
+      // §14.1 — Backend security: validasi usia server-side terhadap ambang dinamis aktif
+      if (usiaServerSide < ambangK2.dewasaMinTahun || !isKjAllowedK2) {
         throw new Error(
-          "Form Kesehatan Jiwa tidak dapat diisi untuk sasaran berusia di bawah 18 tahun.",
+          `Form Kesehatan Jiwa tidak dapat diisi untuk sasaran berusia di bawah ${ambangK2.dewasaMinTahun} tahun.`,
         );
       }
 
@@ -863,7 +1012,7 @@ export async function simpanHasilSkriningK2(
       const pjKj = (payload_kesehatan_jiwa.payload_jawaban ?? {}) as Record<string, unknown>;
       const payloadJawabanKjSnapshotted: Record<string, unknown> = {
         ...pjKj,
-        usia: typeof pjKj["usia"] === "number" ? pjKj["usia"] : usiaServerSide,
+        usia: usiaServerSide,
       };
 
       // §3.8 — Server-side evaluation kesimpulan_rujukan Form Kesehatan Jiwa
@@ -892,7 +1041,10 @@ export async function simpanHasilSkriningK2(
     const kjSudahTerisi = isKjEligible
       ? await cekRiwayatKesehatanJiwa(payload_utama.warga_id, tahunBerjalan, tx)
       : true;
-    const skippedSet = new Set(options?.skippedAnnualForms ?? []);
+    const skippedSet = normalizeValidatedSkippedAnnualForms(
+      options?.skippedAnnualForms,
+      ALLOWED_ANNUAL_FORMS_K2,
+    );
     const pendingAnnualForms: string[] = [];
     if (isKjEligible && !kjSudahTerisi && !skippedSet.has("Form Kesehatan Jiwa")) {
       pendingAnnualForms.push("Form Kesehatan Jiwa");
@@ -1191,7 +1343,10 @@ export async function simpanHasilSkriningK3(
         const skilasSudahTerisi = isSkilasEligible ? await cekRiwayatSkilas(payload_utama.warga_id, tahunBerjalan, tx) : true;
         const isKjEligible = formsEligible.some((f) => f.jenis_form === "Form Kesehatan Jiwa");
         const kjSudahTerisi = isKjEligible ? await cekRiwayatKesehatanJiwa(payload_utama.warga_id, tahunBerjalan, tx) : true;
-        const skippedSet = new Set(options?.skippedAnnualForms ?? []);
+        const skippedSet = normalizeValidatedSkippedAnnualForms(
+          options?.skippedAnnualForms,
+          ALLOWED_ANNUAL_FORMS_K3,
+        );
         if (isKjEligible && !kjSudahTerisi && !skippedSet.has("Form Kesehatan Jiwa")) pendingRec.push("Form Kesehatan Jiwa");
         if (isSkilasEligible && !skilasSudahTerisi && !skippedSet.has("Form SKILAS")) pendingRec.push("Form SKILAS");
         if (isAksEligible && !aksSudahTerisi && !skippedSet.has("Form AKS")) pendingRec.push("Form AKS");
@@ -1318,10 +1473,10 @@ export async function simpanHasilSkriningK3(
       const kesimpulanRujukanDewasaLansia = s3Rujukan || s5Rujukan || s6TbcRujukan;
       const indikatorTbcPositifDewasaLansia = s6TbcRujukan;
 
-      // §16.4 Snapshot usia pada payload_jawaban
+      // §16.4 Snapshot usia pada payload_jawaban (selalu paksa usia server-side)
       const payloadJawabanUtamaSnapshotted: Record<string, unknown> = {
         ...pjDewasa,
-        usia: typeof pjDewasa["usia"] === "number" ? pjDewasa["usia"] : usiaServerSide,
+        usia: usiaServerSide,
       };
       const payloadJawabanUtamaTersinkron = await sinkronisasiDanSnapshotProfilSkrining(tx, {
         wargaId: payload_utama.warga_id,
@@ -1353,9 +1508,12 @@ export async function simpanHasilSkriningK3(
 
     // ─── §13 Split — Form Kesehatan Jiwa (form tahunan K3) ───────────────────
     if (payload_kesehatan_jiwa != null && !options?.skipAnnualFollowUp) {
-      if (usiaServerSide < 18) {
+      const isKjAllowedK3 = formsEligible.some(
+        (f) => f.jenis_form === "Form Kesehatan Jiwa",
+      );
+      if (usiaServerSide < ambangK3.dewasaMinTahun || !isKjAllowedK3) {
         throw new Error(
-          "Form Kesehatan Jiwa tidak dapat diisi untuk sasaran berusia di bawah 18 tahun.",
+          `Form Kesehatan Jiwa tidak dapat diisi untuk sasaran berusia di bawah ${ambangK3.dewasaMinTahun} tahun.`,
         );
       }
 
@@ -1386,7 +1544,7 @@ export async function simpanHasilSkriningK3(
         const pjKj = (payload_kesehatan_jiwa.payload_jawaban ?? {}) as Record<string, unknown>;
         const payloadJawabanKjSnapshotted: Record<string, unknown> = {
           ...pjKj,
-          usia: typeof pjKj["usia"] === "number" ? pjKj["usia"] : usiaServerSide,
+          usia: usiaServerSide,
         };
 
         // §3.8 — Server-side evaluation kesimpulan_rujukan Form Kesehatan Jiwa
@@ -1414,11 +1572,14 @@ export async function simpanHasilSkriningK3(
       }
     }
 
-    // ─── §13 Split — Form SKILAS (form tahunan, usia ≥ 60) ───────────────────
+    // ─── §13 Split — Form SKILAS (form tahunan, usia ≥ ambang Lansia aktif) ──
     if (payload_skilas != null && !options?.skipAnnualFollowUp) {
-      if (usiaServerSide < 60) {
+      const isSkilasAllowedK3 = formsEligible.some(
+        (f) => f.jenis_form === "Form SKILAS",
+      );
+      if (usiaServerSide < ambangK3.lansiaMinTahun || !isSkilasAllowedK3) {
         throw new Error(
-          "Form SKILAS hanya dapat diisi untuk sasaran berusia 60 tahun ke atas.",
+          `Form SKILAS hanya dapat diisi untuk sasaran berusia ${ambangK3.lansiaMinTahun} tahun ke atas.`,
         );
       }
 
@@ -1476,7 +1637,7 @@ export async function simpanHasilSkriningK3(
 
         const payloadJawabanSkilasSnapshotted: Record<string, unknown> = {
           ...pjSkilas,
-          usia: typeof pjSkilas["usia"] === "number" ? pjSkilas["usia"] : usiaServerSide,
+          usia: usiaServerSide,
         };
 
         const kesimpulanRujukanSkilas = evaluasiIndikatorSection2Skilas(
@@ -1504,11 +1665,14 @@ export async function simpanHasilSkriningK3(
       }
     }
 
-    // ─── §13 Split — Form AKS (form tahunan, usia ≥ 60) ─────────────────────
+    // ─── §13 Split — Form AKS (form tahunan, usia ≥ ambang Lansia aktif) ─────
     if (payload_aks != null && !options?.skipAnnualFollowUp) {
-      if (usiaServerSide < 60) {
+      const isAksAllowedK3 = formsEligible.some(
+        (f) => f.jenis_form === "Form AKS",
+      );
+      if (usiaServerSide < ambangK3.lansiaMinTahun || !isAksAllowedK3) {
         throw new Error(
-          "Form AKS hanya dapat diisi untuk sasaran berusia 60 tahun ke atas.",
+          `Form AKS hanya dapat diisi untuk sasaran berusia ${ambangK3.lansiaMinTahun} tahun ke atas.`,
         );
       }
 
@@ -1566,7 +1730,7 @@ export async function simpanHasilSkriningK3(
 
         const payloadJawabanAksSnapshotted: Record<string, unknown> = {
           ...pjAks,
-          usia: typeof pjAks["usia"] === "number" ? pjAks["usia"] : usiaServerSide,
+          usia: usiaServerSide,
         };
         const payloadJawabanAksTersinkron = await sinkronisasiDanSnapshotProfilSkrining(tx, {
           wargaId: payload_utama.warga_id,
@@ -1618,7 +1782,10 @@ export async function simpanHasilSkriningK3(
       ? await cekRiwayatAks(payload_utama.warga_id, tahunBerjalan, tx)
       : true;
 
-    const skippedSet = new Set(options?.skippedAnnualForms ?? []);
+    const skippedSet = normalizeValidatedSkippedAnnualForms(
+      options?.skippedAnnualForms,
+      ALLOWED_ANNUAL_FORMS_K3,
+    );
     const pendingAnnualForms: string[] = [];
     if (isKjEligible && !kjSudahTerisi && !skippedSet.has("Form Kesehatan Jiwa")) {
       pendingAnnualForms.push("Form Kesehatan Jiwa");
@@ -2494,6 +2661,7 @@ export interface KunjunganFormItem {
 export async function getRiwayatKunjunganPerForm(
   wargaId: number,
   kategoriForm: string,
+  options?: { originCluster?: "KLUSTER_2" | "KLUSTER_3" },
 ): Promise<KunjunganFormItem[]> {
   const records = await prisma.hasil_skrining.findMany({
     where: {
@@ -2507,13 +2675,31 @@ export async function getRiwayatKunjunganPerForm(
           waktu_daftar: true,
           sasaran_saat_daftar: true,
           petugas_nama_snapshot: true,
+          hasil_skrining: {
+            select: { kategori_form_skrining: true },
+          },
+          antrean: {
+            select: { kategori: true },
+          },
         },
       },
     },
     orderBy: [{ tanggal_kunjungan: "desc" }, { id: "desc" }],
   });
 
-  return records.map((r) => ({
+  const filteredRecords =
+    options?.originCluster && kategoriForm === "Form Kesehatan Jiwa"
+      ? records.filter(
+          (r) =>
+            resolveHasilSkriningOriginCluster({
+              kategori_form_skrining: r.kategori_form_skrining,
+              sesi_kehamilan_id: r.sesi_kehamilan_id,
+              riwayat_pendaftaran: r.riwayat_pendaftaran,
+            }) === options.originCluster,
+        )
+      : records;
+
+  return filteredRecords.map((r) => ({
     hasilSkriningId: r.id,
     riwayatPendaftaranId: r.riwayat_pendaftaran_id,
     tanggalKunjungan: r.tanggal_kunjungan.toISOString().slice(0, 10),
@@ -2549,7 +2735,7 @@ export async function updateHasilSkriningK2(
   jabatanAktor: string = "Meja Kluster 2",
   options?: { pengeditKaderId?: number | null },
 ): Promise<{ success: boolean; kesimpulanRujukan: boolean; indikatorTbcPositif: boolean }> {
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.hasil_skrining.findUniqueOrThrow({
       where: { id: hasilSkriningId },
       include: {
@@ -2564,21 +2750,39 @@ export async function updateHasilSkriningK2(
           },
         },
         riwayat_pendaftaran: {
-          select: { id: true, tanggal_pendaftaran: true },
+          select: {
+            id: true,
+            tanggal_pendaftaran: true,
+            sasaran_saat_daftar: true,
+            hasil_skrining: { select: { kategori_form_skrining: true } },
+            antrean: { select: { kategori: true } },
+          },
         },
       },
     });
 
-    // Validasi Otoritas Meja Kluster 2 (K2_PRIMARY_FORMS + Form Kesehatan Jiwa)
+    // Validasi Otoritas Meja Kluster 2 (K2_PRIMARY_FORMS + Form Kesehatan Jiwa asal K2)
     if (!CANONICAL_K2_FORMS.includes(existing.kategori_form_skrining as (typeof CANONICAL_K2_FORMS)[number])) {
       throw new Error(
         `Kategori form "${existing.kategori_form_skrining}" tidak berada dalam kewenangan Meja Kluster 2.`
       );
     }
 
-    // §3.7 & _Global/03.md §17.2 — Pembatasan berdasarkan periode laporan dan aturan immutability:
-    // Data atau atribut yang memengaruhi histori laporan pada periode yang telah berjalan
-    // tidak boleh diubah apabila perubahan tersebut menyebabkan retrospeksi terhadap histori agregasi atau Data Register.
+    if (
+      jabatanAktor !== "Bidan" &&
+      existing.kategori_form_skrining === "Form Kesehatan Jiwa" &&
+      resolveHasilSkriningOriginCluster({
+        kategori_form_skrining: existing.kategori_form_skrining,
+        sesi_kehamilan_id: existing.sesi_kehamilan_id,
+        riwayat_pendaftaran: existing.riwayat_pendaftaran,
+      }) !== "KLUSTER_2"
+    ) {
+      throw new Error(
+        "Record Form Kesehatan Jiwa ini berasal dari Meja Kluster 3 dan tidak dapat diubah oleh Meja Kluster 2.",
+      );
+    }
+
+    // §3.7 & _Global/03.md §17.2 — Pembatasan berdasarkan periode laporan dan aturan immutability
     const visitDate = existing.tanggal_kunjungan;
     const now = new Date();
     const { year: visitYear, month: visitMonth } = getCalendarDateInJakarta(visitDate);
@@ -2591,18 +2795,12 @@ export async function updateHasilSkriningK2(
       );
     }
 
-    const currentPayload = (existing.payload_jawaban ?? {}) as Record<string, unknown>;
-    const mergedPayload: Record<string, unknown> = {
-      ...currentPayload,
-      ...updatedFields,
-    };
-
-    // Pastikan field identitas absolut dan snapshot locked tidak tertimpa nilai baru
     const LOCKED_KEYS = [
       "usia",
       "usia_bulan",
       "nama",
       "nik",
+      "no_kk",
       "tanggal_lahir",
       "jenis_kelamin",
       "rt_rw",
@@ -2613,9 +2811,23 @@ export async function updateHasilSkriningK2(
       "waktu_ke_posyandu",
     ];
 
+    const safeUpdatedFields = sanitizeUpdatedFields(
+      existing.kategori_form_skrining,
+      updatedFields,
+      LOCKED_KEYS,
+    );
+
+    const currentPayload = (existing.payload_jawaban ?? {}) as Record<string, unknown>;
+    const mergedPayload: Record<string, unknown> = {
+      ...currentPayload,
+      ...safeUpdatedFields,
+    };
+
     for (const key of LOCKED_KEYS) {
       if (currentPayload[key] !== undefined) {
         mergedPayload[key] = currentPayload[key];
+      } else {
+        delete mergedPayload[key];
       }
     }
 
@@ -2666,24 +2878,32 @@ export async function updateHasilSkriningK2(
       },
     });
 
-    // Catat log aktivitas audit
-    await recordLogAktivitas({
-      kategori_aktivitas: "Data Warga",
-      jenis_ikon_status: "Info",
-      nama_aktor_snapshot: namaAktor,
-      jabatan_aktor_snapshot: jabatanAktor,
-      deskripsi_aktivitas: `Pembaruan data hasil skrining (${existing.kategori_form_skrining}) warga ${existing.master_warga.nama}`,
-    });
-
     return {
       success: true,
       kesimpulanRujukan,
       indikatorTbcPositif,
+      kategoriForm: existing.kategori_form_skrining,
+      wargaNama: existing.master_warga.nama,
     };
   }, {
     maxWait: 15000,
     timeout: 30000,
   });
+
+  // Catat log aktivitas di luar transaksi agar tidak menghasilkan log hantu saat rollback
+  await recordLogAktivitas({
+    kategori_aktivitas: "Data Warga",
+    jenis_ikon_status: "Info",
+    nama_aktor_snapshot: namaAktor,
+    jabatan_aktor_snapshot: jabatanAktor,
+    deskripsi_aktivitas: `Pembaruan data hasil skrining (${result.kategoriForm}) warga ${result.wargaNama}`,
+  });
+
+  return {
+    success: result.success,
+    kesimpulanRujukan: result.kesimpulanRujukan,
+    indikatorTbcPositif: result.indikatorTbcPositif,
+  };
 }
 
 export interface ValidasiAksiSkriningK2Result {
@@ -3452,7 +3672,7 @@ export async function updateHasilSkriningK3(
   jabatanAktor: string = "Meja Kluster 3",
   options?: { pengeditKaderId?: number | null },
 ): Promise<{ success: boolean; kesimpulanRujukan: boolean; indikatorTbcPositif: boolean }> {
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.hasil_skrining.findUniqueOrThrow({
       where: { id: hasilSkriningId },
       include: {
@@ -3467,7 +3687,13 @@ export async function updateHasilSkriningK3(
           },
         },
         riwayat_pendaftaran: {
-          select: { id: true, tanggal_pendaftaran: true },
+          select: {
+            id: true,
+            tanggal_pendaftaran: true,
+            sasaran_saat_daftar: true,
+            hasil_skrining: { select: { kategori_form_skrining: true } },
+            antrean: { select: { kategori: true } },
+          },
         },
       },
     });
@@ -3476,6 +3702,20 @@ export async function updateHasilSkriningK3(
     if (!CANONICAL_K3_FORMS.includes(existing.kategori_form_skrining as (typeof CANONICAL_K3_FORMS)[number])) {
       throw new Error(
         `Kategori form "${existing.kategori_form_skrining}" tidak berada dalam kewenangan Meja Kluster 3.`
+      );
+    }
+
+    if (
+      jabatanAktor !== "Bidan" &&
+      existing.kategori_form_skrining === "Form Kesehatan Jiwa" &&
+      resolveHasilSkriningOriginCluster({
+        kategori_form_skrining: existing.kategori_form_skrining,
+        sesi_kehamilan_id: existing.sesi_kehamilan_id,
+        riwayat_pendaftaran: existing.riwayat_pendaftaran,
+      }) !== "KLUSTER_3"
+    ) {
+      throw new Error(
+        "Record Form Kesehatan Jiwa ini berasal dari Meja Kluster 2 dan tidak dapat diubah oleh Meja Kluster 3.",
       );
     }
 
@@ -3492,12 +3732,6 @@ export async function updateHasilSkriningK3(
       );
     }
 
-    const currentPayload = (existing.payload_jawaban ?? {}) as Record<string, unknown>;
-    const mergedPayload: Record<string, unknown> = {
-      ...currentPayload,
-      ...updatedFields,
-    };
-
     // Pastikan field identitas absolut dan locked tidak tertimpa nilai baru (§2.3, §8.2)
     const LOCKED_KEYS = [
       "usia",
@@ -3510,6 +3744,18 @@ export async function updateHasilSkriningK3(
       "rt_rw",
       "waktu_ke_posyandu",
     ];
+
+    const safeUpdatedFields = sanitizeUpdatedFields(
+      existing.kategori_form_skrining,
+      updatedFields,
+      LOCKED_KEYS,
+    );
+
+    const currentPayload = (existing.payload_jawaban ?? {}) as Record<string, unknown>;
+    const mergedPayload: Record<string, unknown> = {
+      ...currentPayload,
+      ...safeUpdatedFields,
+    };
 
     for (const key of LOCKED_KEYS) {
       if (currentPayload[key] !== undefined) {
@@ -3567,23 +3813,32 @@ export async function updateHasilSkriningK3(
       },
     });
 
-    await recordLogAktivitas({
-      kategori_aktivitas: "Data Warga",
-      jenis_ikon_status: "Info",
-      nama_aktor_snapshot: namaAktor,
-      jabatan_aktor_snapshot: jabatanAktor,
-      deskripsi_aktivitas: `Pembaruan data hasil skrining (${existing.kategori_form_skrining}) warga ${existing.master_warga.nama}`,
-    });
-
     return {
       success: true,
       kesimpulanRujukan,
       indikatorTbcPositif,
+      kategoriForm: existing.kategori_form_skrining,
+      wargaNama: existing.master_warga.nama,
     };
   }, {
     maxWait: 15000,
     timeout: 30000,
   });
+
+  // Catat log aktivitas di luar transaksi agar tidak menghasilkan log hantu saat rollback
+  await recordLogAktivitas({
+    kategori_aktivitas: "Data Warga",
+    jenis_ikon_status: "Info",
+    nama_aktor_snapshot: namaAktor,
+    jabatan_aktor_snapshot: jabatanAktor,
+    deskripsi_aktivitas: `Pembaruan data hasil skrining (${result.kategoriForm}) warga ${result.wargaNama}`,
+  });
+
+  return {
+    success: result.success,
+    kesimpulanRujukan: result.kesimpulanRujukan,
+    indikatorTbcPositif: result.indikatorTbcPositif,
+  };
 }
 
 // ─── Submenu Kewajiban Tahunan (Daftar Unik per Warga, Read-Only) ────────────

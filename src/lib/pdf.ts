@@ -721,14 +721,9 @@ export function isWargaBelumSkriningDokumen(doc: DokumenPdfPosyandu): boolean {
   if (doc.layout === "warga_belum_skrining") return true;
   if (doc.layout === "standar" || doc.layout === "tugas_kader" || doc.layout === "jadwal_posyandu") return false;
 
-  if (doc.subjudul) return true;
-
   const upper = doc.judul_dokumen?.toUpperCase() || "";
-  if (upper.includes("WARGA BELUM MELAKUKAN SKRINING -") || upper.includes("WARGA BELUM SKRINING -")) {
-    return true;
-  }
-  if ((upper.includes("WARGA BELUM MELAKUKAN SKRINING") || upper.includes("WARGA BELUM SKRINING")) && !doc.periode) {
-    return true;
+  if (upper.includes("WARGA BELUM MELAKUKAN SKRINING")) {
+    return !doc.periode || upper.includes(" -");
   }
   return false;
 }
@@ -771,7 +766,10 @@ function escapeHtml(text: string): string {
  * Menghapus anotasi teks seperti '(NIK Sementara)' dan karakter non-digit lainnya.
  */
 export function sanitizeNik(nik: unknown): string {
-  if (typeof nik === "number") return String(nik);
+  if (typeof nik === "number") {
+    if (!Number.isSafeInteger(nik) || nik < 0) return "-";
+    return String(nik);
+  }
   if (typeof nik !== "string" || !nik.trim()) return "-";
   const cleaned = nik.replace(/\D/g, "");
   return cleaned.length > 0 ? cleaned : "-";
@@ -914,7 +912,11 @@ export function generateHtmlDokumenPdf(input: DokumenPdfPosyandu): string {
               : isJkCol
                 ? formatJenisKelaminPdf(cell)
                 : cell;
-            const align = isTugasKader ? "center" : (alignCols?.[i] || "center");
+            const rawAlign = isTugasKader ? "center" : alignCols?.[i];
+            const align =
+              rawAlign === "left" || rawAlign === "center" || rawAlign === "right"
+                ? rawAlign
+                : "center";
 
             const isNamaCol = colHeader === "NAMA" || colHeader === "NAMA WARGA";
             const isNowrapCol = !isNamaCol;
@@ -1144,7 +1146,7 @@ export function generateHtmlDokumenPdf(input: DokumenPdfPosyandu): string {
     <!-- Informasi Tempat, Tanggal, dan Nama Bidan (§5.1 & §5.2) -->
     <div class="footer-ekspor-container" id="informasi-ekspor-container">
       <div class="footer-ekspor-box">
-        <div class="footer-tempat-tanggal" id="tempat-tanggal-ekspor">${barisTempatTanggal}</div>
+        <div class="footer-tempat-tanggal" id="tempat-tanggal-ekspor">${escapeHtml(barisTempatTanggal)}</div>
         <div class="footer-nama-bidan" id="nama-bidan-ekspor">${escapeHtml(doc.nama_bidan)}</div>
       </div>
     </div>
@@ -1426,6 +1428,7 @@ export function generatePdfBinary(input: DokumenPdfPosyandu): Uint8Array {
   };
 
   let currentY = drawHeaderBlock(pageHeight - margin - 15);
+  const footerSafetyMargin = (isTugasKader || isWargaBelumSkrining || isJadwalPosyandu) ? (isA4 ? 30 : 20) : (isA4 ? 110 : 80);
 
   // Render Isi Utama (§4.1, §4.2)
   if (doc.isi_utama.tipe === "tabel") {
@@ -1502,12 +1505,15 @@ export function generatePdfBinary(input: DokumenPdfPosyandu): Uint8Array {
         }
         const hText = String(headers[i]);
         const hFontSize = isA4 ? (numCols >= 6 ? 9 : 9.5) : (numCols >= 6 ? 5.5 : 7);
-        const hLines = hText.split("\n");
+        const hLines = hText.includes("\n")
+          ? hText.split("\n")
+          : wrapPdfText(hText, colW - (isA4 ? 8 : 4), hFontSize, true);
         if (hLines.length === 1) {
-          const hTextW = getTextWidth(hText, hFontSize, true);
+          const line = hLines[0]!;
+          const hTextW = getTextWidth(line, hFontSize, true);
           const textX = curX + (colW - hTextW) / 2;
           const textY = currentY + (headerHeight - hFontSize) / 2 + 1.5;
-          drawText(hText, textX, textY, "/F1", hFontSize, 0.07, 0.09, 0.15);
+          drawText(line, textX, textY, "/F1", hFontSize, 0.07, 0.09, 0.15);
         } else {
           const hLineSpacing = hFontSize * 1.15;
           const totalH = hLines.length * hLineSpacing;
@@ -1524,8 +1530,6 @@ export function generatePdfBinary(input: DokumenPdfPosyandu): Uint8Array {
     };
 
     drawTableHeader();
-
-    const footerSafetyMargin = (isTugasKader || isWargaBelumSkrining || isJadwalPosyandu) ? (isA4 ? 30 : 20) : (isA4 ? 110 : 80);
 
     for (let rIdx = 0; rIdx < rows.length; rIdx++) {
       const row = rows[rIdx]!;
@@ -1623,23 +1627,53 @@ export function generatePdfBinary(input: DokumenPdfPosyandu): Uint8Array {
   } else if (doc.isi_utama.tipe === "daftar") {
     const items = doc.isi_utama.items;
     const isNum = doc.isi_utama.jenis === "nomor";
+    const listFontSize = isA4 ? 10.5 : 9;
+    const listLineHeight = isA4 ? 15 : 12.5;
+    const maxListWidth = contentWidth - 20;
     for (let i = 0; i < items.length; i++) {
-      currentY -= 18;
-      const bullet = isNum ? `${i + 1}. ` : "• ";
-      drawText(bullet + items[i], margin + 15, currentY, "/F2", isA4 ? 10.5 : 9);
+      // Gunakan ASCII "- " agar lolos encoding WinAnsi / escapePdfText tanpa mojibake
+      const bullet = isNum ? `${i + 1}. ` : "- ";
+      const wrappedLines = wrapPdfText(bullet + String(items[i] ?? ""), maxListWidth, listFontSize, false);
+      for (const line of wrappedLines) {
+        if (currentY - listLineHeight < margin + footerSafetyMargin) {
+          pagesStreams.push([]);
+          currentPageIdx++;
+          currentY = pageHeight - margin - 20;
+        }
+        currentY -= listLineHeight;
+        drawText(line, margin + 15, currentY, "/F2", listFontSize);
+      }
+      currentY -= 4;
     }
   } else if (doc.isi_utama.tipe === "teks") {
     const paragraphs = Array.isArray(doc.isi_utama.konten)
       ? doc.isi_utama.konten
       : [doc.isi_utama.konten];
+    const textFontSize = isA4 ? 10.5 : 9;
+    const textLineHeight = isA4 ? 15 : 12.5;
     for (const p of paragraphs) {
-      currentY -= 20;
-      drawText(p, margin, currentY, "/F2", isA4 ? 10.5 : 9);
+      const wrappedLines = wrapPdfText(String(p ?? ""), contentWidth, textFontSize, false);
+      for (const line of wrappedLines) {
+        if (currentY - textLineHeight < margin + footerSafetyMargin) {
+          pagesStreams.push([]);
+          currentPageIdx++;
+          currentY = pageHeight - margin - 20;
+        }
+        currentY -= textLineHeight;
+        drawText(line, margin, currentY, "/F2", textFontSize);
+      }
+      currentY -= 6;
     }
   }
 
   if (!isTugasKader && !isWargaBelumSkrining && !isJadwalPosyandu) {
     // 6. Informasi Tempat, Tanggal, dan Nama Bidan (§5.1, §5.2)
+    const sigBlockNeeded = isA4 ? 95 : 70;
+    if (currentY - sigBlockNeeded < margin) {
+      pagesStreams.push([]);
+      currentPageIdx++;
+      currentY = pageHeight - margin - 20;
+    }
     currentY -= isA4 ? 35 : 24;
 
     const tempatTanggalTeks = formatBarisTempatTanggalEkspor(doc.waktu_ekspor);
@@ -2241,7 +2275,7 @@ export function bukaWhatsAppFallback(filename?: string): void {
             window.location.href = `whatsapp://send?text=${teksPesan}`;
           }
         } else if (typeof window.open === "function") {
-          window.open("https://web.whatsapp.com", "_blank");
+          window.open("https://web.whatsapp.com", "_blank", "noopener,noreferrer");
         }
       } catch {
         // Abaikan jika ada restriksi lingkungan browser

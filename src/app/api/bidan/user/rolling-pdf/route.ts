@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
+import { sanitizeHeaderFilename } from "@/lib/security";
 import {
   buildDokumenPdfPenugasanKader,
   generateHtmlDokumenPdf,
@@ -19,20 +20,9 @@ export const runtime = "nodejs";
  * - _Global/06.md §1-§10
  */
 export async function GET(req: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak mengakses ekspor PDF penugasan kader.",
-      },
-      { status: 403 }
-    );
   }
 
   try {
@@ -52,16 +42,20 @@ export async function GET(req: NextRequest) {
         useCanonicalFilename: true,
       });
 
-    const exportFilename = canonicalFilename || filename;
+    const exportFilenameRaw = canonicalFilename || filename;
+    const exportFilename = `${sanitizeHeaderFilename(exportFilenameRaw.replace(/\.pdf$/i, ""), "Tugas_Kader", 120)}.pdf`;
     const html = generateHtmlDokumenPdf(doc);
 
     if (format === "json") {
-      return NextResponse.json({
-        success: true,
-        filename: exportFilename,
-        html,
-        totalItems,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          filename: exportFilename,
+          html,
+          totalItems,
+        },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
     }
 
     if (format === "download" || format === "pdf") {
@@ -70,27 +64,26 @@ export async function GET(req: NextRequest) {
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `attachment; filename="${exportFilename}"`,
+          "Cache-Control": "no-store, max-age=0",
         },
       });
     }
-
 
     // Default: render HTML untuk cetak / preview dokumen
     return new NextResponse(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store, max-age=0",
       },
     });
   } catch (error) {
-    const errorMsg =
-      error instanceof Error ? error.message : "Terjadi kesalahan saat memproses ekspor PDF penugasan.";
-
+    console.error("[GET /api/bidan/user/rolling-pdf] Error:", error);
     return NextResponse.json(
       {
         success: false,
-        error: errorMsg,
+        error: "Terjadi kesalahan saat memproses ekspor PDF penugasan.",
       },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   }
 }

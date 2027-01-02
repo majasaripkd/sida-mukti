@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -80,7 +80,7 @@ const requiredFields = [
 ];
 for (const field of requiredFields) {
   assert.ok(
-    INVARIANT_IMMUTABILITY_PERIODE.FIELD_IDENTITAS_HISTORIS.includes(field as any),
+    (INVARIANT_IMMUTABILITY_PERIODE.FIELD_IDENTITAS_HISTORIS as readonly string[]).includes(field),
     `Field ${field} harus terdaftar sebagai identitas historis snapshot`,
   );
 }

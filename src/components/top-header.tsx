@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
 import { LogOut, Clock, UserCheck } from 'lucide-react';
 import { logoutAction } from '@/server/actions';
+import { performClientLogoutCleanup } from '@/lib/screening-draft';
 import { DashboardSyncControl } from './queue/dashboard-sync-control';
 import { useHeaderSync } from './header-sync-provider';
 import { usePetugasAktifOptional } from './petugas-aktif-provider';
@@ -108,11 +109,14 @@ export function formatNotificationTimestamp(dateInput: string | Date): { time: s
 function LogoutButton({
   activeTooltip,
   setActiveTooltip,
+  isLoggingOut,
 }: {
   activeTooltip: string | null;
   setActiveTooltip: (val: string | null) => void;
+  isLoggingOut?: boolean;
 }) {
   const { pending } = useFormStatus();
+  const busy = pending || Boolean(isLoggingOut);
 
   return (
     <div className="relative">
@@ -120,7 +124,7 @@ function LogoutButton({
         type="submit"
         id="logout-btn"
         aria-label="Keluar dari sesi"
-        disabled={pending}
+        disabled={busy}
         onMouseEnter={() => setActiveTooltip('logout')}
         onMouseLeave={() => setActiveTooltip(null)}
         onFocus={() => setActiveTooltip('logout')}
@@ -128,7 +132,7 @@ function LogoutButton({
         onTouchStart={() => setActiveTooltip(activeTooltip === 'logout' ? null : 'logout')}
         className="inline-flex items-center justify-center rounded-lg p-1 sm:p-2 text-muted-foreground transition-all duration-300 ease-in-out hover:bg-red-50 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        {pending ? (
+        {busy ? (
           <span className="h-4 w-4 sm:h-5 sm:w-5 animate-spin rounded-full border-2 border-red-600 border-t-transparent duration-300" />
         ) : (
           <LogOut size={16} className="sm:w-5 sm:h-5" />
@@ -207,6 +211,29 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
   const headerSync = useHeaderSync();
   const petugasCtx = usePetugasAktifOptional();
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogoutSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await performClientLogoutCleanup({ unsubscribePush: false });
+      await logoutAction();
+    } catch (error) {
+      // Abaikan error NEXT_REDIRECT dari Server Action agar navigasi tetap berjalan
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'digest' in error &&
+        typeof (error as { digest?: unknown }).digest === 'string' &&
+        String((error as { digest: string }).digest).startsWith('NEXT_REDIRECT')
+      ) {
+        return;
+      }
+      setIsLoggingOut(false);
+    }
+  };
 
   // Penentuan konteks modul
   const isPendaftaran =
@@ -285,8 +312,12 @@ export function TopHeader({ title, moduleType, accountSlot }: Readonly<TopHeader
               </button>
             )}
             {/* Ikon 2.4.1: Logout Sesi Pengguna (non-Bidan tetap di TopHeader) */}
-            <form action={logoutAction}>
-              <LogoutButton activeTooltip={activeTooltip} setActiveTooltip={setActiveTooltip} />
+            <form action={logoutAction} onSubmit={handleLogoutSubmit}>
+              <LogoutButton
+                activeTooltip={activeTooltip}
+                setActiveTooltip={setActiveTooltip}
+                isLoggingOut={isLoggingOut}
+              />
             </form>
           </>
         )}

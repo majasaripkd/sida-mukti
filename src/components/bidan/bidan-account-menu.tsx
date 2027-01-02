@@ -20,21 +20,13 @@ import {
 } from 'lucide-react';
 
 import { logoutAction } from '@/server/actions';
+import { isSafeAvatarSrc } from '@/lib/security';
+import { performClientLogoutCleanup } from '@/lib/screening-draft';
 import { Button } from '@/components/ui/button';
 import { usePushNotification } from '@/hooks/use-push-notification';
 import { formatNotificationTimestamp } from '@/components/top-header';
 import { PushNotificationControl } from './push-notification-control';
 import { useBidanNotifications } from './bidan-notifications-provider';
-
-function isSafeAvatarSrc(src: string | null | undefined): src is string {
-  if (!src) return false;
-  const trimmed = src.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return true;
-  if (trimmed.startsWith('data:image/')) return true;
-  return false;
-}
 
 const ACCOUNT_NAV_ITEMS = [
   {
@@ -73,19 +65,20 @@ function matchAccountPath(pathname: string | null, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function LogoutMenuButton() {
+function LogoutMenuButton({ isLoggingOut }: { isLoggingOut?: boolean }) {
   const { pending } = useFormStatus();
+  const busy = pending || Boolean(isLoggingOut);
 
   return (
     <button
       type="submit"
       id="logout-btn"
       aria-label="Keluar dari sesi"
-      disabled={pending}
+      disabled={busy}
       className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-red-600 transition-colors duration-200 hover:bg-red-50 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600">
-        {pending ? (
+        {busy ? (
           <span
             aria-hidden="true"
             className="h-4 w-4 animate-spin rounded-full border-2 border-red-600 border-t-transparent"
@@ -95,7 +88,7 @@ function LogoutMenuButton() {
         )}
       </span>
       <span className="flex-1 text-left">
-        {pending ? 'Keluar...' : 'Logout'}
+        {busy ? 'Keluar...' : 'Logout'}
       </span>
     </button>
   );
@@ -218,6 +211,7 @@ export function BidanAccountMenu({
   const [view, setView] = useState<MenuView>('main');
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const [popoverStyle, setPopoverStyle] = useState<{
     left: number;
     bottom: number;
@@ -398,6 +392,27 @@ export function BidanAccountMenu({
       setIsDeleteModalOpen(false);
     } else {
       setDeleteError('Gagal menghapus notifikasi. Silakan coba lagi.');
+    }
+  };
+
+  const handleLogoutSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await performClientLogoutCleanup({ unsubscribePush: true });
+      await logoutAction();
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'digest' in error &&
+        typeof (error as { digest?: unknown }).digest === 'string' &&
+        String((error as { digest: string }).digest).startsWith('NEXT_REDIRECT')
+      ) {
+        return;
+      }
+      setIsLoggingOut(false);
     }
   };
 
@@ -611,8 +626,8 @@ export function BidanAccountMenu({
       <div className="my-1.5 border-t border-border/70" />
 
       {/* Logout */}
-      <form action={logoutAction} className="w-full">
-        <LogoutMenuButton />
+      <form action={logoutAction} onSubmit={handleLogoutSubmit} className="w-full">
+        <LogoutMenuButton isLoggingOut={isLoggingOut} />
       </form>
     </div>
   );

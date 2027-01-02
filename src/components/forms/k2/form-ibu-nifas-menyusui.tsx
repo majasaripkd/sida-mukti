@@ -136,10 +136,14 @@ function formatTanggalDisplay(isoDate: string | null | undefined): string {
 // ─── Helper: Date → input[type=date] value (yyyy-mm-dd) ─────────────────────
 function dateToInputValue(date: Date | null | undefined): string {
   if (!date) return "";
-  // Ensure we get a Date object
   const d = date instanceof Date ? date : new Date(date);
   if (isNaN(d.getTime())) return "";
-  return d.toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
 }
 
 // ─── Komponen: Field read-only (terkunci) ────────────────────────────────────

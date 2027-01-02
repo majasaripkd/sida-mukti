@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAllowedUploadPhotoPath } from "@/lib/security";
 
 export const KATEGORI_ORGANISASI_VALUES = ["PKD", "FKD"] as const;
 export type KategoriOrganisasi = (typeof KATEGORI_ORGANISASI_VALUES)[number];
@@ -17,11 +18,9 @@ export const fotoStrukturSchema = z
   .refine(
     (val) => {
       if (!val) return true;
-      const lower = val.toLowerCase();
       return (
-        lower.endsWith(".jpg") ||
-        lower.endsWith(".jpeg") ||
-        lower.endsWith(".png")
+        isAllowedUploadPhotoPath(val, "struktur") ||
+        isAllowedUploadPhotoPath(val, "bidan")
       );
     },
     { message: "Format foto hanya boleh .jpg atau .png." }
@@ -52,14 +51,14 @@ export type AnggotaStrukturInput = z.infer<typeof anggotaStrukturSchema>;
 export const kelompokStrukturSchema = z.object({
   kelompok_pokja: z.string().min(1, "Nama kelompok wajib diisi.").max(100),
   urutan_kelompok: z.number().int().default(1),
-  anggota: z.array(anggotaStrukturSchema),
+  anggota: z.array(anggotaStrukturSchema).max(100, "Maksimal 100 anggota per kelompok."),
 });
 
 export type KelompokStrukturInput = z.infer<typeof kelompokStrukturSchema>;
 
 export const saveStrukturBatchSchema = z.object({
   kategori_organisasi: z.enum(KATEGORI_ORGANISASI_VALUES),
-  kelompok: z.array(kelompokStrukturSchema),
+  kelompok: z.array(kelompokStrukturSchema).max(30, "Maksimal 30 kelompok per kategori."),
 });
 
 export type SaveStrukturBatchInput = z.infer<typeof saveStrukturBatchSchema>;

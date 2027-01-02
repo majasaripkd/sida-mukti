@@ -101,6 +101,7 @@ export function LandingContent({
   React.useEffect(() => {
     let pollInterval: NodeJS.Timeout | null = null;
     let isFetching = false;
+    let fetchReqId = 0;
     let lastFetchTime = 0;
     let isMounted = true;
     let controller: AbortController | null = null;
@@ -111,21 +112,23 @@ export function LandingContent({
       const now = Date.now();
       if (!force && (now - lastFetchTime < 2000 || isFetching)) return;
       isFetching = true;
+      const currentReqId = ++fetchReqId;
       lastFetchTime = now;
       safeAbortController(controller);
-      controller = new AbortController();
+      const localController = new AbortController();
+      controller = localController;
 
       try {
         const res = await fetchClient("/api/v1/landing/layanan", {
           cache: "no-store",
           retries: 0,
           timeoutMs: 8_000,
-          signal: controller.signal,
+          signal: localController.signal,
           errorContext: "LandingContent.fetchFreshLayanan",
         });
         if (!res.ok) return;
         const json = await res.json();
-        if (isMounted && !controller.signal.aborted && json?.success && Array.isArray(json.data)) {
+        if (isMounted && !localController.signal.aborted && json?.success && Array.isArray(json.data)) {
           setServicesList(json.data);
         }
       } catch (err) {
@@ -133,7 +136,11 @@ export function LandingContent({
           console.warn("Gagal sinkronisasi layanan kesehatan:", err);
         }
       } finally {
-        isFetching = false;
+        if (fetchReqId === currentReqId && !localController.signal.aborted) {
+          isFetching = false;
+        } else if (controller === localController) {
+          isFetching = false;
+        }
       }
     };
 
@@ -189,7 +196,7 @@ export function LandingContent({
       }
     };
 
-    window.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleFocus);
     window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
@@ -203,7 +210,7 @@ export function LandingContent({
       isMounted = false;
       stopPolling();
       safeAbortController(controller);
-      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_layanan_updated", handleLayananUpdate);
@@ -289,7 +296,7 @@ export function LandingContent({
       }
     };
 
-    window.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
     window.addEventListener("storage", handleStorage);
@@ -303,7 +310,7 @@ export function LandingContent({
       isMounted = false;
       stopPolling();
       safeAbortController(controller);
-      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_jadwal_updated", handleJadwalUpdate);
       window.removeEventListener("storage", handleStorage);
@@ -382,7 +389,7 @@ export function LandingContent({
       }
     };
 
-    window.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
     window.addEventListener("storage", handleStorage);
@@ -396,7 +403,7 @@ export function LandingContent({
       isMounted = false;
       stopPolling();
       safeAbortController(controller);
-      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_dokumentasi_updated", handleDokumentasiUpdate);
       window.removeEventListener("storage", handleStorage);
@@ -481,7 +488,7 @@ export function LandingContent({
       }
     };
 
-    window.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     window.addEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
     window.addEventListener("storage", handleStorage);
@@ -495,7 +502,7 @@ export function LandingContent({
       isMounted = false;
       stopPolling();
       safeAbortController(controller);
-      window.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("sida_mukti_bidan_updated", handleBidanUpdate);
       window.removeEventListener("storage", handleStorage);

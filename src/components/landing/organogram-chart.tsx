@@ -5,6 +5,7 @@ import { Users, HeartPulse, Building2, UserRound } from "lucide-react";
 import type { KaderOrganogramItem } from "@/server/kader";
 import type { KelompokOrganisasiGroup } from "@/server/struktur-organisasi";
 import { partitionAndGroupKaderByKategoriAndRw } from "@/lib/validations/kader";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface OrganogramChartProps {
   kaderList: KaderOrganogramItem[];
@@ -41,7 +42,8 @@ function MemberCard({
     rawPhoto &&
     rawPhoto !== "" &&
     rawPhoto !== "null" &&
-    rawPhoto !== "undefined",
+    rawPhoto !== "undefined" &&
+    isSafeAvatarSrc(rawPhoto),
   );
   const hasPhoto = Boolean(hasValidPhotoUrl && !imageFailed);
 
@@ -163,7 +165,8 @@ function KaderPosyanduCard({
     rawPhoto &&
     rawPhoto !== "" &&
     rawPhoto !== "null" &&
-    rawPhoto !== "undefined",
+    rawPhoto !== "undefined" &&
+    isSafeAvatarSrc(rawPhoto),
   );
   const hasPhoto = Boolean(hasValidPhotoUrl && !imageFailed);
 

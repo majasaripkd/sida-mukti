@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import type { dokumentasi_beranda } from "@prisma/client";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface DocumentationCarouselProps {
   items: dokumentasi_beranda[];
@@ -41,12 +42,11 @@ export function DocumentationCarousel({ items }: DocumentationCarouselProps) {
             {/* Using img for simplicity, fallback to generic if photo_path is unavailable */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img 
-              src={item.foto_path || "/placeholder.jpg"} 
+              src={isSafeAvatarSrc(item.foto_path) ? item.foto_path.trim() : "/images/logo_posyandu.png"} 
               alt={`Dokumentasi Slot ${item.slot_urutan}`} 
               className="w-full h-full object-cover"
               onError={(e) => {
-                // fallback if image not found
-                (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=Doc+${item.slot_urutan}&background=random&size=512`;
+                (e.currentTarget as HTMLImageElement).src = "/images/logo_posyandu.png";
               }}
             />
             {/* Overlay */}

@@ -23,6 +23,7 @@ import bcrypt from "bcryptjs";
 import { kategori_aktivitas, jenis_ikon_status } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
+import { detectImageMagicBytes } from "@/lib/security";
 import { hitungUsia, getRefDate } from "@/lib/usia";
 import { revalidatePath } from "next/cache";
 import { deleteUploadedFile } from "@/server/upload-cleanup";
@@ -194,6 +195,10 @@ export async function saveUploadedFotoBidan(
     throw new Error(ERROR_FOTO_BIDAN_FORMAT);
   }
 
+  if (!detectImageMagicBytes(buffer)) {
+    throw new Error(ERROR_FOTO_BIDAN_FORMAT);
+  }
+
   return saveUploadedFile({
     buffer,
     originalFilename,
@@ -227,67 +232,78 @@ export async function updateBidanProfile(
   payload: UpdateBidanInput,
 ): Promise<BidanWithDerived> {
   const validated = updateBidanSchema.parse(payload);
+  const normalizedEmail =
+    validated.email !== undefined ? validated.email.trim().toLowerCase() : undefined;
 
-  const existingBidan = await prisma.bidan.findFirst({
-    orderBy: { id: "asc" },
-  });
+  let previousFotoProfil: string | null = null;
 
-  if (!existingBidan) {
-    throw new Error("Data profil Bidan tidak ditemukan.");
-  }
-
-  if (validated.rt_rw !== undefined) {
-    await assertRtRwSelectable(validated.rt_rw, {
-      allowExisting: existingBidan.rt_rw,
-    });
-  }
-
-  // 1. Validasi keunikan NIK jika NIK diubah (§8.2)
-  if (validated.nik && validated.nik !== existingBidan.nik) {
-    const conflictingNik = await prisma.bidan.findFirst({
-      where: {
-        nik: validated.nik,
-        id: { not: existingBidan.id },
-      },
-      select: { id: true },
-    });
-
-    if (conflictingNik) {
-      throw new Error("NIK sudah terdaftar pada data Bidan lain.");
-    }
-  }
-
-  // 2. Validasi ketersediaan email jika email diubah (§5.5, Global 02 §9.3)
-  if (validated.email && validated.email !== existingBidan.email) {
-    // Pastikan belum digunakan oleh akun modul lain
-    const conflictingAccount = await prisma.akun_modul.findFirst({
-      where: {
-        email_modul: validated.email,
-        nama_modul: { not: "Bidan" },
-      },
-      select: { id: true, nama_modul: true },
-    });
-
-    if (conflictingAccount) {
-      throw new Error("Email sudah digunakan oleh akun modul lain.");
-    }
-
-    // Pastikan belum digunakan oleh record bidan lain (jika ada)
-    const conflictingBidan = await prisma.bidan.findFirst({
-      where: {
-        email: validated.email,
-        id: { not: existingBidan.id },
-      },
-      select: { id: true },
-    });
-
-    if (conflictingBidan) {
-      throw new Error("Email sudah terdaftar.");
-    }
-  }
-
-  // 3. Atomic Transaction: sinkronisasi bidan.email <-> akun_modul.email_modul
+  // Atomic Transaction: cek keunikan NIK/email (insensitive) & sinkronisasi bidan <-> akun_modul
   const updatedBidan = await prisma.$transaction(async (tx) => {
+    const lockedRows = await tx.$queryRaw<Array<{ id: number }>>`
+      SELECT "id" FROM "bidan" ORDER BY "id" ASC LIMIT 1 FOR UPDATE
+    `;
+    const lockedId = lockedRows[0]?.id;
+    const existingBidan = lockedId
+      ? await tx.bidan.findUnique({ where: { id: lockedId } })
+      : null;
+
+    if (!existingBidan) {
+      throw new Error("Data profil Bidan tidak ditemukan.");
+    }
+    previousFotoProfil = existingBidan.foto_profil;
+
+    if (validated.rt_rw !== undefined) {
+      await assertRtRwSelectable(validated.rt_rw, {
+        allowExisting: existingBidan.rt_rw,
+        db: tx,
+      });
+    }
+
+    // 1. Validasi keunikan NIK jika NIK diubah (§8.2)
+    if (validated.nik && validated.nik !== existingBidan.nik) {
+      const conflictingNik = await tx.bidan.findFirst({
+        where: {
+          nik: validated.nik,
+          id: { not: existingBidan.id },
+        },
+        select: { id: true },
+      });
+
+      if (conflictingNik) {
+        throw new Error("NIK sudah terdaftar pada data Bidan lain.");
+      }
+    }
+
+    // 2. Validasi ketersediaan email (case-insensitive) jika email diubah (§5.5, Global 02 §9.3)
+    if (
+      normalizedEmail &&
+      normalizedEmail !== existingBidan.email.trim().toLowerCase()
+    ) {
+      const conflictingAccount = await tx.akun_modul.findFirst({
+        where: {
+          email_modul: { equals: normalizedEmail, mode: "insensitive" },
+          nama_modul: { not: "Bidan" },
+        },
+        select: { id: true, nama_modul: true },
+      });
+
+      if (conflictingAccount) {
+        throw new Error("Email sudah digunakan oleh akun modul lain.");
+      }
+
+      const conflictingBidan = await tx.bidan.findFirst({
+        where: {
+          email: { equals: normalizedEmail, mode: "insensitive" },
+          id: { not: existingBidan.id },
+        },
+        select: { id: true },
+      });
+
+      if (conflictingBidan) {
+        throw new Error("Email sudah terdaftar.");
+      }
+    }
+
     // Siapkan payload update field yang diberikan
     const dataToUpdate: Record<string, unknown> = {};
 
@@ -309,8 +325,8 @@ export async function updateBidanProfile(
     if (validated.no_hp !== undefined) {
       dataToUpdate.no_hp = validated.no_hp;
     }
-    if (validated.email !== undefined) {
-      dataToUpdate.email = validated.email;
+    if (normalizedEmail !== undefined) {
+      dataToUpdate.email = normalizedEmail;
     }
     if (validated.foto_profil !== undefined) {
       dataToUpdate.foto_profil = validated.foto_profil;
@@ -322,20 +338,22 @@ export async function updateBidanProfile(
     });
 
     // Sinkronisasi eksplisit dua arah ke akun_modul (nama_modul = 'Bidan')
-    // jika trigger DB belum terpasang atau untuk memastikan atomisitas di level ORM
-    if (validated.email && validated.email !== existingBidan.email) {
+    if (
+      normalizedEmail &&
+      normalizedEmail !== existingBidan.email.trim().toLowerCase()
+    ) {
       await tx.akun_modul.updateMany({
         where: {
           nama_modul: "Bidan",
-          email_modul: { not: validated.email }, // Anti-rekursi guard
+          email_modul: { not: normalizedEmail }, // Anti-rekursi guard
         },
         data: {
-          email_modul: validated.email,
+          email_modul: normalizedEmail,
         },
       });
     }
 
-    // Sinkronisasi otomatis dengan anggota bertanda is_bidan = TRUE pada struktur_organisasi (revisi.md Bagian D)
+    // Sinkronisasi otomatis dengan anggota bertanda is_bidan = TRUE pada struktur_organisasi
     await tx.struktur_organisasi.updateMany({
       where: { is_bidan: true },
       data: {
@@ -356,15 +374,15 @@ export async function updateBidanProfile(
   // hapus berkas fisik lama HANYA bila tidak direferensikan di arsip riwayat_bidan.
   if (
     validated.foto_profil !== undefined &&
-    existingBidan.foto_profil &&
-    existingBidan.foto_profil !== validated.foto_profil
+    previousFotoProfil &&
+    previousFotoProfil !== validated.foto_profil
   ) {
     const referencedInArchive = await prisma.riwayat_bidan.findFirst({
-      where: { foto_profil: existingBidan.foto_profil },
+      where: { foto_profil: previousFotoProfil },
       select: { id: true },
     });
     if (!referencedInArchive) {
-      await deleteUploadedFile(existingBidan.foto_profil);
+      await deleteUploadedFile(previousFotoProfil);
     }
   }
 
@@ -405,6 +423,7 @@ export async function gantiBidanProfile(
   payload: GantiBidanInput,
 ): Promise<BidanWithDerived> {
   const validated = gantiBidanSchema.parse(payload);
+  const normalizedNewEmail = validated.email.trim().toLowerCase();
 
   const updatedBidan = await prisma.$transaction(
     async (tx) => {
@@ -480,10 +499,10 @@ export async function gantiBidanProfile(
       }
 
       // 6. Validasi ketersediaan email baru (case-insensitive) terhadap akun modul lain & bidan lain
-      if (validated.email.toLowerCase() !== existingBidan.email.toLowerCase()) {
+      if (normalizedNewEmail !== existingBidan.email.toLowerCase()) {
         const conflictingAccount = await tx.akun_modul.findFirst({
           where: {
-            email_modul: { equals: validated.email, mode: "insensitive" },
+            email_modul: { equals: normalizedNewEmail, mode: "insensitive" },
             nama_modul: { not: "Bidan" },
           },
           select: { id: true },
@@ -494,7 +513,7 @@ export async function gantiBidanProfile(
 
         const conflictingBidan = await tx.bidan.findFirst({
           where: {
-            email: { equals: validated.email, mode: "insensitive" },
+            email: { equals: normalizedNewEmail, mode: "insensitive" },
             id: { not: existingBidan.id },
           },
           select: { id: true },
@@ -562,7 +581,7 @@ export async function gantiBidanProfile(
           alamat: validated.alamat,
           rt_rw: validated.rt_rw,
           no_hp: validated.no_hp,
-          email: validated.email,
+          email: normalizedNewEmail,
           foto_profil: newFotoProfil,
         },
       });
@@ -579,8 +598,10 @@ export async function gantiBidanProfile(
         updated_at?: Date;
       } = {};
 
-      if (akunBidan.email_modul !== validated.email) {
-        akunUpdateData.email_modul = validated.email;
+      if (akunBidan.email_modul !== normalizedNewEmail) {
+        akunUpdateData.email_modul = normalizedNewEmail;
+        // Serah terima ke email baru selalu mencabut JWT lama
+        akunUpdateData.updated_at = new Date();
       }
       if (newPasswordHash) {
         akunUpdateData.password = newPasswordHash;

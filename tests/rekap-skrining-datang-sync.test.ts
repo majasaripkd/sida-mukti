@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -95,7 +95,7 @@ async function run() {
       },
     ];
 
-    const mockTx: any = {
+    const mockTx = {
       snapshot_sasaran_bulanan: {
         count: async () => 3,
         findMany: async () => mockSnapshotBumil,
@@ -106,7 +106,7 @@ async function run() {
       hasil_skrining: {
         findMany: async () => mockHasilSkrining,
       },
-    };
+    } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1];
 
     const laporanRekap = await _buildLaporanPeriodeInTx(
       {
@@ -142,12 +142,12 @@ async function run() {
         },
       },
     ];
-    const mockTxRujukYa: any = {
+    const mockTxRujukYa = {
       ...mockTx,
       hasil_skrining: {
         findMany: async () => mockHasilSkriningRujukYa,
       },
-    };
+    } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1];
     const laporanRekapRujukYa = await _buildLaporanPeriodeInTx(
       {
         kategori: "K2",
@@ -179,10 +179,10 @@ async function run() {
     );
 
     assert.ok(laporanRegister);
-    const baris = (laporanRegister.data as any).baris;
-    assert.equal(baris.find((r: any) => r.warga_id === 1).kunjungan_bulanan["Jan"], 1);
-    assert.equal(baris.find((r: any) => r.warga_id === 2).kunjungan_bulanan["Jan"], 0);
-    assert.equal(baris.find((r: any) => r.warga_id === 3).kunjungan_bulanan["Jan"], 0);
+    const baris = (laporanRegister.data as { baris: { warga_id: number; kunjungan_bulanan: Record<string, number | null> }[] }).baris;
+    assert.equal(baris.find((r) => r.warga_id === 1)!.kunjungan_bulanan["Jan"], 1);
+    assert.equal(baris.find((r) => r.warga_id === 2)!.kunjungan_bulanan["Jan"], 0);
+    assert.equal(baris.find((r) => r.warga_id === 3)!.kunjungan_bulanan["Jan"], 0);
     console.log("  ✓ Skenario 1 Passed: Bumil terverifikasi sinkron.");
   }
 
@@ -247,7 +247,7 @@ async function run() {
       },
     ];
 
-    const mockTxBayi: any = {
+    const mockTxBayi = {
       snapshot_sasaran_bulanan: {
         count: async () => 2,
         findMany: async () => mockSnapshotBayi,
@@ -258,7 +258,7 @@ async function run() {
       hasil_skrining: {
         findMany: async () => mockHasilBayi,
       },
-    };
+    } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1];
 
     const laporanRekap = await _buildLaporanPeriodeInTx(
       {
@@ -306,7 +306,7 @@ async function run() {
         hasil_skrining: {
           findMany: async () => mockHasilBayiRujukYa,
         },
-      },
+      } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1],
     );
     if (laporanRekapBayiRujukYa.snapshot_tersedia && laporanRekapBayiRujukYa.rekapitulasi_bayi_balita_apras) {
       assert.equal(
@@ -329,9 +329,9 @@ async function run() {
     );
 
     assert.ok(laporanRegister);
-    const baris = (laporanRegister.data as any).baris;
-    assert.equal(baris.find((r: any) => r.warga_id === 11).kunjungan_bulanan["Jan"], 1);
-    assert.equal(baris.find((r: any) => r.warga_id === 12).kunjungan_bulanan["Jan"], 0);
+    const baris = (laporanRegister.data as { baris: { warga_id: number; kunjungan_bulanan: Record<string, number | null> }[] }).baris;
+    assert.equal(baris.find((r) => r.warga_id === 11)!.kunjungan_bulanan["Jan"], 1);
+    assert.equal(baris.find((r) => r.warga_id === 12)!.kunjungan_bulanan["Jan"], 0);
     console.log("  ✓ Skenario 2 Passed: Bayi/Balita/Apras terverifikasi sinkron.");
   }
 
@@ -394,7 +394,7 @@ async function run() {
       },
     ];
 
-    const mockTxAnak: any = {
+    const mockTxAnak = {
       snapshot_sasaran_bulanan: {
         count: async () => 2,
         findMany: async () => mockSnapshotAnak,
@@ -405,7 +405,7 @@ async function run() {
       hasil_skrining: {
         findMany: async () => mockHasilAnak,
       },
-    };
+    } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1];
 
     const laporanRekap = await _buildLaporanPeriodeInTx(
       {
@@ -453,7 +453,7 @@ async function run() {
         hasil_skrining: {
           findMany: async () => mockHasilAnakRujukYa,
         },
-      },
+      } as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1],
     );
     if (laporanRekapAnakRujukYa.snapshot_tersedia && laporanRekapAnakRujukYa.rekapitulasi_anak_remaja) {
       assert.equal(
@@ -476,9 +476,9 @@ async function run() {
     );
 
     assert.ok(laporanRegister);
-    const baris = (laporanRegister.data as any).baris;
-    assert.equal(baris.find((r: any) => r.warga_id === 21).kunjungan_bulanan["Jan"], 1);
-    assert.equal(baris.find((r: any) => r.warga_id === 22).kunjungan_bulanan["Jan"], 0);
+    const baris = (laporanRegister.data as { baris: { warga_id: number; kunjungan_bulanan: Record<string, number | null> }[] }).baris;
+    assert.equal(baris.find((r) => r.warga_id === 21)!.kunjungan_bulanan["Jan"], 1);
+    assert.equal(baris.find((r) => r.warga_id === 22)!.kunjungan_bulanan["Jan"], 0);
     console.log("  ✓ Skenario 3 Passed: Anak/Remaja terverifikasi sinkron.");
   }
 

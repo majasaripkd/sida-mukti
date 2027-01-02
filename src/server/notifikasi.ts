@@ -8,14 +8,16 @@ import { kirimWebPushBidan } from "@/server/push-notification";
  * Mengirim notifikasi yang dirutekan secara spesifik dan eksklusif
  * kepada akun/modul Bidan (_Spesifik/Bidan_Dashboard.md §2.3.3 & _Global/02.md §5.3).
  *
- * Mendukung Prisma transaction client (tx) agar tersimpan secara atomic
- * bersama mutasi bisnis warga.
- * Sekaligus mengirim Web Push Notification ke perangkat fisik Bidan.
+ * PENTING (Keamanan Transaksi):
+ * Apabila dipanggil di dalam `prisma.$transaction` (`tx` diberikan), panggilan HTTP
+ * `kirimWebPushBidan()` otomatis DITUNDA agar tidak menahan lock database dan tidak
+ * mengirim notifikasi palsu saat transaksi di-rollback. Caller transaksi wajib memanggil
+ * `dispatchWebPushBidan()` setelah transaksi commit berhasil.
  */
 export async function kirimNotifikasiBidan(
   isiNotifikasi: string,
   tx?: Prisma.TransactionClient,
-  options?: { title?: string; url?: string },
+  options?: { title?: string; url?: string; deferPush?: boolean },
 ): Promise<void> {
   const db = tx ?? prisma;
 
@@ -37,7 +39,21 @@ export async function kirimNotifikasiBidan(
     },
   });
 
-  // Kirim Web Push Notification secara langsung ke perangkat terdaftar
+  // Jangan pernah melakukan HTTP call keluar di dalam transaksi DB!
+  if (tx || options?.deferPush) {
+    return;
+  }
+
+  await dispatchWebPushBidan(isiNotifikasi, options);
+}
+
+/**
+ * Mengirim Web Push Notification setelah mutasi/transaksi DB berhasil commit.
+ */
+export async function dispatchWebPushBidan(
+  isiNotifikasi: string,
+  options?: { title?: string; url?: string },
+): Promise<void> {
   try {
     await kirimWebPushBidan({
       title: options?.title || "Notifikasi Posyandu Sida Mukti",
@@ -48,4 +64,3 @@ export async function kirimNotifikasiBidan(
     console.error("Gagal mengirim web push notification:", pushErr);
   }
 }
-

@@ -365,6 +365,7 @@ export function usePushNotification(): UsePushNotificationReturn {
         'Gagal memeriksa status langganan notifikasi.'
       ).catch(() => null);
 
+      let newlyCreatedSub = false;
       if (!sub) {
         const applicationServerKey = urlBase64ToUint8Array(vapidKey);
         sub = await withTimeout(
@@ -375,6 +376,7 @@ export function usePushNotification(): UsePushNotificationReturn {
           8000,
           'Waktu pendaftaran langganan notifikasi ke peramban habis. Silakan coba kembali.'
         );
+        newlyCreatedSub = true;
       }
 
       // 4. Kirim ke backend (mutasi POST tidak di-retry otomatis)
@@ -391,6 +393,10 @@ export function usePushNotification(): UsePushNotificationReturn {
       });
 
       if (!res.ok) {
+        // Rollback subscription baru di browser agar status browser dan server tetap sinkron
+        if (newlyCreatedSub) {
+          await sub.unsubscribe().catch(() => undefined);
+        }
         const errorData = await readJsonSafely(res);
         throw new Error(
           extractResponseErrorMessage(
@@ -445,12 +451,7 @@ export function usePushNotification(): UsePushNotificationReturn {
 
       if (sub) {
         const endpoint = sub.endpoint;
-        await withTimeout(
-          sub.unsubscribe(),
-          5000,
-          'Waktu penonaktifan notifikasi di peramban habis.'
-        );
-
+        // Hapus di server terlebih dahulu agar kegagalan sinkronisasi tidak memutus status lokal
         const unsubRes = await fetchClient('/api/push/unsubscribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -465,6 +466,12 @@ export function usePushNotification(): UsePushNotificationReturn {
             extractResponseErrorMessage(errorData, 'Gagal memperbarui status ke server.')
           );
         }
+
+        await withTimeout(
+          sub.unsubscribe(),
+          5000,
+          'Waktu penonaktifan notifikasi di peramban habis.'
+        );
       }
 
       updatePushSnapshot({ isSubscribed: false, lastIssue: null });

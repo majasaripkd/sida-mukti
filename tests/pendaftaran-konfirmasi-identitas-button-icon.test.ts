@@ -3,8 +3,8 @@ import Module from "node:module";
 import React from "react";
 
 // Mock server-only dan Modal (SSR portal bypass) sebelum modul dimuat
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (request === "@/components/ui/modal" || request.endsWith("/modal") || request.endsWith("\\modal")) {
     return {
@@ -12,7 +12,7 @@ const origLoad = (Module as any)._load;
         isOpen ? React.createElement("div", { "data-testid": "mock-modal" }, children) : null,
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import "./safety-sensor";

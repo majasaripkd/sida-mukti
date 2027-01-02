@@ -857,8 +857,12 @@ export function PendaftaranContainer({
         nama: alloc.residentName ?? warga.nama,
         tempatPosyandu: "Posyandu Sida Mukti",
         hari: alloc.hari ?? "Hari Ini",
-        tanggal: alloc.tanggal ?? new Date().toLocaleDateString("id-ID"),
-        waktu: alloc.waktu ?? new Date().toLocaleTimeString("id-ID"),
+        tanggal:
+          alloc.tanggal ??
+          new Date().toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta" }),
+        waktu:
+          alloc.waktu ??
+          new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" }),
         statusUsia: alloc.statusUsia ?? `${warga.usia} tahun`,
         statusMedis: alloc.statusMedis ?? (warga.status_medis || null),
         sasaranIndividu: alloc.sasaranIndividu ?? warga.sasaran_individu,

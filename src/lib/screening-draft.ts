@@ -135,26 +135,153 @@ export function removeScreeningDraft(queueId: string): void {
 }
 
 /**
- * Membersihkan draf lama (misal lebih dari 24 jam) agar penyimpanan browser tetap bersih dan optimal.
+ * Membersihkan draf lama (misal lebih dari 24 jam) serta entri rusak/tanpa updatedAt valid
+ * agar penyimpanan browser tetap bersih dan optimal.
+ * Iterasi mundur dipakai agar penghapusan item tidak menggeser indeks elemen berikutnya.
  */
 export function cleanOldScreeningDrafts(maxAgeMs = 24 * 60 * 60 * 1000): void {
   if (typeof window === "undefined") return;
   try {
     const now = Date.now();
-    for (let i = 0; i < localStorage.length; i++) {
+    const keysToRemove: string[] = [];
+    for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
       if (key && key.startsWith(STORAGE_PREFIX)) {
         try {
-          const item = JSON.parse(localStorage.getItem(key) || "{}");
-          if (item && item.updatedAt && now - item.updatedAt > maxAgeMs) {
-            localStorage.removeItem(key);
+          const raw = localStorage.getItem(key);
+          if (!raw) {
+            keysToRemove.push(key);
+            continue;
+          }
+          const item = JSON.parse(raw) as { updatedAt?: unknown } | null;
+          const updatedAt =
+            item && typeof item === "object" ? item.updatedAt : undefined;
+          if (
+            typeof updatedAt !== "number" ||
+            !Number.isFinite(updatedAt) ||
+            updatedAt <= 0 ||
+            now - updatedAt > maxAgeMs
+          ) {
+            keysToRemove.push(key);
           }
         } catch {
-          // Abaikan kesalahan parse item tunggal
+          // Item JSON rusak -> bersihkan
+          keysToRemove.push(key);
         }
       }
     }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
   } catch (e) {
     console.warn("Gagal membersihkan draf lama:", e);
+  }
+}
+
+/**
+ * Menghapus seluruh draf skrining yang tersimpan di localStorage (mis. saat logout).
+ */
+export function clearAllScreeningDrafts(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(STORAGE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Abaikan jika localStorage dibatasi peramban
+  }
+}
+
+const PROTECTED_CACHE_PREFIXES = [
+  "/bidan",
+  "/meja-pendaftaran",
+  "/meja-kluster-2",
+  "/meja-kluster-3",
+  "/login",
+  "/public-display",
+  "/api/",
+];
+
+/**
+ * Pembersihan keamanan sisi klien saat logout (khusus perangkat bersama):
+ * - Menghapus seluruh draf skrining (`sida_mukti_screening_draft_*`)
+ * - Menghapus sisa kredensial TV (`sida_mukti_display_credentials`)
+ * - (Opsional untuk Bidan) membatalkan Web Push subscription pada perangkat ini
+ * - Menghapus entri halaman terproteksi/API dari Cache Storage PWA
+ */
+export async function performClientLogoutCleanup(options?: {
+  unsubscribePush?: boolean;
+}): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  clearAllScreeningDrafts();
+
+  try {
+    localStorage.removeItem("sida_mukti_display_credentials");
+  } catch {
+    // Abaikan
+  }
+
+  if (options?.unsubscribePush && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    try {
+      const reg = await Promise.race([
+        navigator.serviceWorker.getRegistration(),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2500)),
+      ]);
+      const sub = reg?.pushManager ? await reg.pushManager.getSubscription() : null;
+      if (sub) {
+        const endpoint = sub.endpoint;
+        await fetch("/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint }),
+        }).catch(() => undefined);
+        await sub.unsubscribe().catch(() => false);
+      }
+    } catch {
+      // Jangan blokir proses logout
+    }
+  }
+
+  if ("caches" in window) {
+    try {
+      const cacheNames = await window.caches.keys();
+      await Promise.all(
+        cacheNames.map(async (cacheName) => {
+          const cache = await window.caches.open(cacheName);
+          const requests = await cache.keys();
+          await Promise.all(
+            requests.map(async (req) => {
+              try {
+                const url = new URL(req.url);
+                if (
+                  url.origin === window.location.origin &&
+                  (url.searchParams.has("_rsc") ||
+                    PROTECTED_CACHE_PREFIXES.some(
+                      (prefix) =>
+                        url.pathname === prefix ||
+                        url.pathname.startsWith(`${prefix}/`) ||
+                        (prefix.endsWith("/") && url.pathname.startsWith(prefix)),
+                    ))
+                ) {
+                  await cache.delete(req);
+                }
+              } catch {
+                // Abaikan URL tidak valid
+              }
+            }),
+          );
+        }),
+      );
+    } catch {
+      // Jangan blokir logout jika Cache Storage dibatasi
+    }
   }
 }

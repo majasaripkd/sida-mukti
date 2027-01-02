@@ -63,6 +63,7 @@ function formatIndonesianDate(isoDateString: string): string {
     }
     const d = new Date(isoDateString);
     return d.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       day: "numeric",
       month: "long",
       year: "numeric",

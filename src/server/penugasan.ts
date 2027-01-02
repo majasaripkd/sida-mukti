@@ -422,7 +422,6 @@ export async function getArsipFormasi() {
         select: {
           id: true,
           nama_kader: true,
-          nik: true,
           rt_rw: true,
           jabatan: true,
         },

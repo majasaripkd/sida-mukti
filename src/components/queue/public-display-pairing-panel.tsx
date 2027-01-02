@@ -215,7 +215,7 @@ export function PublicDisplayPairingPanel() {
               <div className="text-sm">
                 <p className="font-medium">{scopeLabels[pairing.scope]}</p>
                 <p className="text-muted-foreground">
-                  {pairing.status} · {pairing.expiresAt ? `berakhir ${new Date(pairing.expiresAt).toLocaleString("id-ID")}` : "menunggu verifikasi display"}
+                  {pairing.status} · {pairing.expiresAt ? `berakhir ${new Date(pairing.expiresAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}` : "menunggu verifikasi display"}
                 </p>
               </div>
               {pairing.status === "EXPIRED" ? null : (

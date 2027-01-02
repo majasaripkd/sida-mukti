@@ -5,7 +5,7 @@ import path from "node:path";
 
 let mockSession: any = null;
 
-const origLoad = (Module as any)._load;
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
 (Module as any)._load = function (
   request: string,
   parent: any,

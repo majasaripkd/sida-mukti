@@ -112,16 +112,16 @@ export const identitasAnakRemajaSchema = z.object({
     .number({ required_error: "Usia wajib di-snapshot." })
     .int()
     .nonnegative(),
-  nama_ayah: z.string().optional().nullable(),
-  nama_ibu: z.string().optional().nullable(),
+  nama_ayah: z.string().max(100).optional().nullable(),
+  nama_ibu: z.string().max(100).optional().nullable(),
   no_hp: z
     .string()
     .regex(/^[0-9]+$/, "No. HP hanya boleh berisi angka.")
     .max(15, "No. HP maksimal 15 digit.")
     .optional()
     .or(z.literal("")),
-  riwayat_keluarga_penyakit: z.array(z.string()).optional().nullable(),
-  perilaku_berisiko_diri_sendiri: z.array(z.string()).optional().nullable(),
+  riwayat_keluarga_penyakit: z.array(z.string().max(100)).max(20).optional().nullable(),
+  perilaku_berisiko_diri_sendiri: z.array(z.string().max(200)).max(20).optional().nullable(),
 });
 
 // ─── Section 1 ───────────────────────────────────────────────────────────────
@@ -203,9 +203,9 @@ export const section6AnakRemajaSchema = z.object({
 
 export const section7AnakRemajaSchema = z.object({
   edukasi: z.enum(YA_TIDAK_OPTIONS).optional().nullable(),
-  keterangan_edukasi: z.string().optional().nullable(),
+  keterangan_edukasi: z.string().max(1000).optional().nullable(),
   rujuk: z.enum(YA_TIDAK_OPTIONS).optional().nullable(),
-  keterangan_rujuk: z.string().optional().nullable(),
+  keterangan_rujuk: z.string().max(1000).optional().nullable(),
 });
 
 // ─── Full Schema ─────────────────────────────────────────────────────────────

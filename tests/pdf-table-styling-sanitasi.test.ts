@@ -6,6 +6,15 @@ import {
   generatePdfBinary,
   generateHtmlDokumenPdf,
   formatJenisKelaminPdf,
+  formatFilenameWargaBelumSkrining,
+  formatFilenameWargaBelumSkriningSemuaRw,
+  isCanonicalPdfFilename,
+  DAFTAR_WARGA_BELUM_SKRINING_FILENAME_REGEX,
+  getTextWidth,
+  STANDAR_DIMENSI_KERTAS_PDF,
+  formatSubjudulRwWargaBelumSkrining,
+  isWargaBelumSkriningDokumen,
+  validateDokumenPdf,
   type DokumenPdfPosyandu
 } from "../src/lib/pdf";
 
@@ -112,13 +121,6 @@ test("PDF Styling, Auto-Wrap & Sanitasi NIK Test Suite", async (t) => {
   });
 
   await t.test("5. Penamaan File PDF Daftar Warga Belum Melakukan Skrining", () => {
-    const {
-      formatFilenameWargaBelumSkrining,
-      formatFilenameWargaBelumSkriningSemuaRw,
-      isCanonicalPdfFilename,
-      DAFTAR_WARGA_BELUM_SKRINING_FILENAME_REGEX
-    } = require("../src/lib/pdf");
-
     const currentYear = new Intl.DateTimeFormat("id-ID", {
       year: "numeric",
       timeZone: "Asia/Jakarta",
@@ -159,7 +161,7 @@ test("PDF Styling, Auto-Wrap & Sanitasi NIK Test Suite", async (t) => {
     const wargaAktifList = [wargaA, wargaB];
 
     // Skenario 1: Warga A dan Warga B belum melakukan skrining
-    let wargaPernahSkriningSet = new Set<number>();
+    const wargaPernahSkriningSet = new Set<number>();
     let belumSkrining = wargaAktifList.filter((w) => !wargaPernahSkriningSet.has(w.id));
     assert.equal(belumSkrining.length, 2);
     assert.ok(belumSkrining.some((w) => w.id === wargaA.id), "Warga A wajib tercantum saat belum skrining");
@@ -173,7 +175,6 @@ test("PDF Styling, Auto-Wrap & Sanitasi NIK Test Suite", async (t) => {
   });
 
   await t.test("7. Presisi Alignment Center Header Dokumen PDF (Sub-Pixel Center Alignment)", () => {
-    const { getTextWidth, STANDAR_DIMENSI_KERTAS_PDF } = require("../src/lib/pdf");
     const pageWidthA4 = STANDAR_DIMENSI_KERTAS_PDF.A4.widthPt; // 595.28 pt
 
     const headerTexts = [
@@ -242,12 +243,6 @@ test("PDF Styling, Auto-Wrap & Sanitasi NIK Test Suite", async (t) => {
   });
 
   await t.test("8. Penyesuaian Layout Ekspor PDF Warga Belum Skrining (Subjudul Filter RW, Posisi Tanggal, Styling Header Tabel, Hapus Tanda Tangan)", () => {
-    const {
-      formatSubjudulRwWargaBelumSkrining,
-      isWargaBelumSkriningDokumen,
-      validateDokumenPdf
-    } = require("../src/lib/pdf");
-
     // 1. Helper formatSubjudulRwWargaBelumSkrining
     assert.equal(formatSubjudulRwWargaBelumSkrining("SEMUA"), "Semua RW");
     assert.equal(formatSubjudulRwWargaBelumSkrining(""), "Semua RW");

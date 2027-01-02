@@ -5,9 +5,9 @@ import { NextResponse, NextRequest } from "next/server";
 let mockSessionModule: string | null = "Bidan";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const origLoad = (Module as any)._load;
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(Module as any)._load = function (request: string, ...args: any[]) {
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("_authorization") ||
@@ -23,7 +23,7 @@ const origLoad = (Module as any)._load;
       },
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -60,7 +60,7 @@ test("Tab Jadwal Posyandu: Fitur Ekspor PDF Suite (_Spesifik/Bidan_Layanan.md §
 
   // Mocking helper untuk navigator di lingkungan Node.js
   const origNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  function setMockNavigator(val: any) {
+  function setMockNavigator(val: unknown) {
     Object.defineProperty(globalThis, "navigator", {
       value: val,
       configurable: true,
@@ -114,7 +114,7 @@ test("Tab Jadwal Posyandu: Fitur Ekspor PDF Suite (_Spesifik/Bidan_Layanan.md §
   // ─── 1. STATUS TOMBOL EKSPOR PDF (§3.10.1) ──────────────────────────────────
   await t.test("1. Status Tombol Ekspor PDF: Disabled Saat Tidak Ada Jadwal Aktif (§3.10.1)", () => {
     // Simulasi daftar jadwal kosong
-    const emptyJadwalList: any[] = [];
+    const emptyJadwalList: unknown[] = [];
     const isExportDisabledWhenEmpty = emptyJadwalList.length === 0;
     assert.equal(isExportDisabledWhenEmpty, true, "Tombol ekspor wajib disabled saat jadwal kosong");
 
@@ -143,7 +143,7 @@ test("Tab Jadwal Posyandu: Fitur Ekspor PDF Suite (_Spesifik/Bidan_Layanan.md §
     assert.equal(marginA5.unit, "mm");
 
     // Validasi penolakan ukuran kertas di luar A4/A5
-    assert.throws(() => getMarginPdf("Letter" as any), /Ukuran kertas tidak valid/);
+    assert.throws(() => getMarginPdf("Letter" as unknown as UkuranKertasPdf), /Ukuran kertas tidak valid/);
   });
 
   // ─── 3. BENTUK AKSI EKSPOR BERBENTUK DROPDOWN (§3.10.3, §7.1, §7.2) ──────────
@@ -295,13 +295,13 @@ test("Tab Jadwal Posyandu: Fitur Ekspor PDF Suite (_Spesifik/Bidan_Layanan.md §
 
     // 8.1 Fallback ketika Web Share API tidak didukung browser/perangkat (§8.1 & §9.3)
     setMockNavigator({ share: undefined });
-    let downloadedPayload: any = null;
+    const downloadedPayloadRef = { current: null as { filename: string; data?: unknown } | null };
     try {
       const fallbackResult = await distribusikanDokumenPdfWhatsAppWithFallback({
         filename,
         data: "%PDF-1.4\nJadwal Posyandu\n",
         customDownloader: (params) => {
-          downloadedPayload = params;
+          downloadedPayloadRef.current = params;
           return { success: true, filename: params.filename, blobSize: 50 };
         },
       });
@@ -310,7 +310,7 @@ test("Tab Jadwal Posyandu: Fitur Ekspor PDF Suite (_Spesifik/Bidan_Layanan.md §
       assert.equal(fallbackResult.sukses, true);
       assert.equal(fallbackResult.isFileSavedLocally, true);
       assert.ok(fallbackResult.instruksiManual?.includes("Silakan bagikan file tersebut secara manual"));
-      assert.equal(downloadedPayload?.filename, filename);
+      assert.equal(downloadedPayloadRef.current?.filename, filename);
     } finally {
       restoreNavigator();
     }

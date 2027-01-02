@@ -499,7 +499,7 @@ export function ModalEksporLaporan({
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(blobUrl);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
 
       // Tutup modal setelah unduhan berhasil
       handleClose();
@@ -517,6 +517,12 @@ export function ModalEksporLaporan({
       setIsDownloading(false);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      clearProgressTimer();
+    };
+  }, [clearProgressTimer]);
 
   const handleDownload = async () => {
     await executeDownload();

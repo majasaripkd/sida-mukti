@@ -785,17 +785,22 @@ export async function querySnapshotPeriode(
   });
 
   // Mekanisme pemulihan otomatis (self-healing):
-  // Jika data snapshot untuk bulan berjalan belum terbentuk (checkCount === 0),
-  // buat snapshot batch secara otomatis agar laporan langsung bisa ditampilkan tanpa error.
+  // Periksa eksistensi snapshot secara GLOBAL untuk periode berjalan agar RW aktif
+  // dengan 0 warga tidak memicu buatSnapshotBatch berulang kali di setiap request.
   if (checkCount === 0 && isBulanBerjalan(bulan, tahun)) {
-    await buatSnapshotBatch(tx);
-    await rekonsiliasiSnapshotStatusMedisBulanBerjalan(bulan, tahun, rwFilter, tx);
-    checkCount = await tx.snapshot_sasaran_bulanan.count({
-      where: {
-        bulan_tahun: bulanTahun,
-        ...rwFilterCondition,
-      },
+    const globalCount = await tx.snapshot_sasaran_bulanan.count({
+      where: { bulan_tahun: bulanTahun },
     });
+    if (globalCount === 0) {
+      await buatSnapshotBatch(tx);
+      await rekonsiliasiSnapshotStatusMedisBulanBerjalan(bulan, tahun, rwFilter, tx);
+      checkCount = await tx.snapshot_sasaran_bulanan.count({
+        where: {
+          bulan_tahun: bulanTahun,
+          ...rwFilterCondition,
+        },
+      });
+    }
   }
 
   if (checkCount === 0) {
@@ -4592,17 +4597,16 @@ export async function _buildDataRegisterInTx(
   );
 
   // Mekanisme pemulihan otomatis (self-healing):
-  // Jika pembentukan data register melibatkan bulan berjalan dan snapshot belum terbentuk,
-  // buat snapshot batch secara otomatis agar register langsung dapat ditampilkan.
+  // Periksa eksistensi snapshot secara GLOBAL untuk bulan berjalan agar RW aktif
+  // dengan 0 warga tidak memicu buatSnapshotBatch berulang di setiap request.
   const targetBulanBerjalan = bulanParam !== null ? bulanParam : bulanSekarang;
   if (isBulanBerjalan(targetBulanBerjalan, tahun)) {
-    const checkCountBerjalan = await tx.snapshot_sasaran_bulanan.count({
+    const checkCountGlobal = await tx.snapshot_sasaran_bulanan.count({
       where: {
         bulan_tahun: new Date(Date.UTC(tahun, targetBulanBerjalan - 1, 1)),
-        ...rwFilterCondition,
       },
     });
-    if (checkCountBerjalan === 0) {
+    if (checkCountGlobal === 0) {
       await buatSnapshotBatch(tx);
     }
   }

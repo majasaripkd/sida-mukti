@@ -33,10 +33,10 @@ const mockPrismaInstance = {
       }
       return null;
     },
-    create: async ({ data }: any) => {
+    create: async ({ data }: { data: { slot_urutan: number; foto_path: string; updated_at?: Date | null } }) => {
       const exists = mockDokumentasiDb.some((item) => item.slot_urutan === data.slot_urutan);
       if (exists) {
-        const err: any = new Error("Unique constraint failed");
+        const err = new Error("Unique constraint failed") as Error & { code?: string };
         err.code = "P2002";
         throw err;
       }
@@ -49,7 +49,7 @@ const mockPrismaInstance = {
       mockDokumentasiDb.push(created);
       return created;
     },
-    upsert: async ({ where, create, update }: any) => {
+    upsert: async ({ where, create, update }: { where: { slot_urutan: number }; create: { foto_path: string }; update: Partial<MockDoc> }) => {
       const idx = mockDokumentasiDb.findIndex((item) => item.slot_urutan === where.slot_urutan);
       if (idx !== -1) {
         mockDokumentasiDb[idx] = { ...mockDokumentasiDb[idx]!, ...update, updated_at: new Date() };
@@ -82,8 +82,8 @@ const mockPrismaModule = Object.assign(mockPrismaInstance, {
   __esModule: true,
 });
 
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, parent: any, isMain: boolean) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("_authorization") ||
@@ -119,7 +119,7 @@ const origLoad = (Module as any)._load;
     };
   }
   if (request === "node:fs/promises" || request === "fs/promises") {
-    const actualFs = origLoad.call(this, request, parent, isMain);
+    const actualFs = origLoad.call(this, request, parent, isMain) as Record<string, unknown>;
     return {
       ...actualFs,
       mkdir: async () => {},

@@ -56,7 +56,7 @@ import {
   buatSnapshotWarga,
   sinkronkanSnapshotStatusMedisWarga,
 } from "@/server/snapshot";
-import { kirimNotifikasiBidan } from "@/server/notifikasi";
+import { dispatchWebPushBidan, kirimNotifikasiBidan } from "@/server/notifikasi";
 import { recordLogAktivitas } from "@/server/log-aktivitas";
 import { getOperationalDate } from "@/server/queue";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
@@ -415,6 +415,149 @@ function withDerived(
  * @throws ZodError jika payload tidak valid.
  * @throws Error jika NIK Sementara tidak dapat di-generate (sequence habis).
  */
+const MAX_FILTERED_IDS_CACHE_ENTRIES = 100;
+
+function maskNikForLog(nik: string): string {
+  if (!nik || nik.length < 4) return "****";
+  return `${nik.slice(0, 4)}${"*".repeat(Math.max(4, nik.length - 4))}`;
+}
+
+function setFilteredIdsCache(key: string, ids: number[]): void {
+  const now = Date.now();
+  if (filteredIdsCache.has(key)) {
+    filteredIdsCache.delete(key);
+  }
+  // Eviksi entri kedaluwarsa terlebih dahulu bila kapasitas penuh
+  if (filteredIdsCache.size >= MAX_FILTERED_IDS_CACHE_ENTRIES) {
+    for (const [k, entry] of filteredIdsCache.entries()) {
+      if (entry.expiresAt <= now) {
+        filteredIdsCache.delete(k);
+      }
+    }
+  }
+  while (filteredIdsCache.size >= MAX_FILTERED_IDS_CACHE_ENTRIES) {
+    const oldestKey = filteredIdsCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    filteredIdsCache.delete(oldestKey);
+  }
+  filteredIdsCache.set(key, {
+    ids,
+    expiresAt: now + SASARAN_CACHE_TTL_MS,
+  });
+}
+
+function inspectXlsxZipSafety(
+  buffer: Buffer,
+): { ok: true } | { ok: false; message: string } {
+  const MAX_ZIP_ENTRIES = 200;
+  const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB
+  const MAX_COMPRESSION_RATIO = 100;
+
+  if (buffer.length < 22) {
+    return { ok: false, message: "File Excel tidak valid atau rusak." };
+  }
+  // Must start with ZIP local file header PK\x03\x04
+  if (
+    buffer[0] !== 0x50 ||
+    buffer[1] !== 0x4b ||
+    buffer[2] !== 0x03 ||
+    buffer[3] !== 0x04
+  ) {
+    return {
+      ok: false,
+      message: "Isi berkas bukan arsip .xlsx (ZIP) yang valid.",
+    };
+  }
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the tail
+  const maxCommentLen = Math.min(buffer.length - 22, 65535);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= buffer.length - 22 - maxCommentLen; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    return {
+      ok: false,
+      message: "Struktur berkas .xlsx tidak valid atau rusak.",
+    };
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (totalEntries === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) {
+    return {
+      ok: false,
+      message: "Berkas .xlsx menggunakan format arsip yang tidak didukung.",
+    };
+  }
+  if (totalEntries > MAX_ZIP_ENTRIES) {
+    return {
+      ok: false,
+      message: "Berkas .xlsx memiliki terlalu banyak komponen internal.",
+    };
+  }
+  if (cdOffset + cdSize > buffer.length) {
+    return {
+      ok: false,
+      message: "Struktur direktori berkas .xlsx tidak valid.",
+    };
+  }
+
+  let offset = cdOffset;
+  let totalUncompressed = 0;
+  let totalCompressed = 0;
+
+  for (let entryIdx = 0; entryIdx < totalEntries; entryIdx++) {
+    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) {
+      return {
+        ok: false,
+        message: "Header internal berkas .xlsx tidak valid.",
+      };
+    }
+
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const fileNameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+
+    totalCompressed += compressedSize;
+    totalUncompressed += uncompressedSize;
+
+    if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
+      return {
+        ok: false,
+        message:
+          "Ukuran data terkompresi dalam file Excel melebihi batas keamanan (50 MB).",
+      };
+    }
+    if (compressedSize > 0 && uncompressedSize / compressedSize > MAX_COMPRESSION_RATIO && uncompressedSize > 1024 * 1024) {
+      return {
+        ok: false,
+        message:
+          "Rasio kompresi file Excel mencurigakan dan ditolak demi keamanan sistem.",
+      };
+    }
+
+    offset += 46 + fileNameLen + extraLen + commentLen;
+  }
+
+  if (totalCompressed > 0 && totalUncompressed / totalCompressed > MAX_COMPRESSION_RATIO && totalUncompressed > 1024 * 1024) {
+    return {
+      ok: false,
+      message:
+        "Rasio kompresi keseluruhan file Excel melebihi batas keamanan.",
+    };
+  }
+
+  return { ok: true };
+}
+
 export async function createWarga(
   payload: CreateWargaInput & {
     is_bayi_tanpa_nik?: boolean;
@@ -549,41 +692,47 @@ export async function createWarga(
     // menjadi representasi resmi event warga baru.
     await buatSnapshotWarga(row.id, tx);
 
-    // Event Notifikasi Modul Bidan:
+    // Event Notifikasi Modul Bidan (push HTTP dikirim setelah transaksi commit):
     // Sesuai _Spesifik/Pendaftaran_Pendaftaran.md §5.1:
     // Format wajib: “Meja pendaftaran telah menambahkan warga baru bernama [Nama]”
-    if (payload.sumber === "MEJA_PENDAFTARAN") {
-      await kirimNotifikasiBidan(
-        `Meja pendaftaran telah menambahkan warga baru bernama ${row.nama}`,
-        tx,
-      );
-      await recordLogAktivitas({
-        kategori_aktivitas: "Data Warga",
-        jenis_ikon_status: "Success",
-        nama_aktor_snapshot: "Kader Meja Pendaftaran",
-        jabatan_aktor_snapshot: "Kader",
-        deskripsi_aktivitas: `Meja pendaftaran menambahkan data warga baru: ${row.nama} (NIK: ${nik})`,
-      });
-    } else {
-      await kirimNotifikasiBidan(`Warga baru ${row.nama} ditambahkan`, tx);
-      await recordLogAktivitas({
-        kategori_aktivitas: "Data Warga",
-        jenis_ikon_status: "Success",
-        nama_aktor_snapshot: "Bidan Desa",
-        jabatan_aktor_snapshot: "Bidan",
-        deskripsi_aktivitas: `Menambahkan data warga baru: ${row.nama} (NIK: ${nik})`,
-      });
-    }
+    const notifMessage =
+      payload.sumber === "MEJA_PENDAFTARAN"
+        ? `Meja pendaftaran telah menambahkan warga baru bernama ${row.nama}`
+        : `Warga baru ${row.nama} ditambahkan`;
+    await kirimNotifikasiBidan(notifMessage, tx);
+
+    const logEntry =
+      payload.sumber === "MEJA_PENDAFTARAN"
+        ? {
+            kategori_aktivitas: "Data Warga" as const,
+            jenis_ikon_status: "Success" as const,
+            nama_aktor_snapshot: "Kader Meja Pendaftaran",
+            jabatan_aktor_snapshot: "Kader",
+            deskripsi_aktivitas: `Meja pendaftaran menambahkan data warga baru: ${row.nama} (ID: ${row.id}, NIK: ${maskNikForLog(nik)})`,
+          }
+        : {
+            kategori_aktivitas: "Data Warga" as const,
+            jenis_ikon_status: "Success" as const,
+            nama_aktor_snapshot: "Bidan Desa",
+            jabatan_aktor_snapshot: "Bidan",
+            deskripsi_aktivitas: `Menambahkan data warga baru: ${row.nama} (ID: ${row.id}, NIK: ${maskNikForLog(nik)})`,
+          };
 
     const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
-    return withDerived(row, undefined, aturanAktif);
+    return {
+      warga: withDerived(row, undefined, aturanAktif),
+      notifMessage,
+      logEntry,
+    };
   }, {
     maxWait: 15000,
     timeout: 30000,
   });
 
   invalidateSasaranCache();
-  return result;
+  await recordLogAktivitas(result.logEntry);
+  void dispatchWebPushBidan(result.notifMessage);
+  return result.warga;
 }
 
 // ─── Get Warga ────────────────────────────────────────────────────────────────
@@ -850,10 +999,7 @@ export async function listWargaPaginated(
         }
       }
 
-      filteredIdsCache.set(cacheKey, {
-        ids: matchingIds,
-        expiresAt: Date.now() + SASARAN_CACHE_TTL_MS,
-      });
+      setFilteredIdsCache(cacheKey, matchingIds);
     }
 
     const total = matchingIds.length;
@@ -1298,81 +1444,87 @@ export async function updateWarga(
 ): Promise<WargaWithDerived> {
   const validated = updateWargaSchema.parse(payload);
 
-  // Validasi keunikan NIK sebelum penyimpanan pada operasi Edit (§14.3, §14.4).
-  // Membedakan NIK milik record sendiri dengan milik warga lain.
-  if (validated.nik !== undefined) {
-    const uniqueness = await checkNikUniqueness(validated.nik, id);
-    if (!uniqueness.isUnique) {
-      throw new Error(PESAN_NIK_SUDAH_TERDAFTAR);
+  const result = await prisma.$transaction(async (tx) => {
+    // Validasi keunikan NIK & eksistensi wilayah di dalam transaksi atomik
+    if (validated.nik !== undefined) {
+      const uniqueness = await checkNikUniqueness(validated.nik, id, tx);
+      if (!uniqueness.isUnique) {
+        throw new Error(PESAN_NIK_SUDAH_TERDAFTAR);
+      }
     }
-  }
 
-  // Validasi keaktifan RW/RT jika diperbarui
-  if (validated.rt_rw !== undefined) {
-    const existing = await prisma.master_warga.findUnique({
+    if (validated.rt_rw !== undefined) {
+      const existing = await tx.master_warga.findUnique({
+        where: { id },
+        select: { rt_rw: true },
+      });
+      await assertRtRwSelectable(validated.rt_rw, {
+        allowExisting: existing?.rt_rw ?? null,
+        db: tx,
+      });
+    }
+
+    const row = await tx.master_warga.update({
       where: { id },
-      select: { rt_rw: true },
+      data: {
+        ...(validated.nik !== undefined ? { nik: validated.nik } : {}),
+        ...(validated.nama !== undefined ? { nama: validated.nama } : {}),
+        ...(validated.jenis_kelamin !== undefined
+          ? {
+            jenis_kelamin:
+              toPrismaJenisKelamin[validated.jenis_kelamin] ??
+              (validated.jenis_kelamin as jenis_kelamin),
+          }
+          : {}),
+        ...(validated.tanggal_lahir !== undefined
+          ? { tanggal_lahir: new Date(validated.tanggal_lahir) }
+          : {}),
+        ...(validated.no_kk !== undefined ? { no_kk: validated.no_kk } : {}),
+        ...(validated.status_keluarga !== undefined
+          ? {
+            status_keluarga:
+              toPrismaStatusKeluarga[validated.status_keluarga] ??
+              (validated.status_keluarga as status_keluarga),
+          }
+          : {}),
+        ...(validated.status_pernikahan !== undefined
+          ? {
+            status_pernikahan:
+              toPrismaStatusPernikahan[validated.status_pernikahan] ??
+              (validated.status_pernikahan as status_pernikahan),
+          }
+          : {}),
+        ...(validated.nama_pasangan !== undefined
+          ? { nama_pasangan: validated.nama_pasangan }
+          : {}),
+        ...(validated.nama_ayah !== undefined
+          ? { nama_ayah: validated.nama_ayah }
+          : {}),
+        ...(validated.nama_ibu !== undefined
+          ? { nama_ibu: validated.nama_ibu }
+          : {}),
+        ...(validated.rt_rw !== undefined ? { rt_rw: validated.rt_rw } : {}),
+        ...(validated.domisili !== undefined
+          ? {
+            domisili:
+              toPrismaDomisili[validated.domisili] ??
+              (validated.domisili as domisili),
+          }
+          : {}),
+        ...(validated.alamat !== undefined ? { alamat: validated.alamat } : {}),
+        ...(validated.no_hp !== undefined ? { no_hp: validated.no_hp } : {}),
+      },
     });
-    await assertRtRwSelectable(validated.rt_rw, {
-      allowExisting: existing?.rt_rw ?? null,
-    });
-  }
 
-  const row = await prisma.master_warga.update({
-    where: { id },
-    data: {
-      ...(validated.nik !== undefined ? { nik: validated.nik } : {}),
-      ...(validated.nama !== undefined ? { nama: validated.nama } : {}),
-      ...(validated.jenis_kelamin !== undefined
-        ? {
-          jenis_kelamin:
-            toPrismaJenisKelamin[validated.jenis_kelamin] ??
-            (validated.jenis_kelamin as jenis_kelamin),
-        }
-        : {}),
-      ...(validated.tanggal_lahir !== undefined
-        ? { tanggal_lahir: new Date(validated.tanggal_lahir) }
-        : {}),
-      ...(validated.no_kk !== undefined ? { no_kk: validated.no_kk } : {}),
-      ...(validated.status_keluarga !== undefined
-        ? {
-          status_keluarga:
-            toPrismaStatusKeluarga[validated.status_keluarga] ??
-            (validated.status_keluarga as status_keluarga),
-        }
-        : {}),
-      ...(validated.status_pernikahan !== undefined
-        ? {
-          status_pernikahan:
-            toPrismaStatusPernikahan[validated.status_pernikahan] ??
-            (validated.status_pernikahan as status_pernikahan),
-        }
-        : {}),
-      ...(validated.nama_pasangan !== undefined
-        ? { nama_pasangan: validated.nama_pasangan }
-        : {}),
-      ...(validated.nama_ayah !== undefined
-        ? { nama_ayah: validated.nama_ayah }
-        : {}),
-      ...(validated.nama_ibu !== undefined
-        ? { nama_ibu: validated.nama_ibu }
-        : {}),
-      ...(validated.rt_rw !== undefined ? { rt_rw: validated.rt_rw } : {}),
-      ...(validated.domisili !== undefined
-        ? {
-          domisili:
-            toPrismaDomisili[validated.domisili] ??
-            (validated.domisili as domisili),
-        }
-        : {}),
-      ...(validated.alamat !== undefined ? { alamat: validated.alamat } : {}),
-      ...(validated.no_hp !== undefined ? { no_hp: validated.no_hp } : {}),
-    },
+    const aturanAktif = await getAturanStatusUsiaAktif({ db: tx });
+    return withDerived(row, undefined, aturanAktif);
+  }, {
+    maxWait: 15000,
+    timeout: 30000,
   });
 
-  const aturanAktif = await getAturanStatusUsiaAktif();
   invalidateSasaranCache();
-  return withDerived(row, undefined, aturanAktif);
+  return result;
 }
 
 // ─── Validasi Keunikan NIK (§14) ─────────────────────────────────────────────
@@ -2309,13 +2461,15 @@ export async function updateStatusMedis(
 
     // Notifikasi Perubahan Status Medis (_Spesifik/Pendaftaran_Pendaftaran.md §9, §9.1)
     // Anti self-notification: HANYA dikirim saat diubah oleh Meja Pendaftaran.
+    // HTTP Web Push dikirim di luar transaksi setelah commit berhasil.
     const statusLamaText = oldStatus === "NULL" ? "Tidak ada" : oldStatus;
     const statusBaruText = newStatus === "NULL" ? "Tidak ada" : newStatus;
-    if (actorModule === "Meja Pendaftaran") {
-      await kirimNotifikasiBidan(
-        `Meja pendaftaran mengganti status medis ${statusLamaText} bernama ${row.nama} ke status medis ${statusBaruText}`,
-        tx,
-      );
+    const pushMessage =
+      actorModule === "Meja Pendaftaran"
+        ? `Meja pendaftaran mengganti status medis ${statusLamaText} bernama ${row.nama} ke status medis ${statusBaruText}`
+        : null;
+    if (pushMessage) {
+      await kirimNotifikasiBidan(pushMessage, tx);
     }
 
     return {
@@ -2325,6 +2479,7 @@ export async function updateStatusMedis(
       statusLamaText,
       statusBaruText,
       namaAktorSnapshot,
+      pushMessage,
     };
   }, {
     maxWait: 15000,
@@ -2342,6 +2497,9 @@ export async function updateStatusMedis(
         ? `Memperbarui periode status medis ${txResult.statusBaruText} warga ${txResult.updated.nama}`
         : `Mengubah Status Medis warga ${txResult.updated.nama} dari ${txResult.statusLamaText} menjadi ${txResult.statusBaruText}`,
     });
+    if ("pushMessage" in txResult && txResult.pushMessage) {
+      void dispatchWebPushBidan(txResult.pushMessage);
+    }
   }
 
   return txResult.updated;
@@ -2375,14 +2533,13 @@ export async function updateStatusKeaktifan(
   id: number,
   payload: UpdateStatusKeaktifanInput,
 ): Promise<WargaWithDerived> {
-  // Ambil data warga terkini untuk superRefine tanggal_meninggal
-  const warga = await prisma.master_warga.findUniqueOrThrow({ where: { id } });
-
-  // Validasi schema dasar + tanggal_meninggal vs tanggal_lahir (§1.19)
-  const refinedSchema = createStatusKeaktifanRefinedSchema(warga.tanggal_lahir);
-  const validated = refinedSchema.parse(payload);
-
   const result = await prisma.$transaction(async (tx) => {
+    // Ambil data warga terkini di dalam transaksi agar konsisten & atomik
+    const warga = await tx.master_warga.findUniqueOrThrow({ where: { id } });
+
+    // Validasi schema dasar + tanggal_meninggal vs tanggal_lahir (§1.19)
+    const refinedSchema = createStatusKeaktifanRefinedSchema(warga.tanggal_lahir);
+    const validated = refinedSchema.parse(payload);
     const targetStatus = validated.status_keaktifan_warga;
 
     let updateData: Parameters<typeof tx.master_warga.update>[0]["data"] = {
@@ -2616,6 +2773,27 @@ export async function parseAndValidateImportExcel(
     };
   }
 
+  // Inspeksi keamanan struktur ZIP Central Directory untuk mencegah zip bomb sebelum parsing
+  const zipSafety = inspectXlsxZipSafety(buffer);
+  if (!zipSafety.ok) {
+    return {
+      isValid: false,
+      totalRows: 0,
+      validCount: 0,
+      errorCount: 1,
+      rows: [],
+      errors: [
+        {
+          rowNumber: 0,
+          field: "file",
+          message: zipSafety.message,
+          severity: "danger",
+        },
+      ],
+      fileStats: { filename, sizeBytes, rowCount: 0 },
+    };
+  }
+
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
@@ -2658,22 +2836,20 @@ export async function parseAndValidateImportExcel(
     };
   }
 
-  // Verifikasi Baris Header ke-1 (§11.3)
+  // Verifikasi Baris Header ke-1 (§11.3) menggunakan Map agar aman dari prototype pollution
   const headerRow = worksheet.getRow(1);
-  const columnMap: Record<string, number> = {};
+  const columnMap = new Map<string, number>();
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
     const rawVal = getCellStringValue(cell).toLowerCase().trim();
     if (rawVal) {
-      columnMap[rawVal] = colNumber;
-      // Normalisasi header (mengubah spasi, slash, dan strip menjadi underscore)
-      // agar mendukung penulisan judul kolom seperti "Nama", "Jenis Kelamin", "RT/RW", "No KK", dst.
+      columnMap.set(rawVal, colNumber);
       const normalized = rawVal.replace(/[\s\-/]+/g, "_");
-      columnMap[normalized] = colNumber;
+      columnMap.set(normalized, colNumber);
     }
   });
 
   const missingHeaders = IMPORT_WARGA_EXPECTED_HEADERS.filter(
-    (h) => h !== "sasaran_individu" && h !== "alamat" && !columnMap[h],
+    (h) => h !== "sasaran_individu" && h !== "alamat" && !columnMap.has(h),
   );
 
   if (missingHeaders.length > 0) {
@@ -2693,7 +2869,7 @@ export async function parseAndValidateImportExcel(
     };
   }
 
-  // Kumpulkan baris data (mulai baris ke-2)
+  // Kumpulkan baris data (mulai baris ke-2) dengan penghentian dini saat melebihi batas baris
   interface RawExtractedRow {
     rowNumber: number;
     data: Record<string, string>;
@@ -2701,6 +2877,7 @@ export async function parseAndValidateImportExcel(
 
   const extractedRows: RawExtractedRow[] = [];
   const maxRowsInSheet = worksheet.rowCount || 0;
+  let exceededRowLimit = false;
 
   for (let r = 2; r <= maxRowsInSheet; r++) {
     const row = worksheet.getRow(r);
@@ -2709,7 +2886,7 @@ export async function parseAndValidateImportExcel(
     const rowData: Record<string, string> = {};
 
     for (const header of IMPORT_WARGA_EXPECTED_HEADERS) {
-      const colIdx = columnMap[header];
+      const colIdx = columnMap.get(header);
       if (colIdx) {
         const cell = row.getCell(colIdx);
         const cellVal =
@@ -2730,6 +2907,10 @@ export async function parseAndValidateImportExcel(
         rowNumber: r,
         data: rowData,
       });
+      if (extractedRows.length > MAX_IMPORT_DATA_ROWS) {
+        exceededRowLimit = true;
+        break;
+      }
     }
   }
 
@@ -2753,7 +2934,7 @@ export async function parseAndValidateImportExcel(
     };
   }
 
-  if (extractedRows.length > MAX_IMPORT_DATA_ROWS) {
+  if (exceededRowLimit || extractedRows.length > MAX_IMPORT_DATA_ROWS) {
     return {
       isValid: false,
       totalRows: extractedRows.length,
@@ -2764,7 +2945,7 @@ export async function parseAndValidateImportExcel(
         {
           rowNumber: 0,
           field: "file",
-          message: `Jumlah data melebihi batas maksimal ${MAX_IMPORT_DATA_ROWS.toLocaleString("id-ID")} data. Ditemukan ${extractedRows.length.toLocaleString("id-ID")} baris data.`,
+          message: `Jumlah data melebihi batas maksimal ${MAX_IMPORT_DATA_ROWS.toLocaleString("id-ID")} data.`,
           severity: "danger",
         },
       ],
@@ -3133,7 +3314,8 @@ export async function executeImportWarga(
     );
   }
 
-  // Pre-validasi schema Zod pada setiap baris
+  // Pre-validasi schema Zod pada setiap baris — gunakan hasil tersanitasi res.data
+  const validatedRows: ImportWargaRowInput[] = [];
   for (let i = 0; i < rows.length; i++) {
     const res = importWargaRowSchema.safeParse(rows[i]);
     if (!res.success) {
@@ -3141,11 +3323,12 @@ export async function executeImportWarga(
         `Baris ${i + 2}: ${res.error.errors[0]?.message || "Data baris tidak valid."}`,
       );
     }
+    validatedRows.push(res.data);
   }
 
   // Cek duplikasi NIK internal batch
   const nikCounts = new Map<string, number>();
-  for (const r of rows) {
+  for (const r of validatedRows) {
     const cleanNik = r.nik.trim();
     nikCounts.set(cleanNik, (nikCounts.get(cleanNik) || 0) + 1);
   }
@@ -3158,8 +3341,14 @@ export async function executeImportWarga(
   // Atomic PostgreSQL Transaction (§16.2, §24.2)
   const result = await prisma.$transaction(
     async (tx) => {
+      // 0. Validasi keaktifan seluruh pasangan RT/RW unik terhadap master wilayah aktif
+      const uniqueRtRw = new Set(validatedRows.map((r) => r.rt_rw.trim()));
+      for (const rtRwPair of uniqueRtRw) {
+        await assertRtRwSelectable(rtRwPair, { db: tx });
+      }
+
       // 1. Cek duplikasi NIK terhadap database secara batch
-      const allNiks = rows.map((r) => r.nik.trim());
+      const allNiks = validatedRows.map((r) => r.nik.trim());
       for (let i = 0; i < allNiks.length; i += IMPORT_DB_BATCH_SIZE) {
         const nikChunk = allNiks.slice(i, i + IMPORT_DB_BATCH_SIZE);
         const existingInDb = await tx.master_warga.findFirst({
@@ -3175,10 +3364,10 @@ export async function executeImportWarga(
       }
 
       // 2. Otomatisasi Relasi Keluarga (Smart Auto-fill) untuk baris yang belum terisi
-      await autoFillRelasiImportWarga(rows, tx);
+      await autoFillRelasiImportWarga(validatedRows, tx);
 
       // 3. Petakan record ke format prisma
-      const recordsToInsert = rows.map((r) => ({
+      const recordsToInsert = validatedRows.map((r) => ({
         nik: r.nik.trim(),
         nama: r.nama.trim(),
         jenis_kelamin:
@@ -3246,15 +3435,14 @@ export async function executeImportWarga(
       // 4. Snapshot tambahan untuk seluruh warga baru secara batch di dalam transaksi atomik yang sama (§4.8, §4.9)
       await buatSnapshotWargaBatch(createdRecords, tx);
 
-      // 5. Event Notifikasi Modul Bidan: Import Warga Berhasil
-      await kirimNotifikasiBidan(
-        `Import warga berhasil: ${createdRecords.length} warga baru ditambahkan`,
-        tx,
-      );
+      // 5. Event Notifikasi Modul Bidan: Import Warga Berhasil (push HTTP dikirim setelah commit)
+      const pushMessage = `Import warga berhasil: ${createdRecords.length} warga baru ditambahkan`;
+      await kirimNotifikasiBidan(pushMessage, tx);
 
       return {
         success: true,
         count: createdRecords.length,
+        pushMessage,
       };
     },
     {
@@ -3264,7 +3452,8 @@ export async function executeImportWarga(
   );
 
   invalidateSasaranCache();
-  return result;
+  void dispatchWebPushBidan(result.pushMessage);
+  return { success: result.success, count: result.count };
 }
 
 /**

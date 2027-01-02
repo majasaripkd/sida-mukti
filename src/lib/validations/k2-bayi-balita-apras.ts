@@ -265,17 +265,17 @@ export const section4ObjectSchema = z.object({
   imunisasi: z.enum(["Ya", "Tidak"], {
     required_error: "Imunisasi wajib dipilih.",
   }),
-  jenis_imunisasi: z.string().optional().nullable(),
+  jenis_imunisasi: z.string().max(500).optional().nullable(),
   vitamin_a: z.enum(["Ya", "Tidak"]).optional().nullable(),
   obat_cacing: z.enum(["Ya", "Tidak"]).optional().nullable(),
   mt_pangan_lokal: z.enum(["Ya", "Tidak"], {
     required_error: "MT Pangan Lokal wajib dipilih.",
   }),
-  porsi_mt_pangan_lokal: z.string().optional().nullable(),
+  porsi_mt_pangan_lokal: z.string().max(500).optional().nullable(),
   gejala_sakit: z.enum(["Ya", "Tidak"], {
     required_error: "Gejala Sakit wajib dipilih.",
   }),
-  deskripsi_gejala_sakit: z.string().optional().nullable(),
+  deskripsi_gejala_sakit: z.string().max(1000).optional().nullable(),
 });
 
 export const section4Schema = section4ObjectSchema.superRefine((data, ctx) => {
@@ -313,11 +313,11 @@ export const section5ObjectSchema = z.object({
   edukasi: z.enum(["Ya", "Tidak"], {
     required_error: "Edukasi wajib dipilih.",
   }),
-  deskripsi_edukasi: z.string().optional().nullable(),
+  deskripsi_edukasi: z.string().max(1000).optional().nullable(),
   rujuk: z.enum(["Ya", "Tidak"], {
     required_error: "Rujuk wajib dipilih.",
   }),
-  deskripsi_rujuk: z.string().optional().nullable(),
+  deskripsi_rujuk: z.string().max(1000).optional().nullable(),
 });
 
 export const section5Schema = section5ObjectSchema.superRefine((data, ctx) => {

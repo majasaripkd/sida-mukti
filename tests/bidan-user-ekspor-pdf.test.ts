@@ -2,12 +2,12 @@
 import Module from "node:module";
 import { NextResponse, NextRequest } from "next/server";
 
-let mockSessionModule: string | null = "Bidan";
+const mockSessionModule: string | null = "Bidan";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const origLoad = (Module as any)._load;
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(Module as any)._load = function (request: string, ...args: any[]) {
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("_authorization") ||
@@ -23,7 +23,7 @@ const origLoad = (Module as any)._load;
       },
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -62,7 +62,7 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
 
   // Mocking helper untuk navigator di lingkungan Node.js
   const origNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  function setMockNavigator(val: any) {
+  function setMockNavigator(val: unknown) {
     Object.defineProperty(globalThis, "navigator", {
       value: val,
       configurable: true,
@@ -231,8 +231,8 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
     let sharedFilesCount = 0;
 
     setMockNavigator({
-      share: async (data: any) => {
-        sharedWithTitle = data.title;
+      share: async (data: { title?: string; files?: File[] }) => {
+        sharedWithTitle = data.title ?? "";
         sharedFilesCount = data.files?.length || 0;
       },
     });
@@ -251,7 +251,7 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
       // Eksekusi unduh lokal (§7.2)
       let downloadedFilename = "";
       let clickedDownloadLink = false;
-      const mockAnchor: any = {
+      const mockAnchor: { style: Record<string, string>; click: () => void; href?: string; download?: string } = {
         style: {},
         click: () => {
           clickedDownloadLink = true;
@@ -262,26 +262,34 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
         },
       };
 
-      const origWindow = (globalThis as any).window;
-      const origDocument = (globalThis as any).document;
+      const g = globalThis as unknown as {
+        window?: Record<string, unknown>;
+        document?: {
+          createElement: (tag: string) => unknown;
+          body: { appendChild: (el: unknown) => unknown; removeChild: (el: unknown) => unknown };
+        };
+        URL: typeof URL;
+      };
+      const origWindow = g.window;
+      const origDocument = g.document;
       const origURL = globalThis.URL;
 
-      (globalThis as any).window = {};
-      (globalThis as any).document = {
+      g.window = {};
+      g.document = {
         createElement: (tag: string) => {
           if (tag === "a") return mockAnchor;
           return {};
         },
         body: {
-          appendChild: (el: any) => el,
-          removeChild: (el: any) => el,
+          appendChild: (el: unknown) => el,
+          removeChild: (el: unknown) => el,
         },
       };
-      (globalThis as any).URL = {
+      g.URL = {
         ...origURL,
         createObjectURL: () => "blob:mock",
         revokeObjectURL: () => { },
-      };
+      } as unknown as typeof URL;
 
       try {
         const downloadRes = unduhDokumenPdfLokal({
@@ -292,10 +300,10 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
         assert.equal(downloadedFilename, "Posyandu_Sida_Mukti_RW_01.pdf");
         assert.equal(clickedDownloadLink, true);
       } finally {
-        if (origWindow === undefined) delete (globalThis as any).window;
-        else (globalThis as any).window = origWindow;
-        if (origDocument === undefined) delete (globalThis as any).document;
-        else (globalThis as any).document = origDocument;
+        if (origWindow === undefined) delete g.window;
+        else g.window = origWindow;
+        if (origDocument === undefined) delete g.document;
+        else g.document = origDocument;
         globalThis.URL = origURL;
       }
     } finally {
@@ -308,13 +316,21 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
     setMockNavigator({ share: undefined });
 
     let localDownloadCalled = false;
-    let feedbackResult: any = null;
+    let feedbackResult: Awaited<ReturnType<typeof distribusikanDokumenPdfWhatsAppWithFallback>> | null = null;
 
-    const origWindow = (globalThis as any).window;
-    const origDocument = (globalThis as any).document;
+    const g = globalThis as unknown as {
+      window?: Record<string, unknown>;
+      document?: {
+        createElement: (tag: string) => unknown;
+        body: { appendChild: (el: unknown) => unknown; removeChild: (el: unknown) => unknown };
+      };
+      URL: typeof URL;
+    };
+    const origWindow = g.window;
+    const origDocument = g.document;
     const origURL = globalThis.URL;
 
-    const mockAnchor: any = {
+    const mockAnchor: { style: Record<string, string>; click: () => void; href?: string; download?: string } = {
       style: {},
       click: () => {
         localDownloadCalled = true;
@@ -323,22 +339,22 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
       set download(val: string) { },
     };
 
-    (globalThis as any).window = {};
-    (globalThis as any).document = {
+    g.window = {};
+    g.document = {
       createElement: (tag: string) => {
         if (tag === "a") return mockAnchor;
         return {};
       },
       body: {
-        appendChild: (el: any) => el,
-        removeChild: (el: any) => el,
+        appendChild: (el: unknown) => el,
+        removeChild: (el: unknown) => el,
       },
     };
-    (globalThis as any).URL = {
+    g.URL = {
       ...origURL,
       createObjectURL: () => "blob:mock",
       revokeObjectURL: () => { },
-    };
+    } as unknown as typeof URL;
 
     try {
       feedbackResult = await distribusikanDokumenPdfWhatsAppWithFallback({
@@ -350,10 +366,10 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
       assert.equal(feedbackResult.isFallbackExecuted, true, "Fallback dieksekusi (§8.1)");
       assert.equal(feedbackResult.pesan, PESAN_FALLBACK_MANUAL_SHARE, "Pesan instruksi manual share baku (§8.1)");
     } finally {
-      if (origWindow === undefined) delete (globalThis as any).window;
-      else (globalThis as any).window = origWindow;
-      if (origDocument === undefined) delete (globalThis as any).document;
-      else (globalThis as any).document = origDocument;
+      if (origWindow === undefined) delete g.window;
+      else g.window = origWindow;
+      if (origDocument === undefined) delete g.document;
+      else g.document = origDocument;
       globalThis.URL = origURL;
       restoreNavigator();
     }
@@ -388,7 +404,7 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
   // ─── TEST 9: §10 PENEGAKAN CANONICAL FILENAME Posyandu_Sida_Mukti_RW_{rw}.pdf
   await t.test("9. Penegakan Canonical Filename Posyandu_Sida_Mukti_RW_{rw}.pdf Seluruh Alur (§10)", () => {
     for (const rw of ["01", "02", "03", "04", "05"]) {
-      const canonical = formatCanonicalPdfFilename(rw as any);
+      const canonical = formatCanonicalPdfFilename(rw);
       assert.equal(canonical, `Posyandu_Sida_Mukti_RW_${rw}.pdf`);
       assert.equal(isCanonicalPdfFilename(canonical), true);
     }
@@ -458,7 +474,7 @@ test("Bidan User – Modul Ekspor PDF Posyandu Suite (_Global/06.md §1–§10.2
 
   // ─── TEST 12: UI INTEGRASI ROLLING TUGAS TAB MENAMPILKAN PemicuEksporPdf ────
   await t.test("12. RollingTugasTab Mengintegrasikan PemicuEksporPdf di Mode Baca (§3.11, §6.1, §6.2)", () => {
-    const dummyFormasi: any[] = [
+    const dummyFormasi: React.ComponentProps<typeof RollingTugasTab>["initialFormasi"] = [
       {
         id: 1,
         kader_id: 1,

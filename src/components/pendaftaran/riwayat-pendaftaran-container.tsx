@@ -1827,7 +1827,9 @@ export function RiwayatPendaftaranContainer({
       nama: queue.residentName ?? "Warga",
       tempatPosyandu: queue.tempatPosyandu ?? "Posyandu Prima Sida Mukti",
       hari: queue.hari ?? "Hari Ini",
-      tanggal: queue.tanggal ?? new Date().toLocaleDateString("id-ID"),
+      tanggal:
+        queue.tanggal ??
+        new Date().toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta" }),
       waktu: queue.waktu ?? "-",
       nomorAntrean: queue.receiptNumber,
       statusUsia: queue.statusUsia ?? "-",
@@ -3052,6 +3054,7 @@ export function RiwayatPendaftaranContainer({
                   let timeColorClass = "text-muted-foreground";
                   let timeValue = queue.waktuDaftar
                     ? new Date(queue.waktuDaftar).toLocaleTimeString("id-ID", {
+                        timeZone: "Asia/Jakarta",
                         hour: "2-digit",
                         minute: "2-digit",
                       })
@@ -3062,6 +3065,7 @@ export function RiwayatPendaftaranContainer({
                     timeColorClass = "text-emerald-600";
                     timeValue = queue.waktuSelesai
                       ? new Date(queue.waktuSelesai).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
                           hour: "2-digit",
                           minute: "2-digit",
                         })
@@ -3071,6 +3075,7 @@ export function RiwayatPendaftaranContainer({
                     timeColorClass = "text-destructive";
                     timeValue = queue.waktuDilewati
                       ? new Date(queue.waktuDilewati).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
                           hour: "2-digit",
                           minute: "2-digit",
                         })
@@ -3080,6 +3085,7 @@ export function RiwayatPendaftaranContainer({
                     timeColorClass = "text-amber-600";
                     timeValue = queue.waktuDipanggil
                       ? new Date(queue.waktuDipanggil).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
                           hour: "2-digit",
                           minute: "2-digit",
                         })
@@ -3089,11 +3095,13 @@ export function RiwayatPendaftaranContainer({
                     timeColorClass = "text-primary";
                     timeValue = queue.waktuDiperiksa
                       ? new Date(queue.waktuDiperiksa).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
                           hour: "2-digit",
                           minute: "2-digit",
                         })
                       : queue.waktuDipanggil
                         ? new Date(queue.waktuDipanggil).toLocaleTimeString("id-ID", {
+                            timeZone: "Asia/Jakarta",
                             hour: "2-digit",
                             minute: "2-digit",
                           })
@@ -3157,9 +3165,10 @@ export function RiwayatPendaftaranContainer({
                                 Tanggal:{" "}
                                 <strong className="text-foreground font-medium">
                                   {queue.tanggalDaftar
-                                    ? new Date(queue.tanggalDaftar + "T00:00:00").toLocaleDateString(
+                                    ? new Date(queue.tanggalDaftar + "T00:00:00+07:00").toLocaleDateString(
                                       "id-ID",
                                       {
+                                        timeZone: "Asia/Jakarta",
                                         day: "numeric",
                                         month: "short",
                                         year: "numeric",
@@ -3239,7 +3248,7 @@ export function RiwayatPendaftaranContainer({
                                   {queue.waktuDilewati
                                     ? new Date(queue.waktuDilewati).toLocaleTimeString(
                                       "id-ID",
-                                      { hour: "2-digit", minute: "2-digit" }
+                                      { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" }
                                     )
                                     : queue.waktu ?? "-"}
                                 </strong>
@@ -3448,6 +3457,7 @@ export function RiwayatPendaftaranContainer({
                       ? new Date(
                         selectedQueueDetail.waktuDaftar
                       ).toLocaleTimeString("id-ID", {
+                        timeZone: "Asia/Jakarta",
                         hour: "2-digit",
                         minute: "2-digit",
                       })

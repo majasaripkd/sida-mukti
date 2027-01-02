@@ -32,19 +32,11 @@ import type {
   RiwayatBidanItem,
 } from "@/server/bidan-profile";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface ProfileTabProps {
   initialProfile: BidanWithDerived | null;
   initialRiwayat?: RiwayatBidanItem[];
-}
-
-function isSafeAvatarSrc(src: string | null | undefined): src is string {
-  if (!src) return false;
-  const trimmed = src.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return true;
-  return false;
 }
 
 function RiwayatFotoThumbnail({
@@ -329,9 +321,10 @@ export function ProfileTab({
             <div className="shrink-0">
               <div className="relative group">
                 <div className="w-32 h-32 md:w-36 md:h-36 aspect-square rounded-2xl overflow-hidden border-2 border-emerald-100 shadow-sm bg-gradient-to-br from-emerald-50 to-green-50 flex items-center justify-center">
-                  {profile.foto_profil ? (
+                  {isSafeAvatarSrc(profile.foto_profil) ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={profile.foto_profil}
+                      src={profile.foto_profil.trim()}
                       alt={profile.nama_bidan}
                       className="w-full h-full aspect-square object-cover"
                     />

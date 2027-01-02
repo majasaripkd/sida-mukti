@@ -1,12 +1,13 @@
 // Mock server-only sebelum memuat modul page/server agar pengujian dapat menginspeksi metadata ekspor
 import Module from "node:module";
-const origLoad = (Module as unknown as { _load: (...args: unknown[]) => unknown })._load;
-(Module as unknown as { _load: (request: string, ...args: unknown[]) => unknown })._load = function (
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (
   request: string,
-  ...args: unknown[]
+  parent: unknown,
+  isMain: boolean
 ) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 // Pastikan sensor pengaman aktif dan seluruh pengujian terkunci ke database testing sida_mukti_test

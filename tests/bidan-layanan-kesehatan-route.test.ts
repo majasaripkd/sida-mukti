@@ -4,8 +4,8 @@ import { NextResponse, NextRequest } from "next/server";
 
 let mockSessionModule: string | null = "Bidan";
 
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, parent: any, isMain: boolean) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("_authorization") ||

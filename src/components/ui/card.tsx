@@ -6,6 +6,7 @@ import { UserRound } from "lucide-react";
 import { CardActions, CardActionConfig } from "./card-actions";
 import { NikSementaraBadge } from "./nik-sementara-badge";
 import { cardStaggerStyle } from "./stagger";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -380,9 +381,10 @@ export function DataCard({
                     : "text-blue-500"
               )}
             >
-              {avatarUrl ? (
+              {isSafeAvatarSrc(avatarUrl) ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={avatarUrl}
+                  src={avatarUrl.trim()}
                   alt="Foto Profil"
                   className="h-full w-full object-cover"
                 />

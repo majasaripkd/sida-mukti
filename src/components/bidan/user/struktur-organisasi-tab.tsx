@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { MenuHeaderCard } from "@/components/ui/menu-header-card";
+import { isSafeAvatarSrc } from "@/lib/security";
 import {
   OP_REVEAL_DELAY,
   cardStaggerStyle,
@@ -1064,9 +1065,10 @@ export function StrukturOrganisasiTab({
                           >
                             {/* Avatar / Foto */}
                             <div className="relative h-11 w-11 rounded-full overflow-hidden bg-gray-100 border border-gray-200 shrink-0 flex items-center justify-center">
-                              {member.foto_profil ? (
+                              {isSafeAvatarSrc(member.foto_profil) ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
                                 <img
-                                  src={member.foto_profil}
+                                  src={member.foto_profil.trim()}
                                   alt={member.nama_anggota}
                                   className="h-full w-full object-cover"
                                 />
@@ -1198,9 +1200,10 @@ export function StrukturOrganisasiTab({
                         className="flex flex-col items-center text-center p-4 rounded-2xl bg-white border border-gray-100 shadow-sm w-48 transition-all hover:border-emerald-300"
                       >
                         <div className="h-16 w-16 rounded-full overflow-hidden border-2 border-emerald-200 shadow-xs mb-2 bg-gray-50 flex items-center justify-center">
-                          {member.foto_profil ? (
+                          {isSafeAvatarSrc(member.foto_profil) ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
                             <img
-                              src={member.foto_profil}
+                              src={member.foto_profil.trim()}
                               alt={member.nama_anggota}
                               className="h-full w-full object-cover"
                             />
@@ -1495,9 +1498,10 @@ export function StrukturOrganisasiTab({
             {memberFormData.is_bidan && (
               <div className="flex items-center gap-3 pt-2 pl-6 animate-in fade-in duration-200">
                 <div className="h-10 w-10 rounded-full overflow-hidden bg-white border border-emerald-300 shrink-0">
-                  {bidanProfile?.foto_profil ? (
+                  {isSafeAvatarSrc(bidanProfile?.foto_profil) ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={bidanProfile.foto_profil}
+                      src={bidanProfile.foto_profil.trim()}
                       alt={bidanProfile.nama_bidan}
                       className="h-full w-full object-cover"
                     />
@@ -1576,10 +1580,11 @@ export function StrukturOrganisasiTab({
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   Foto Profil (Opsional, .jpg/.png maks 1 MB)
                 </label>
-                {memberFormData.foto_profil ? (
+                {isSafeAvatarSrc(memberFormData.foto_profil, { allowPreview: true }) ? (
                   <div className="flex items-center gap-3 p-2 border rounded-xl bg-gray-50">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={memberFormData.foto_profil}
+                      src={memberFormData.foto_profil.trim()}
                       alt="Foto"
                       className="h-10 w-10 rounded-full object-cover border"
                     />

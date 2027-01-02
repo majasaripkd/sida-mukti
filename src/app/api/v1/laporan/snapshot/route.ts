@@ -2,11 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { buatSnapshotBatch } from "@/server/snapshot";
 import { buildRwSnapshotFilter } from "@/server/laporan";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import {
+  requireAllowedModules,
+  requireBidanModule,
+} from "@/app/api/_authorization";
+import { isPlainObject, parseStrictPositiveInt } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
 
 /**
  * GET /api/v1/laporan/snapshot
@@ -16,7 +22,11 @@ export const runtime = "nodejs";
  * lampau sudah memiliki data snapshot atau belum.
  */
 export async function GET(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireAllowedModules([
+    "Bidan",
+    "Meja Kluster 2",
+    "Meja Kluster 3",
+  ]);
   if (authorization instanceof NextResponse) return authorization;
 
   try {
@@ -35,20 +45,20 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const bulan = parseInt(bulanRaw, 10);
-    const tahun = parseInt(tahunRaw, 10);
+    const bulan = parseStrictPositiveInt(bulanRaw, 12);
+    const tahun = parseStrictPositiveInt(tahunRaw, 2100);
 
-    if (isNaN(bulan) || bulan < 1 || bulan > 12) {
+    if (bulan === null) {
       return NextResponse.json(
         { error: "Parameter 'bulan' harus berupa angka 1–12." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
-    if (isNaN(tahun) || tahun < 2000 || tahun > 2100) {
+    if (tahun === null || tahun < 2000) {
       return NextResponse.json(
         { error: "Parameter 'tahun' harus berupa angka 2000–2100." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -62,23 +72,24 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({
-      tersedia: count > 0,
-      count,
-      bulan,
-      tahun,
-      rw: rwRaw,
-      ...(rtRaw ? { rt: rtRaw } : {}),
-    });
+    return NextResponse.json(
+      {
+        tersedia: count > 0,
+        count,
+        bulan,
+        tahun,
+        rw: rwRaw,
+        ...(rtRaw ? { rt: rtRaw } : {}),
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch (error: unknown) {
     console.error("[GET /api/v1/laporan/snapshot] Error:", error);
-    const errorMessage = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
       {
         error: "Gagal memeriksa status snapshot periode.",
-        message: errorMessage,
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
@@ -87,51 +98,57 @@ export async function GET(request: NextRequest) {
  * POST /api/v1/laporan/snapshot
  *
  * Memicu pembentukan snapshot sasaran mandiri (backfill) untuk periode
- * bulan dan tahun tertentu secara aman dan atomik.
+ * bulan dan tahun tertentu secara aman dan atomik. Khusus modul Bidan.
  */
 export async function POST(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) return authorization;
 
   try {
-    const body = await request.json().catch(() => ({}));
-    const { bulan: bulanRaw, tahun: tahunRaw } = body;
-
-    const bulan = parseInt(String(bulanRaw), 10);
-    const tahun = parseInt(String(tahunRaw), 10);
-
-    if (isNaN(bulan) || bulan < 1 || bulan > 12) {
+    const rawBody = await request.json().catch(() => null);
+    if (!isPlainObject(rawBody)) {
       return NextResponse.json(
-        { error: "Parameter 'bulan' harus berupa angka 1–12." },
-        { status: 400 },
+        { error: "Format permintaan wajib berupa objek JSON." },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
-    if (isNaN(tahun) || tahun < 2000 || tahun > 2100) {
+    const bulan = parseStrictPositiveInt(rawBody.bulan, 12);
+    const tahun = parseStrictPositiveInt(rawBody.tahun, 2100);
+
+    if (bulan === null) {
+      return NextResponse.json(
+        { error: "Parameter 'bulan' harus berupa angka 1–12." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    if (tahun === null || tahun < 2000) {
       return NextResponse.json(
         { error: "Parameter 'tahun' harus berupa angka 2000–2100." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
     const count = await buatSnapshotBatch(undefined, bulan, tahun);
 
-    return NextResponse.json({
-      success: true,
-      count,
-      bulan,
-      tahun,
-      message: `Snapshot periode ${bulan}/${tahun} berhasil dibentuk (${count} data baru).`,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        count,
+        bulan,
+        tahun,
+        message: `Snapshot periode ${bulan}/${tahun} berhasil dibentuk (${count} data baru).`,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch (error: unknown) {
     console.error("[POST /api/v1/laporan/snapshot] Error:", error);
-    const errorMessage = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
       {
         error: "Gagal membentuk snapshot periode.",
-        message: errorMessage,
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

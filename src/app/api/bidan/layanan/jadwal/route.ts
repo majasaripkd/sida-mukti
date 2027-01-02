@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
+import { parseStrictPositiveInt } from "@/lib/security";
 import {
   getJadwalPosyanduList,
   createJadwalPosyandu,
@@ -23,6 +24,11 @@ export const runtime = "nodejs";
  * Mengambil daftar seluruh jadwal posyandu aktif (otomatis membersihkan jadwal kedaluwarsa).
  */
 export async function GET() {
+  const authorization = await requireBidanModule();
+  if (authorization instanceof NextResponse) {
+    return authorization;
+  }
+
   try {
     const data = await getJadwalPosyanduList();
     const namaBidan = await getNamaBidanAktif().catch(() => "Bidan Desa Sida Mukti");
@@ -46,21 +52,9 @@ export async function GET() {
  * Menambah satu jadwal posyandu baru (§3.3, §3.4, §3.6, §3.9).
  */
 export async function POST(request: NextRequest) {
-  // Autentikasi Modul Bidan
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak menambah jadwal posyandu.",
-      },
-      { status: 403 }
-    );
   }
 
   try {
@@ -124,9 +118,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Gagal menambahkan jadwal posyandu.",
+        error: "Gagal menambahkan jadwal posyandu.",
       },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   }
 }
@@ -136,31 +130,19 @@ export async function POST(request: NextRequest) {
  * Memperbarui jadwal posyandu yang ada (§3.4, §3.6, §3.9).
  */
 export async function PUT(request: NextRequest) {
-  // Autentikasi Modul Bidan
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
   }
 
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak mengubah jadwal posyandu.",
-      },
-      { status: 403 }
-    );
-  }
-
   try {
     const body = await request.json();
-    const id = Number(body?.id);
+    const id = parseStrictPositiveInt(body?.id);
 
-    if (!id || isNaN(id) || id <= 0) {
+    if (id === null) {
       return NextResponse.json(
         { success: false, error: "ID jadwal posyandu tidak valid." },
-        { status: 400 }
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } }
       );
     }
 
@@ -223,9 +205,9 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Gagal memperbarui jadwal posyandu.",
+        error: "Gagal memperbarui jadwal posyandu.",
       },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   }
 }
@@ -235,41 +217,31 @@ export async function PUT(request: NextRequest) {
  * Menghapus jadwal posyandu (§3.2).
  */
 export async function DELETE(request: NextRequest) {
-  // Autentikasi Modul Bidan
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
   }
 
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak menghapus jadwal posyandu.",
-      },
-      { status: 403 }
-    );
-  }
-
   try {
-    let id: number | null = null;
+    let rawId: unknown = null;
     const url = new URL(request.url);
     const idParam = url.searchParams.get("id");
 
-    if (idParam) {
-      id = Number(idParam);
+    if (idParam !== null) {
+      rawId = idParam;
     } else {
       const body = await request.json().catch(() => null);
-      if (body?.id) {
-        id = Number(body.id);
+      if (body && typeof body === "object" && "id" in body) {
+        rawId = (body as { id?: unknown }).id;
       }
     }
 
-    if (!id || isNaN(id) || id <= 0) {
+    const id = parseStrictPositiveInt(rawId);
+
+    if (id === null) {
       return NextResponse.json(
         { success: false, error: "ID jadwal posyandu wajib disertakan dan berupa angka positif." },
-        { status: 400 }
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } }
       );
     }
 
@@ -290,9 +262,9 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Gagal menghapus jadwal posyandu.",
+        error: "Gagal menghapus jadwal posyandu.",
       },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   }
 }

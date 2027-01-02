@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { KlusterDuaStatCards } from "../src/components/queue/kluster-dua-stat-cards";
 import { KlusterTigaStatCards } from "../src/components/queue/kluster-tiga-stat-cards";

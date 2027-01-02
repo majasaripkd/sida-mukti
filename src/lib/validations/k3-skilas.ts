@@ -217,12 +217,12 @@ export const section3SkilasSchema = z
       required_error: "Edukasi wajib dipilih.",
       invalid_type_error: "Pilihan edukasi tidak valid.",
     }),
-    keterangan_edukasi: z.string().optional().nullable(),
+    keterangan_edukasi: z.string().max(1000, "Keterangan edukasi maksimal 1000 karakter.").optional().nullable(),
     rujuk: z.enum(EDUKASI_RUJUK_SKILAS_OPTIONS, {
       required_error: "Rujuk wajib dipilih.",
       invalid_type_error: "Pilihan rujuk tidak valid.",
     }),
-    keterangan_rujuk: z.string().optional().nullable(),
+    keterangan_rujuk: z.string().max(1000, "Keterangan rujuk maksimal 1000 karakter.").optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (data.edukasi === "Ya" && (!data.keterangan_edukasi || !data.keterangan_edukasi.trim())) {
@@ -258,9 +258,9 @@ export const formSkilasFullSchema = formSkilasIdentitasSchema
   .merge(
     z.object({
       edukasi: z.enum(EDUKASI_RUJUK_SKILAS_OPTIONS).optional().nullable(),
-      keterangan_edukasi: z.string().optional().nullable(),
+      keterangan_edukasi: z.string().max(1000, "Keterangan edukasi maksimal 1000 karakter.").optional().nullable(),
       rujuk: z.enum(EDUKASI_RUJUK_SKILAS_OPTIONS).optional().nullable(),
-      keterangan_rujuk: z.string().optional().nullable(),
+      keterangan_rujuk: z.string().max(1000, "Keterangan rujuk maksimal 1000 karakter.").optional().nullable(),
     }),
   );
 
@@ -325,11 +325,11 @@ export const formSkilasStrictSchema = z
     edukasi: z.enum(EDUKASI_RUJUK_SKILAS_OPTIONS, {
       required_error: "Edukasi wajib dipilih.",
     }),
-    keterangan_edukasi: z.string().optional().nullable(),
+    keterangan_edukasi: z.string().max(1000, "Keterangan edukasi maksimal 1000 karakter.").optional().nullable(),
     rujuk: z.enum(EDUKASI_RUJUK_SKILAS_OPTIONS, {
       required_error: "Rujuk wajib dipilih.",
     }),
-    keterangan_rujuk: z.string().optional().nullable(),
+    keterangan_rujuk: z.string().max(1000, "Keterangan rujuk maksimal 1000 karakter.").optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (data.edukasi === "Ya" && (!data.keterangan_edukasi || !data.keterangan_edukasi.trim())) {

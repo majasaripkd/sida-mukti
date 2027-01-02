@@ -916,11 +916,7 @@ class AudioManager {
         : 'Suara panggilan antrean dinonaktifkan. Proses antrean tetap berjalan normal.',
       feedbackScope: 'global',
     });
-    try {
-      window.sessionStorage?.setItem(STORAGE_KEY_AUDIO_ENABLED, String(enabled));
-    } catch {
-      // Ignored
-    }
+    safeStorageSet(STORAGE_KEY_AUDIO_ENABLED, String(enabled));
   }
 
   /**

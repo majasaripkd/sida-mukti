@@ -1,9 +1,9 @@
 // Mock server-only before loading modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -115,7 +115,7 @@ async function runTests() {
 
   // 4e. Rejection untuk ukuran kertas tidak valid
   assert.throws(() => {
-    pilihUkuranKertasState(stateA4, "B5" as any);
+    pilihUkuranKertasState(stateA4, "B5" as unknown as Parameters<typeof pilihUkuranKertasState>[1]);
   }, /Ukuran kertas 'B5' tidak valid/);
 
   // 4f. Membuka dan menutup tombol aksi dropdown

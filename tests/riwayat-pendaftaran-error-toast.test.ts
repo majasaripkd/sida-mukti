@@ -6,8 +6,8 @@ let mockedAuthModule: string | null = "Meja Pendaftaran";
 let mockedTodayQueueImpl: () => Promise<unknown[]> = async () => [];
 let mockedArchiveQueueImpl: (opts?: unknown) => Promise<unknown[]> = async () => [];
 
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, parent: unknown, ...args: unknown[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as any)._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
 
   if (
@@ -37,7 +37,7 @@ const origLoad = (Module as any)._load;
     };
   }
 
-  return origLoad.call(this, request, parent, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 // Load safety sensor terlebih dahulu agar pengujian selalu terkunci ke sida_mukti_test
@@ -413,7 +413,7 @@ test("Riwayat Pendaftaran — Penanganan Error HTTP & Floating Toast Informatif"
       writable: true,
     });
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    (globalThis as any).React = React;
+    (globalThis as unknown as { React: typeof React }).React = React;
     console.warn = () => {};
 
     let fetchResponder: (url: string) => Response | Promise<Response> = () => jsonResponse([], 200);

@@ -91,9 +91,22 @@ sw.addEventListener("notificationclick", (event: NotificationEvent) => {
   event.notification.close();
 
   const notifData = event.notification.data as { url?: string } | string | undefined;
-  const targetUrl =
+  const rawTargetUrl =
     (typeof notifData === "object" && notifData?.url) ||
     (typeof notifData === "string" ? notifData : "/bidan/dashboard");
+
+  let safeTarget: URL;
+  try {
+    safeTarget = new URL(rawTargetUrl, sw.location.origin);
+    if (
+      safeTarget.origin !== sw.location.origin ||
+      (safeTarget.protocol !== "http:" && safeTarget.protocol !== "https:")
+    ) {
+      safeTarget = new URL("/bidan/dashboard", sw.location.origin);
+    }
+  } catch {
+    safeTarget = new URL("/bidan/dashboard", sw.location.origin);
+  }
 
   event.waitUntil(
     sw.clients
@@ -101,15 +114,21 @@ sw.addEventListener("notificationclick", (event: NotificationEvent) => {
       .then((clientList: WindowClient[]) => {
         for (const client of clientList) {
           if ("focus" in client && typeof client.focus === "function") {
-            const clientUrl = new URL(client.url, sw.location.origin);
-            const target = new URL(targetUrl, sw.location.origin);
-            if (clientUrl.pathname === target.pathname) {
-              return client.focus();
+            try {
+              const clientUrl = new URL(client.url, sw.location.origin);
+              if (
+                clientUrl.origin === safeTarget.origin &&
+                clientUrl.pathname === safeTarget.pathname
+              ) {
+                return client.focus();
+              }
+            } catch {
+              // Abaikan URL client yang tidak valid
             }
           }
         }
         if (sw.clients.openWindow) {
-          return sw.clients.openWindow(targetUrl);
+          return sw.clients.openWindow(safeTarget.toString());
         }
       }),
   );

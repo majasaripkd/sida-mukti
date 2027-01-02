@@ -93,7 +93,7 @@ test("Tab Layanan Kesehatan: Validasi Input Zod Terpusat Suite (Dinamis)", async
     const invalidIcon = createLayananKesehatanSchema.safeParse({
       judul_layanan: "Gizi Balita",
       deskripsi_layanan: "Pemantauan gizi dan PMT.",
-      ikon_key: "ikon_tidak_valid" as any,
+      ikon_key: "ikon_tidak_valid" as unknown as string,
     });
     assert.equal(invalidIcon.success, false);
   });

@@ -14,12 +14,12 @@ const prismaTest = new PrismaClient({
 });
 
 async function main() {
-  const prodTables: any[] = await prismaProd.$queryRaw`
+  const prodTables = await prismaProd.$queryRaw<Array<{ table_name: string }>>`
     SELECT table_name FROM information_schema.tables 
     WHERE table_schema='public' AND table_type='BASE TABLE'
     ORDER BY table_name;
   `;
-  const testTables: any[] = await prismaTest.$queryRaw`
+  const testTables = await prismaTest.$queryRaw<Array<{ table_name: string }>>`
     SELECT table_name FROM information_schema.tables 
     WHERE table_schema='public' AND table_type='BASE TABLE'
     ORDER BY table_name;

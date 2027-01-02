@@ -22,6 +22,7 @@ import {
 } from "@/lib/validations/schema";
 import type { dokumentasi_beranda } from "@prisma/client";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface DokumentasiCardProps {
   item: dokumentasi_beranda;
@@ -38,6 +39,7 @@ function formatUpdatedAt(date: Date | string | null): string {
   try {
     const d = new Date(date);
     return d.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -198,7 +200,7 @@ export function DokumentasiCard({
           </div>
 
           <div className="relative h-48 w-full overflow-hidden rounded-xl border border-gray-200 bg-gray-50 shadow-inner">
-            {previewUrl ? (
+            {previewUrl && isSafeAvatarSrc(previewUrl, { allowPreview: true }) ? (
               <div className="relative h-full w-full">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -210,7 +212,7 @@ export function DokumentasiCard({
                   Foto Baru Terpilih
                 </div>
               </div>
-            ) : hasRenderablePhoto ? (
+            ) : hasRenderablePhoto && isSafeAvatarSrc(item.foto_path) ? (
               <div className="relative h-full w-full">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -333,7 +335,7 @@ export function DokumentasiCard({
         </div>
 
         <div className="relative h-48 w-full overflow-hidden rounded-xl border border-gray-100 bg-slate-50 shadow-sm photo-landing">
-          {hasRenderablePhoto ? (
+          {hasRenderablePhoto && isSafeAvatarSrc(item.foto_path) ? (
             <div className="relative h-full w-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img

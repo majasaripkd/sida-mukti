@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireAllowedModules } from "@/app/api/_authorization";
+import { checkRateLimit, getClientRateLimitKey } from "@/lib/rate-limit";
 import { getAnggotaKeluargaByNoKk, hitungAutoFillRelasiKeluarga } from "@/server/warga";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
 
 /**
  * Route Handler GET /api/warga/by-kk
@@ -14,11 +17,36 @@ export const runtime = "nodejs";
  * Memerlukan otentikasi modul aktif (§_authorization).
  */
 export async function GET(request: NextRequest) {
+  const authorization = await requireAllowedModules([
+    "Bidan",
+    "Meja Pendaftaran",
+  ]);
+  if (authorization instanceof NextResponse) {
+    return authorization;
+  }
+
+  const rateLimit = checkRateLimit(
+    `${authorization.module}:${getClientRateLimitKey(request.headers)}`,
+    { namespace: "warga-by-kk", limit: 60, windowMs: 60_000 },
+  );
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Terlalu banyak permintaan. Silakan tunggu sebentar.",
+        data: [],
+      },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE_HEADERS,
+          "Retry-After": String(rateLimit.retryAfterSec),
+        },
+      },
+    );
+  }
+
   try {
-    const authorization = await requireAuthenticatedModule();
-    if (authorization instanceof NextResponse) {
-      return authorization;
-    }
 
     const searchParams = request.nextUrl.searchParams;
     const noKk = searchParams.get("no_kk");
@@ -54,8 +82,8 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("Error looking up family members by no_kk:", error);
     return NextResponse.json(
-      { success: false, error: "Internal Server Error", data: [] },
-      { status: 500 },
+      { success: false, error: "Terjadi gangguan sementara.", data: [] },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

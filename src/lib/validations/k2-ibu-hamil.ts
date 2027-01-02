@@ -54,7 +54,7 @@ export type UsiaSnapshotInput = z.infer<typeof usiaSnapshotSchema>;
 // (K2_Ibu_Hamil.md §Identitas – Nama Pasangan)
 
 export const namaPasanganSchema = z.object({
-  nama_pasangan: z.string().optional().nullable(),
+  nama_pasangan: z.string().max(100).optional().nullable(),
 });
 
 export type NamaPasanganInput = z.infer<typeof namaPasanganSchema>;
@@ -547,7 +547,7 @@ export const section4Schema = z.object({
    * 3b. Komposisi dan Jumlah Porsi PMT — Text Area (muncul jika mendapatkan PMT = "Ya")
    * Helper text: “Tuliskan Komposisi dan Jumlah Porsi”.
    */
-  komposisi_jumlah_porsi_pmt: z.string().optional().nullable(),
+  komposisi_jumlah_porsi_pmt: z.string().max(500).optional().nullable(),
 
   /**
    * 4. Ibu Hamil konsumsi PMT Bumil KEK? — Setiap Hari | Tidak
@@ -661,8 +661,8 @@ export const section6Schema = z.object({
    * Text Area Edukasi
    * Mendukung alias keterangan_edukasi dan deskripsi_edukasi.
    */
-  keterangan_edukasi: z.string().optional().nullable(),
-  deskripsi_edukasi: z.string().optional().nullable(),
+  keterangan_edukasi: z.string().max(1000).optional().nullable(),
+  deskripsi_edukasi: z.string().max(1000).optional().nullable(),
 
   /**
    * 2. Rujuk — Choice Chips horizontal, single-select: Ya | Tidak
@@ -678,8 +678,8 @@ export const section6Schema = z.object({
    * Text Area Rujuk
    * Mendukung alias keterangan_rujuk dan deskripsi_rujuk.
    */
-  keterangan_rujuk: z.string().optional().nullable(),
-  deskripsi_rujuk: z.string().optional().nullable(),
+  keterangan_rujuk: z.string().max(1000).optional().nullable(),
+  deskripsi_rujuk: z.string().max(1000).optional().nullable(),
 });
 
 export type Section6Input = z.infer<typeof section6Schema>;

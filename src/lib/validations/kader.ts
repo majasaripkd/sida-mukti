@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
+import { isAllowedUploadPhotoPath } from "@/lib/security";
 import { isValidCalendarDate } from "./warga";
 
 // ─── Constants & Enums ────────────────────────────────────────────────────────
@@ -270,12 +271,7 @@ export const fotoProfilSchema = z
   .refine(
     (val) => {
       if (!val) return true;
-      const lower = val.toLowerCase();
-      return (
-        lower.endsWith(".jpg") ||
-        lower.endsWith(".jpeg") ||
-        lower.endsWith(".png")
-      );
+      return isAllowedUploadPhotoPath(val, "kader");
     },
     { message: ERROR_FOTO_KADER_FORMAT }
   )
@@ -350,6 +346,7 @@ export const reorderKaderSchema = z.object({
   orderedIds: z
     .array(z.number().int().positive("ID kader tidak valid."))
     .min(1, "Daftar urutan kader tidak boleh kosong.")
+    .max(500, "Daftar urutan kader maksimal 500 entri.")
     .refine(
       (ids) => new Set(ids).size === ids.length,
       "Daftar urutan kader tidak boleh mengandung ID duplikat."
@@ -416,7 +413,8 @@ export const EMPTY_STATE_ROLLING_TEXT =
 export const formasiPenugasanSchema = z.object({
   formasi: z
     .array(penugasanItemSchema)
-    .min(1, "Formasi minimal harus memiliki 1 penugasan kader."),
+    .min(1, "Formasi minimal harus memiliki 1 penugasan kader.")
+    .max(200, "Formasi maksimal 200 penugasan."),
 });
 export type FormasiPenugasanInput = z.infer<typeof formasiPenugasanSchema>;
 
@@ -437,8 +435,9 @@ export type RevisiPenugasanItemInput = z.infer<typeof revisiPenugasanItemSchema>
 export const simpanRevisiRollingSchema = z.object({
   formasi: z
     .array(revisiPenugasanItemSchema)
-    .min(1, "Formasi minimal harus memiliki 1 penugasan."),
-  acuanCreatedAt: z.union([z.string(), z.date()]).optional(),
+    .min(1, "Formasi minimal harus memiliki 1 penugasan.")
+    .max(200, "Formasi maksimal 200 penugasan."),
+  acuanCreatedAt: z.union([z.string().max(64), z.date()]).optional(),
 });
 export type SimpanRevisiRollingInput = z.infer<typeof simpanRevisiRollingSchema>;
 

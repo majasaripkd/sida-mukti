@@ -142,16 +142,8 @@ export function PublicDisplayPanel({
 
   const isActive = variant === 'page' ? true : active;
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem('sida_mukti_display_credentials');
-      if (raw) {
-        setStoredCredentials(JSON.parse(raw) as Record<string, string>);
-      }
-    } catch {
-      // Abaikan jika localStorage tidak tersedia
-    }
-  }, []);
+  // Kredensial pairing hanya disimpan di memori/state React sementara (tidak dipersist ke localStorage)
+  // untuk melindungi sesi layar publik pada perangkat bersama.
 
   const pollControllerRef = useRef<AbortController | null>(null);
 
@@ -308,15 +300,7 @@ export function PublicDisplayPanel({
       });
       const pairing = await readResponse<CreatedPublicDisplayPairing>(response);
       setCreatedPairing(pairing);
-      setStoredCredentials((prev) => {
-        const next = { ...prev, [pairing.displayId]: pairing.credential };
-        try {
-          localStorage.setItem('sida_mukti_display_credentials', JSON.stringify(next));
-        } catch {
-          // Abaikan jika localStorage dibatasi
-        }
-        return next;
-      });
+      setStoredCredentials((prev) => ({ ...prev, [pairing.displayId]: pairing.credential }));
       await loadPairings();
     } catch (err) {
       setError(
@@ -392,11 +376,6 @@ export function PublicDisplayPanel({
       setStoredCredentials((prev) => {
         const next = { ...prev };
         delete next[displayId];
-        try {
-          localStorage.setItem('sida_mukti_display_credentials', JSON.stringify(next));
-        } catch {
-          // Abaikan
-        }
         return next;
       });
 
@@ -456,11 +435,6 @@ export function PublicDisplayPanel({
             }
           });
         }
-        try {
-          localStorage.setItem('sida_mukti_display_credentials', JSON.stringify(next));
-        } catch {
-          // Abaikan
-        }
         return next;
       });
 
@@ -485,9 +459,22 @@ export function PublicDisplayPanel({
 
   const copyUrl = () => {
     if (!displayUrl) return;
-    navigator.clipboard.writeText(displayUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.clipboard?.writeText !== 'function'
+    ) {
+      setError('Fitur salin otomatis tidak didukung di peramban ini. Silakan salin tautan secara manual.');
+      return;
+    }
+    void navigator.clipboard
+      .writeText(displayUrl)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        setError('Gagal menyalin tautan ke clipboard. Silakan salin tautan secara manual.');
+      });
   };
 
   const copyPairingUrl = (displayId: string) => {
@@ -499,13 +486,24 @@ export function PublicDisplayPanel({
       ? `${origin}/public-display?displayId=${encodeURIComponent(displayId)}#credential=${encodeURIComponent(cred)}`
       : `${origin}/public-display?displayId=${encodeURIComponent(displayId)}`;
 
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(url);
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.clipboard?.writeText !== 'function'
+    ) {
+      setError('Fitur salin otomatis tidak didukung di peramban ini.');
+      return;
     }
-    setCopiedDisplayId(displayId);
-    setTimeout(() => {
-      setCopiedDisplayId((prev) => (prev === displayId ? null : prev));
-    }, 2000);
+    void navigator.clipboard
+      .writeText(url)
+      .then(() => {
+        setCopiedDisplayId(displayId);
+        setTimeout(() => {
+          setCopiedDisplayId((prev) => (prev === displayId ? null : prev));
+        }, 2000);
+      })
+      .catch(() => {
+        setError('Gagal menyalin tautan layar publik ke clipboard.');
+      });
   };
 
   const hasExpiredPairings = pairings.some((p) => p.status === 'EXPIRED');

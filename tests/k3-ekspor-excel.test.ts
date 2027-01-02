@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -406,7 +406,7 @@ async function runTests() {
   console.log("\n[Test 7] Generator Buffer Excel K3 (Rekapitulasi & Register)");
   {
     // Mock minimal hasil laporan tahunan K3
-    const mockRekapTahunan: any = {
+    const mockRekapTahunan = {
       parameter: {
         kategori: "K3",
         output: "Dewasa/Lansia",
@@ -469,7 +469,7 @@ async function runTests() {
       })),
     };
 
-    const bufRekap = await generateExcelBuffer(mockRekapTahunan, {
+    const bufRekap = await generateExcelBuffer(mockRekapTahunan as unknown as Parameters<typeof generateExcelBuffer>[0], {
       jenis_file: "Tabel_Rekapitulasi",
       output: "Dewasa/Lansia",
       rw: "01",
@@ -481,7 +481,7 @@ async function runTests() {
 
     // Baca ulang menggunakan ExcelJS
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(bufRekap as any);
+    await wb.xlsx.load(bufRekap as unknown as Parameters<typeof wb.xlsx.load>[0]);
     const ws = wb.getWorksheet("Rekapitulasi");
     assert.ok(ws, "Worksheet Rekapitulasi harus terbentuk");
     assert.equal(ws!.getCell(1, 2).value, "TABEL REKAPITULASI DEWASA/LANSIA");
@@ -490,7 +490,7 @@ async function runTests() {
     assert.equal(ws!.getCell(4, 2).value, "RW 01");
 
     // Mock Data Register K3
-    const mockRegisterTahunan: any = {
+    const mockRegisterTahunan = {
       parameter: {
         kategori: "K3",
         output: "Dewasa/Lansia",
@@ -562,7 +562,7 @@ async function runTests() {
       },
     };
 
-    const bufRegister = await generateExcelBuffer(mockRegisterTahunan, {
+    const bufRegister = await generateExcelBuffer(mockRegisterTahunan as unknown as Parameters<typeof generateExcelBuffer>[0], {
       jenis_file: "Data_Register",
       output: "Dewasa/Lansia",
       rw: "01",
@@ -571,7 +571,7 @@ async function runTests() {
 
     assert.ok(bufRegister instanceof Buffer, "Buffer register K3 harus valid");
     const wbReg = new ExcelJS.Workbook();
-    await wbReg.xlsx.load(bufRegister as any);
+    await wbReg.xlsx.load(bufRegister as unknown as Parameters<typeof wbReg.xlsx.load>[0]);
     const wsReg = wbReg.getWorksheet("Data Register");
     assert.ok(wsReg, "Worksheet Data Register harus terbentuk");
     assert.equal(wsReg!.getCell(1, 2).value, "DATA REGISTER DEWASA/LANSIA");

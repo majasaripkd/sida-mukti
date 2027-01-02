@@ -10,9 +10,18 @@ import {
   PetugasAktifRequiredError,
   requirePetugasAktifForWrite,
 } from "@/server/petugas-aktif";
+import {
+  hasDangerousObjectKey,
+  isPlainObject,
+  parseStrictPositiveInt,
+  sanitizeClientErrorMessage,
+} from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+const MAX_UPDATED_FIELDS_BYTES = 64 * 1024;
 
 const VALID_PERIODE = new Set<RiwayatPeriodeFilter>(["HARI_INI", "MTD", "YTD", "SEMUA"]);
 const VALID_STATUS = new Set<RiwayatStatusKlinisFilter>(["ALL", "RUJUK", "TBC", "NORMAL"]);
@@ -86,13 +95,34 @@ export async function PATCH(request: Request) {
   if (authorization instanceof NextResponse) return authorization;
 
   try {
-    const body = await request.json();
-    const { hasilSkriningId, updatedFields } = body;
-
-    if (!hasilSkriningId || typeof hasilSkriningId !== "number") {
+    const body = await request.json().catch(() => null);
+    if (!isPlainObject(body)) {
       return NextResponse.json(
-        { message: "Parameter hasilSkriningId wajib diisi." },
-        { status: 400 }
+        { message: "Format payload tidak valid." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    const hasilSkriningId = parseStrictPositiveInt(body.hasilSkriningId);
+    if (hasilSkriningId === null) {
+      return NextResponse.json(
+        { message: "Parameter hasilSkriningId wajib diisi dan berupa angka positif." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    const updatedFields =
+      body.updatedFields === undefined ? {} : body.updatedFields;
+    if (!isPlainObject(updatedFields) || hasDangerousObjectKey(updatedFields)) {
+      return NextResponse.json(
+        { message: "Parameter updatedFields wajib berupa objek JSON yang aman." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    if (JSON.stringify(updatedFields).length > MAX_UPDATED_FIELDS_BYTES) {
+      return NextResponse.json(
+        { message: "Ukuran data pembaruan melebihi batas maksimal." },
+        { status: 413, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -100,24 +130,29 @@ export async function PATCH(request: Request) {
 
     const result = await updateHasilSkriningK2(
       hasilSkriningId,
-      updatedFields ?? {},
+      updatedFields,
       petugas.namaSnapshot,
       "Meja Kluster 2",
       { pengeditKaderId: petugas.kaderId },
     );
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof PetugasAktifRequiredError) {
       return NextResponse.json(
         { code: error.code, message: error.message },
-        { status: 409 },
+        { status: 409, headers: NO_STORE_HEADERS },
       );
     }
     console.error("Error updating Kluster 2 screening result:", error);
     return NextResponse.json(
-      { message: error instanceof Error ? error.message : "Gagal memperbarui hasil skrining." },
-      { status: 500 }
+      {
+        message: sanitizeClientErrorMessage(
+          error,
+          "Gagal memperbarui hasil skrining.",
+        ),
+      },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 }

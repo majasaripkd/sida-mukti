@@ -33,6 +33,7 @@ import {
   skeletonStaggerStyle,
 } from "@/components/ui/stagger";
 import { cn } from "@/lib/utils";
+import { isMobileOrTabletDevice } from "@/lib/pdf";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
 import {
   eksekusiRollingAction,
@@ -568,8 +569,12 @@ export function RollingTugasTab({
     }
 
     // Fallback jika Web Share API tidak didukung pada browser:
-    // Buka aplikasi WhatsApp di perangkat tanpa menyertakan teks pesan
-    window.location.href = "whatsapp://send";
+    // Buka aplikasi WhatsApp di mobile/tablet atau WhatsApp Web di desktop.
+    if (isMobileOrTabletDevice()) {
+      window.location.href = "whatsapp://send";
+    } else if (typeof window.open === "function") {
+      window.open("https://web.whatsapp.com", "_blank", "noopener,noreferrer");
+    }
   };
 
   return (

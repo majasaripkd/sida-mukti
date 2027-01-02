@@ -234,13 +234,12 @@ export function BidanNotificationsProvider({
     controllerRef.current = null;
 
     setIsDeleting(true);
+    const deleteController = new AbortController();
+    const deleteTimer = setTimeout(() => deleteController.abort(), 15_000);
     try {
       const res = await fetch('/api/bidan/notifikasi', {
         method: 'DELETE',
-        signal:
-          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(15_000)
-            : undefined,
+        signal: deleteController.signal,
       });
 
       if (res.ok) {
@@ -264,6 +263,7 @@ export function BidanNotificationsProvider({
       }
       return false;
     } finally {
+      clearTimeout(deleteTimer);
       if (isMountedRef.current) {
         setIsDeleting(false);
       }

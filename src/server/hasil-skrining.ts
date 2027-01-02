@@ -39,6 +39,7 @@ import {
   type KategoriPelayananSkrining,
 } from "@/lib/skrining";
 import { IDENTITAS_DOKUMEN, STYLES, cariDanBacaLogo } from "./excel";
+import { neutralizeSpreadsheetFormula } from "@/lib/security";
 import { formatTerakhirDiubah } from "@/lib/petugas-format";
 import {
   extractRwCode,
@@ -1234,7 +1235,7 @@ function populateSheetForHasilSkrining(options: {
     idValues.forEach((val, idx) => {
       const col = identityCols[idx]!;
       const cell = ws.getCell(rNum, idx + 1);
-      cell.value = val;
+      cell.value = neutralizeSpreadsheetFormula(val);
       cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
       cell.border = STYLES.thinBorder;
       cell.alignment = {
@@ -1268,7 +1269,7 @@ function populateSheetForHasilSkrining(options: {
       const rawVal = extractScreeningFieldValue(item.payloadJawaban, col);
       const formattedVal = formatScreeningFieldValue(rawVal, col);
       const cell = ws.getCell(rNum, excelCol);
-      cell.value = formattedVal;
+      cell.value = neutralizeSpreadsheetFormula(formattedVal);
       cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBg } };
       cell.border = STYLES.thinBorder;
@@ -1922,7 +1923,7 @@ function populateIndividualSheet(options: {
     fixedValues.forEach((val, idx) => {
       const col = fixedCols[idx]!;
       const cell = ws.getCell(rowNum, idx + 1);
-      cell.value = val;
+      cell.value = neutralizeSpreadsheetFormula(val);
       cell.font = {
         name: "Calibri",
         size: 10,
@@ -1958,7 +1959,7 @@ function populateIndividualSheet(options: {
       const cell = ws.getCell(rowNum, excelCol);
       if (item) {
         const rawVal = extractScreeningFieldValue(item.payloadJawaban, col);
-        cell.value = formatScreeningFieldValue(rawVal, col);
+        cell.value = neutralizeSpreadsheetFormula(formatScreeningFieldValue(rawVal, col));
         cell.font = { name: "Calibri", size: 10, color: { argb: "FF111827" } };
       } else {
         cell.value = "-";

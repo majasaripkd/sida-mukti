@@ -9,10 +9,10 @@ const prismaProd = new PrismaClient({ datasources: { db: { url: envProd.DIRECT_U
 const prismaTest = new PrismaClient({ datasources: { db: { url: envTest.DIRECT_URL } } });
 
 async function main() {
-  const prodMigrations: any[] = await prismaProd.$queryRaw`
+  const prodMigrations = await prismaProd.$queryRaw<Array<{ migration_name: string; finished_at: Date | null }>>`
     SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY migration_name;
   `;
-  const testMigrations: any[] = await prismaTest.$queryRaw`
+  const testMigrations = await prismaTest.$queryRaw<Array<{ migration_name: string; finished_at: Date | null }>>`
     SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY migration_name;
   `;
 

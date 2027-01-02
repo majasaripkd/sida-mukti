@@ -8,18 +8,22 @@ import {
   cleanupLogAktivitas,
   cleanupArsipPenugasan,
 } from "@/server/cron";
+import { checkRateLimit, getClientRateLimitKey } from "@/lib/rate-limit";
+import { isPlainObject } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+
+function sha256Digest(value: string): Buffer {
+  return crypto.createHash("sha256").update(value, "utf8").digest();
+}
+
 function timingSafeEqualStr(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(bufA, bufB);
+  // Hash keduanya ke panjang tetap 32 byte agar timingSafeEqual tidak membocorkan panjang secret
+  return crypto.timingSafeEqual(sha256Digest(a), sha256Digest(b));
 }
 
 /**
@@ -67,13 +71,31 @@ function getWibExecutionMetadata() {
 }
 
 export async function GET(request: NextRequest) {
+  const rl = checkRateLimit(getClientRateLimitKey(request.headers), {
+    namespace: "cron-queue-reset",
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { success: false, message: "Terlalu banyak permintaan." },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE_HEADERS,
+          "Retry-After": String(rl.retryAfterSec),
+        },
+      },
+    );
+  }
+
   if (!isCronAuthorized(request)) {
     return NextResponse.json(
       {
         success: false,
         message: "Akses ditolak: Token otentikasi cron (CRON_SECRET) tidak valid atau tidak disertakan.",
       },
-      { status: 401 },
+      { status: 401, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -86,7 +108,7 @@ export async function GET(request: NextRequest) {
       hour: "numeric",
       hourCycle: "h23",
     });
-    const currentHourWib = parseInt(hourFormatter.format(new Date()), 10);
+    const currentHourWib = parseInt(hourFormatter.format(new Date()), 10) % 24;
 
     let resetResult = null;
     let fallbackResult = null;
@@ -122,44 +144,72 @@ export async function GET(request: NextRequest) {
       actionParam ||
       (shouldReset ? "reset-00.00" : shouldFallback ? "fallback-02.00" : "scheduled-cleanup");
 
-    return NextResponse.json({
-      success: true,
-      action: executedAction,
-      ...getWibExecutionMetadata(),
-      result: {
-        reset: resetResult,
-        fallback: fallbackResult,
-        recovery,
-        jadwalCleanup,
-        logCleanup,
-        arsipCleanup,
+    return NextResponse.json(
+      {
+        success: true,
+        action: executedAction,
+        ...getWibExecutionMetadata(),
+        result: {
+          reset: resetResult,
+          fallback: fallbackResult,
+          recovery,
+          jadwalCleanup,
+          logCleanup,
+          arsipCleanup,
+        },
       },
-    });
+      { headers: NO_STORE_HEADERS },
+    );
   } catch (error) {
+    console.error("[GET /api/cron/queue-reset] Error:", error);
     return NextResponse.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Gagal mengeksekusi pembersihan terjadwal.",
+        message: "Gagal mengeksekusi pembersihan terjadwal.",
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
 
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit(getClientRateLimitKey(request.headers), {
+    namespace: "cron-queue-reset",
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { success: false, message: "Terlalu banyak permintaan." },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE_HEADERS,
+          "Retry-After": String(rl.retryAfterSec),
+        },
+      },
+    );
+  }
+
   if (!isCronAuthorized(request)) {
     return NextResponse.json(
       {
         success: false,
         message: "Akses ditolak: Token otentikasi cron (CRON_SECRET) tidak valid atau tidak disertakan.",
       },
-      { status: 401 },
+      { status: 401, headers: NO_STORE_HEADERS },
     );
   }
 
   try {
-    const body = await request.json().catch(() => ({}));
-    const action = body.action || "all";
+    const rawBody = await request.json().catch(() => ({}));
+    if (!isPlainObject(rawBody)) {
+      return NextResponse.json(
+        { success: false, message: "Format request body wajib berupa objek JSON." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    const action = typeof rawBody.action === "string" ? rawBody.action : "all";
 
     let result: Record<string, unknown> = {};
 
@@ -187,19 +237,23 @@ export async function POST(request: NextRequest) {
       };
     }
 
-    return NextResponse.json({
-      success: true,
-      action,
-      ...getWibExecutionMetadata(),
-      result,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        action,
+        ...getWibExecutionMetadata(),
+        result,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch (error) {
+    console.error("[POST /api/cron/queue-reset] Error:", error);
     return NextResponse.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Gagal mengeksekusi reset antrean.",
+        message: "Gagal mengeksekusi reset antrean.",
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

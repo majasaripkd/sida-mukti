@@ -13,6 +13,7 @@ import {
 } from "@/lib/validations/bidan";
 import type { BidanWithDerived } from "@/server/bidan-profile";
 import { getFriendlyErrorMessage } from "@/lib/fetch-client";
+import { getRefDate, hitungUsia } from "@/lib/usia";
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -104,19 +105,14 @@ export function EditProfileModal({
     };
   }, [previewUrl]);
 
-  // Hitung usia otomatis (derived preview) saat tanggal lahir diisi/diubah
+  // Hitung usia otomatis (derived preview) memakai aturan kalender kanonikal WIB
   const hitungUsiaPreview = (tglLahir: string): string => {
     if (!tglLahir) {
       return profile?.usia !== undefined ? `${profile.usia} Tahun` : "-";
     }
     const birth = new Date(tglLahir);
     if (isNaN(birth.getTime())) return "-";
-    const today = new Date();
-    let age = today.getFullYear() - birth.getFullYear();
-    const m = today.getMonth() - birth.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
-      age--;
-    }
+    const age = hitungUsia(birth, getRefDate());
     return age >= 0 ? `${age} Tahun` : "-";
   };
 

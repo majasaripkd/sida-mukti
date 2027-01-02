@@ -2,9 +2,9 @@
 import Module from "node:module";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const origLoad = (Module as any)._load;
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(Module as any)._load = function (request: string, parent: any, isMain: boolean) {
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   return origLoad.call(this, request, parent, isMain);
 };
@@ -12,7 +12,7 @@ const origLoad = (Module as any)._load;
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 
 test("Tab Rolling Tugas - Refactor Fitur Ekspor PDF & Modal Pop-up Card", async (t) => {
@@ -23,7 +23,7 @@ test("Tab Rolling Tugas - Refactor Fitur Ekspor PDF & Modal Pop-up Card", async 
   } = await import("../src/lib/pdf");
   type DokumenPdfPosyandu = import("../src/lib/pdf").DokumenPdfPosyandu;
 
-  const dummyFormasi: any[] = [
+  const dummyFormasi: React.ComponentProps<typeof RollingTugasTab>["initialFormasi"] = [
     {
       id: 1,
       kader_id: 1,
@@ -129,7 +129,7 @@ test("Tab Rolling Tugas - Refactor Fitur Ekspor PDF & Modal Pop-up Card", async 
 
     assert.ok(shareData.files && shareData.files.length === 1);
     assert.equal(shareData.files?.[0]?.name, filename);
-    assert.equal((shareData as any).text, undefined);
-    assert.equal((shareData as any).title, undefined);
+    assert.equal((shareData as { text?: unknown }).text, undefined);
+    assert.equal((shareData as { title?: unknown }).title, undefined);
   });
 });

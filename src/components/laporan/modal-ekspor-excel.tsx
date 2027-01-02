@@ -214,6 +214,12 @@ export function ModalEksporExcel({
     }, 500);
   }, [clearProgressTimer]);
 
+  React.useEffect(() => {
+    return () => {
+      clearProgressTimer();
+    };
+  }, [clearProgressTimer]);
+
   // Daftar opsi tahun dinamis: selalu memuat currentYear, tahun terpilih, dan data tahun historis secara descending
   const displayYears = Array.from(
     new Set([currentYear, ...availableYearsState, tahun]),
@@ -377,7 +383,7 @@ export function ModalEksporExcel({
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(blobUrl);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
 
       // Tutup modal setelah unduhan berhasil
       handleClose();

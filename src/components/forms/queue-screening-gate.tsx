@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { FormField, FormSection } from "@/components/ui/form-section";
 import { Input } from "@/components/ui/input";
 import { PhoneCall, ArrowUp, CheckCircle2, UserCheck } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, getTodayJakartaDateString } from "@/lib/utils";
 import { OP_REVEAL_DELAY, revealStyle } from "@/components/ui/stagger";
 import { usePetugasAktifOptional } from "@/components/petugas-aktif-provider";
 import { PETUGAS_REQUIRED_CODE } from "@/lib/petugas-format";
@@ -1019,7 +1019,7 @@ export function QueueScreeningGate({
         const payloadUtamaK3 = {
           riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
           warga_id: context.wargaId ?? 0,
-          tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+          tanggal_kunjungan: getTodayJakartaDateString(),
           kategori_form_skrining: "Form Dewasa/Lansia",
           payload_jawaban: isPrimarySaved
             ? ((formPayloadsRef.current["Form Dewasa/Lansia"]?.answers ?? initialContext.primaryPayloadAnswers ?? { usia: context.usia }) as Record<string, unknown>)
@@ -1046,7 +1046,7 @@ export function QueueScreeningGate({
           ? {
             riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
             warga_id: context.wargaId ?? 0,
-            tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+            tanggal_kunjungan: getTodayJakartaDateString(),
             kategori_form_skrining: "Form Kesehatan Jiwa",
             payload_jawaban: kjPayloadK3.answers,
             kesimpulan_rujukan: kjPayloadK3.kesimpulanRujukan,
@@ -1072,7 +1072,7 @@ export function QueueScreeningGate({
           ? {
             riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
             warga_id: context.wargaId ?? 0,
-            tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+            tanggal_kunjungan: getTodayJakartaDateString(),
             kategori_form_skrining: "Form SKILAS",
             payload_jawaban: skilasPayload.answers,
             kesimpulan_rujukan: skilasPayload.kesimpulanRujukan,
@@ -1098,7 +1098,7 @@ export function QueueScreeningGate({
           ? {
             riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
             warga_id: context.wargaId ?? 0,
-            tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+            tanggal_kunjungan: getTodayJakartaDateString(),
             kategori_form_skrining: "Form AKS",
             payload_jawaban: aksPayload.answers,
             kesimpulan_rujukan: aksPayload.kesimpulanRujukan,
@@ -1219,7 +1219,7 @@ export function QueueScreeningGate({
       const payloadUtama = {
         riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
         warga_id: context.wargaId ?? 0,
-        tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+        tanggal_kunjungan: getTodayJakartaDateString(),
         kategori_form_skrining: primaryForm,
         payload_jawaban: isPrimarySaved
           ? ((formPayloadsRef.current[primaryForm]?.answers ?? initialContext.primaryPayloadAnswers ?? { usia: context.usia }) as Record<string, unknown>)
@@ -1249,7 +1249,7 @@ export function QueueScreeningGate({
         ? {
           riwayat_pendaftaran_id: context.riwayatPendaftaranId ?? 0,
           warga_id: context.wargaId ?? 0,
-          tanggal_kunjungan: new Date().toISOString().slice(0, 10),
+          tanggal_kunjungan: getTodayJakartaDateString(),
           kategori_form_skrining: "Form Kesehatan Jiwa",
           payload_jawaban: kjPayload.answers,
           kesimpulan_rujukan: kjPayload.kesimpulanRujukan,

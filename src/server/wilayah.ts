@@ -573,11 +573,16 @@ export async function getWilayahOptions(options?: {
       false,
     );
 
-    if (!hasCustomDb) {
+    // Jangan simpan hasil kosong ke cache agar data yang baru di-seed segera terbaca
+    if (!hasCustomDb && payload.rw_list.length > 0) {
       wilayahOptionsCache.set(cacheKey, {
         payload,
         expiresAt: Date.now() + WILAYAH_CACHE_TTL_MS,
       });
+    } else if (!hasCustomDb && payload.rw_list.length === 0) {
+      console.warn(
+        "[wilayah] Tabel wilayah_rw kosong; cache tidak disimpan agar pembaruan/seed segera terbaca.",
+      );
     }
 
     return payload;

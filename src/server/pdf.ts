@@ -75,9 +75,7 @@ export async function getNamaBidanAktif(): Promise<string> {
   });
 
   if (!bidanRecord || !bidanRecord.nama_bidan) {
-    throw new Error(
-      "Data bidan tidak ditemukan pada sistem (§5.2). Pastikan data canonical bidan telah terdaftar.",
-    );
+    return "Bidan Desa";
   }
 
   return bidanRecord.nama_bidan;

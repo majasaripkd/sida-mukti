@@ -2,22 +2,36 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 
-import { auth } from "@/lib/auth";
+import type { ModuleName } from "@/lib/auth.config";
+import { verifyActiveSession } from "@/server/auth-guard";
 
 export async function requireAuthenticatedModule(): Promise<
-  { module: string } | NextResponse
+  { id: number; email: string; module: ModuleName; name: string } | NextResponse
 > {
-  const session = await auth();
+  const activeSession = await verifyActiveSession();
 
-  if (!session?.user?.module) {
-    return NextResponse.json({ code: "UNAUTHENTICATED" }, { status: 401 });
+  if (!activeSession) {
+    return NextResponse.json(
+      { code: "UNAUTHENTICATED" },
+      {
+        status: 401,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
+    );
   }
 
-  return { module: session.user.module };
+  return {
+    id: activeSession.id,
+    email: activeSession.email,
+    module: activeSession.module,
+    name: activeSession.name,
+  };
 }
 
-export async function requireBidanModule(): Promise<
-  { module: "Bidan" } | NextResponse
+export async function requireAllowedModules(
+  allowedModules: readonly ModuleName[],
+): Promise<
+  { id: number; email: string; module: ModuleName; name: string } | NextResponse
 > {
   const result = await requireAuthenticatedModule();
 
@@ -25,41 +39,72 @@ export async function requireBidanModule(): Promise<
     return result;
   }
 
-  if (result.module !== "Bidan") {
-    return NextResponse.json({ code: "FORBIDDEN" }, { status: 403 });
+  if (!allowedModules.includes(result.module)) {
+    return NextResponse.json(
+      { code: "FORBIDDEN" },
+      {
+        status: 403,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      },
+    );
   }
 
-  return { module: "Bidan" };
+  return result;
+}
+
+export async function requireBidanModule(): Promise<
+  { id: number; email: string; module: "Bidan"; name: string } | NextResponse
+> {
+  const result = await requireAllowedModules(["Bidan"]);
+
+  if (result instanceof NextResponse) {
+    return result;
+  }
+
+  return {
+    id: result.id,
+    email: result.email,
+    module: "Bidan",
+    name: result.name,
+  };
 }
 
 export async function requireClusterDesk(
   category: "KLUSTER_2" | "KLUSTER_3",
-): Promise<{ module: "Meja Kluster 2" | "Meja Kluster 3" } | NextResponse> {
-  const result = await requireAuthenticatedModule();
-
-  if (result instanceof NextResponse) {
-    return result;
-  }
-
-  const expectedModule = category === "KLUSTER_2" ? "Meja Kluster 2" : "Meja Kluster 3";
-  if (result.module !== expectedModule) {
-    return NextResponse.json({ code: "FORBIDDEN" }, { status: 403 });
-  }
-
-  return { module: expectedModule };
-}
-export async function requireRegistrationDesk(): Promise<
-  { module: "Meja Pendaftaran" } | NextResponse
+): Promise<
+  | { id: number; email: string; module: "Meja Kluster 2" | "Meja Kluster 3"; name: string }
+  | NextResponse
 > {
-  const result = await requireAuthenticatedModule();
+  const expectedModule =
+    category === "KLUSTER_2" ? "Meja Kluster 2" : "Meja Kluster 3";
+  const result = await requireAllowedModules([expectedModule]);
 
   if (result instanceof NextResponse) {
     return result;
   }
 
-  if (result.module !== "Meja Pendaftaran") {
-    return NextResponse.json({ code: "FORBIDDEN" }, { status: 403 });
+  return {
+    id: result.id,
+    email: result.email,
+    module: expectedModule,
+    name: result.name,
+  };
+}
+
+export async function requireRegistrationDesk(): Promise<
+  | { id: number; email: string; module: "Meja Pendaftaran"; name: string }
+  | NextResponse
+> {
+  const result = await requireAllowedModules(["Meja Pendaftaran"]);
+
+  if (result instanceof NextResponse) {
+    return result;
   }
 
-  return { module: "Meja Pendaftaran" };
+  return {
+    id: result.id,
+    email: result.email,
+    module: "Meja Pendaftaran",
+    name: result.name,
+  };
 }

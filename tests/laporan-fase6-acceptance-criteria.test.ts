@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -104,7 +104,7 @@ async function runAcceptanceCriteriaTests() {
     assert.deepEqual(filterExact, { rt_rw_snapshot: { in: ["02/03", "2/3"] } });
 
     // Test 2d: resolveActiveRwContext me-resolve RW dari pendaftaran hari ini
-    const mockTxActiveReg: any = {
+    const mockTxActiveReg = {
       riwayat_pendaftaran: {
         findFirst: async () => ({
           rt_rw_saat_daftar: "01/03",
@@ -113,15 +113,15 @@ async function runAcceptanceCriteriaTests() {
       snapshot_sasaran_bulanan: {
         findFirst: async () => null,
       },
-    };
+    } as unknown as Parameters<typeof resolveActiveRwContext>[0];
     const resolvedRw = await resolveActiveRwContext(mockTxActiveReg);
     assert.equal(resolvedRw, "03", "RW context kegiatan harus di-resolve dari pendaftaran hari ini");
 
     // Test 2e: Fallback ke snapshot atau default "01"
-    const mockTxEmpty: any = {
+    const mockTxEmpty = {
       riwayat_pendaftaran: { findFirst: async () => null },
       snapshot_sasaran_bulanan: { findFirst: async () => null },
-    };
+    } as unknown as Parameters<typeof resolveActiveRwContext>[0];
     const fallbackRw = await resolveActiveRwContext(mockTxEmpty);
     assert.equal(fallbackRw, "01", "Fallback RW context kegiatan harus '01'");
 
@@ -165,7 +165,7 @@ async function runAcceptanceCriteriaTests() {
   {
     // Jika pada bulan laporan berjalan sasaran hanya mengisi Dewasa/Lansia bulanan
     // dan tidak mengisi Form Skrining Tahunan (KJ/SKILAS/AKS), kolom tahunan wajib nihil (0 / -)
-    const mockTxCarryOver: any = {
+    const mockTxCarryOver = {
       snapshot_sasaran_bulanan: {
         count: async () => 1,
         findMany: async () => [
@@ -223,7 +223,7 @@ async function runAcceptanceCriteriaTests() {
         bulan: 8,
         tahun: 2026,
       },
-      mockTxCarryOver,
+      mockTxCarryOver as unknown as Parameters<typeof _buildLaporanPeriodeInTx>[1],
     );
 
     assert.equal(resK3.snapshot_tersedia, true);
@@ -320,7 +320,7 @@ async function runAcceptanceCriteriaTests() {
 
     // Styling Header L1-3
     assert.equal(STYLES_EXCEL.headerFill.type, "pattern");
-    assert.equal((STYLES_EXCEL.headerFill as any).fgColor.argb, "FFEFEFEF");
+    assert.equal((STYLES_EXCEL.headerFill as { fgColor: { argb: string } }).fgColor.argb, "FFEFEFEF");
     assert.equal(STYLES_EXCEL.headerFont.bold, true);
     assert.equal(STYLES_EXCEL.headerAlignment.horizontal, "center");
     assert.equal(STYLES_EXCEL.headerAlignment.wrapText, true);
@@ -617,7 +617,7 @@ async function runAcceptanceCriteriaTests() {
     assert.equal(relasiTunggal, "Bayi Rizky");
 
     // Jika tidak ada anak cocok -> "-"
-    const anakPoolKosong: any[] = [];
+    const anakPoolKosong: Parameters<typeof resolveNamaBayiRelasi>[1] = [];
     const relasiKosong = resolveNamaBayiRelasi(ibuSnapshot, anakPoolKosong);
     assert.equal(relasiKosong, "-");
 
@@ -638,7 +638,7 @@ async function runAcceptanceCriteriaTests() {
   console.log("Kriteria 15: §19.15 — Kesatuan Engine Backend & Integritas Buffer Excel");
   {
     // Generate Buffer Excel untuk salah satu laporan rekapitulasi K2
-    const dummyLaporanK2: any = {
+    const dummyLaporanK2 = {
       snapshot_tersedia: true,
       parameter: {
         kategori: "K2",
@@ -687,7 +687,7 @@ async function runAcceptanceCriteriaTests() {
       })),
     };
 
-    const buf = await generateExcelBuffer(dummyLaporanK2, {
+    const buf = await generateExcelBuffer(dummyLaporanK2 as unknown as Parameters<typeof generateExcelBuffer>[0], {
       jenis_file: "Tabel_Rekapitulasi",
       output: NAMA_OUTPUT_LAPORAN.IBU_HAMIL_NIFAS_MENYUSUI,
       rw: "01",

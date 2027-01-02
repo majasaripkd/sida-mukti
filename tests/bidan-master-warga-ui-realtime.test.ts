@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -49,8 +49,8 @@ test("Bidan Master Warga — UI, Komponen Pengelolaan, dan Real-Time Synchroniza
     assert.deepEqual(actualKeys, expectedKeys);
 
     // 1.2 K2 dan K3 bukan bagian dari sasaran_individu (§1.2)
-    assert.equal(actualKeys.includes("K2" as any), false);
-    assert.equal(actualKeys.includes("K3" as any), false);
+    assert.equal((actualKeys as readonly string[]).includes("K2"), false);
+    assert.equal((actualKeys as readonly string[]).includes("K3"), false);
 
     // 1.3 Setiap item memiliki ikon, label, dan styling adaptif (§2.2, _Global/03.md §2.4)
     for (const item of SASARAN_INDIVIDU_ITEMS) {

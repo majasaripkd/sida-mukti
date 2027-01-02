@@ -2,10 +2,31 @@ import { NextRequest, NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { listWarga } from "@/server/warga";
 import { requireBidanModule } from "@/app/api/_authorization";
+import { checkRateLimit, getClientRateLimitKey } from "@/lib/rate-limit";
+import {
+  neutralizeSpreadsheetFormula,
+  sanitizeHeaderFilename,
+} from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
+
+const ALLOWED_STATUS_VALUES = new Set(["Semua", "Aktif", "Pindah", "Meninggal"]);
+const ALLOWED_DOMISILI_VALUES = new Set(["SEMUA", "Warga Asli", "Warga Luar"]);
+const ALLOWED_SASARAN_VALUES = new Set([
+  "SEMUA",
+  "Bayi",
+  "Balita",
+  "Apras",
+  "Anak",
+  "Remaja",
+  "Dewasa",
+  "Lansia",
+  "Ibu Hamil",
+  "Ibu Nifas",
+  "Ibu Menyusui",
+]);
 
 /**
  * Route Handler GET /api/bidan/master-warga/download-sasaran
@@ -25,6 +46,23 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) return authorization;
+
+  const rl = checkRateLimit(
+    `bidan:${getClientRateLimitKey(request.headers)}`,
+    { namespace: "download-sasaran", limit: 30, windowMs: 60_000 },
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { success: false, error: "Terlalu banyak permintaan unduhan. Silakan tunggu sebentar." },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+          "Retry-After": String(rl.retryAfterSec),
+        },
+      },
+    );
+  }
 
   try {
     const searchParams = request.nextUrl.searchParams;
@@ -46,27 +84,63 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Normalisasi parameter filter
+    // Normalisasi parameter filter & validasi allowlist
     const sasaranUpper = rawSasaran.toUpperCase();
     const isSemuaSasaran = sasaranUpper === "SEMUA" || sasaranUpper === "SEMUA SASARAN";
     const sasaran = isSemuaSasaran ? "SEMUA" : rawSasaran;
+    if (!ALLOWED_SASARAN_VALUES.has(sasaran)) {
+      return NextResponse.json(
+        { success: false, error: "Parameter sasaran tidak valid." },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
+    }
 
     const rwUpper = rawRw.toUpperCase();
     const isSemuaRw = rwUpper === "SEMUA" || rwUpper === "ALL" || rwUpper === "SEMUA RW";
-    const rw = isSemuaRw ? "SEMUA" : rawRw;
+    let rw = "SEMUA";
+    if (!isSemuaRw) {
+      const rwDigits = rawRw.replace(/^RW\s*/i, "").trim().padStart(2, "0");
+      if (!/^(0[1-9]|[1-9]\d)$/.test(rwDigits)) {
+        return NextResponse.json(
+          { success: false, error: "Parameter RW tidak valid." },
+          { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+        );
+      }
+      rw = rwDigits;
+    }
+
     const rtUpper = rawRt.toUpperCase();
-    const rt =
-      !rawRt || rtUpper === "SEMUA" || rtUpper === "ALL" || rtUpper === "SEMUA RT"
-        ? ""
-        : rawRt.replace(/^RT\s*/i, "").trim().padStart(2, "0");
+    let rt = "";
+    if (rawRt && rtUpper !== "SEMUA" && rtUpper !== "ALL" && rtUpper !== "SEMUA RT") {
+      const rtDigits = rawRt.replace(/^RT\s*/i, "").trim().padStart(2, "0");
+      if (!/^(0[1-9]|[1-9]\d)$/.test(rtDigits)) {
+        return NextResponse.json(
+          { success: false, error: "Parameter RT tidak valid." },
+          { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+        );
+      }
+      rt = rtDigits;
+    }
 
     const statusUpper = rawStatus.toUpperCase();
     const isSemuaStatus = !rawStatus || statusUpper === "SEMUA" || statusUpper === "SEMUA STATUS";
     const statusKeaktifan = isSemuaStatus ? "Semua" : rawStatus;
+    if (!ALLOWED_STATUS_VALUES.has(statusKeaktifan)) {
+      return NextResponse.json(
+        { success: false, error: "Parameter status keaktifan tidak valid." },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
+    }
 
     const domisiliUpper = rawDomisili.toUpperCase();
     const isSemuaDomisili = !rawDomisili || domisiliUpper === "SEMUA" || domisiliUpper === "SEMUA DOMISILI";
     const domisili = isSemuaDomisili ? "SEMUA" : rawDomisili;
+    if (!ALLOWED_DOMISILI_VALUES.has(domisili)) {
+      return NextResponse.json(
+        { success: false, error: "Parameter domisili tidak valid." },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
+    }
 
     // ── Susun filter untuk listWarga (tanpa limit pagination agar data terambil penuh) ──
     const filter: Parameters<typeof listWarga>[0] = {
@@ -147,7 +221,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       domisili && domisili !== "SEMUA" && domisili !== "Semua Domisili"
         ? `_${domisili.replace(/\s+/g, "_")}`
         : "";
-    const filename = `Data_${sasaranFile}${statusFile}${domisiliFile}_${rwFile}${rtFile}.xlsx`;
+    const filenameRaw = `Data_${sasaranFile}${statusFile}${domisiliFile}_${rwFile}${rtFile}`;
+    const filename = `${sanitizeHeaderFilename(filenameRaw, "Data_Sasaran", 140)}.xlsx`;
 
     // ── Build Excel Workbook ──────────────────────────────────────────────────
     const workbook = new ExcelJS.Workbook();
@@ -394,22 +469,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             : warga.jenis_kelamin;
 
       const dataRow = ws.addRow([
-        warga.nama,
-        warga.nik,
-        jkFormatted,
-        warga.rt_rw,
-        warga.domisili || "Warga Asli",
-        warga.no_kk,
-        tglLahir,
-        warga.status_keluarga,
-        warga.sasaran_individu,
-        warga.status_keaktifan_warga,
-        warga.status_pernikahan,
-        warga.no_hp ?? "",
-        warga.nama_ayah ?? "",
-        warga.nama_ibu ?? "",
-        warga.nama_pasangan ?? "",
-        warga.alamat ?? "",
+        neutralizeSpreadsheetFormula(warga.nama),
+        neutralizeSpreadsheetFormula(warga.nik),
+        neutralizeSpreadsheetFormula(jkFormatted),
+        neutralizeSpreadsheetFormula(warga.rt_rw),
+        neutralizeSpreadsheetFormula(warga.domisili || "Warga Asli"),
+        neutralizeSpreadsheetFormula(warga.no_kk),
+        neutralizeSpreadsheetFormula(tglLahir),
+        neutralizeSpreadsheetFormula(warga.status_keluarga),
+        neutralizeSpreadsheetFormula(warga.sasaran_individu),
+        neutralizeSpreadsheetFormula(warga.status_keaktifan_warga),
+        neutralizeSpreadsheetFormula(warga.status_pernikahan),
+        neutralizeSpreadsheetFormula(warga.no_hp ?? ""),
+        neutralizeSpreadsheetFormula(warga.nama_ayah ?? ""),
+        neutralizeSpreadsheetFormula(warga.nama_ibu ?? ""),
+        neutralizeSpreadsheetFormula(warga.nama_pasangan ?? ""),
+        neutralizeSpreadsheetFormula(warga.alamat ?? ""),
       ]);
 
       // Pewarnaan fill color mulai dari kolom ke-1 (Nama) hingga kolom ke-16 (Alamat)

@@ -669,7 +669,12 @@ export async function saveStrukturOrganisasiBatch(
     seenNames.add(g.kelompok_pokja);
   }
 
-  return await prisma.$transaction(async (tx) => {
+  const { updatedGroups, orphanedPhotos } = await prisma.$transaction(async (tx) => {
+    const previousRows = await tx.struktur_organisasi.findMany({
+      where: { kategori_organisasi: kategori },
+      select: { foto_profil: true, is_bidan: true },
+    });
+
     // Delete all existing groups & members for this category
     await tx.struktur_organisasi_kelompok.deleteMany({
       where: { kategori_organisasi: kategori },
@@ -708,9 +713,13 @@ export async function saveStrukturOrganisasiBatch(
       select: { nama_bidan: true, foto_profil: true },
     });
 
+    const retainedPhotos = new Set<string>();
+
     for (const group of orderedGroups) {
       group.anggota.forEach((member, mIdx) => {
         const isBidan = Boolean(member.is_bidan);
+        const foto = isBidan && bidan?.foto_profil ? bidan.foto_profil : member.foto_profil || null;
+        if (foto) retainedPhotos.add(foto);
         insertData.push({
           kategori_organisasi: kategori,
           kelompok_pokja: group.kelompok_pokja,
@@ -718,7 +727,7 @@ export async function saveStrukturOrganisasiBatch(
           jabatan: member.jabatan.trim(),
           is_bidan: isBidan,
           urutan_tampil: member.urutan_tampil || mIdx + 1,
-          foto_profil: isBidan && bidan?.foto_profil ? bidan.foto_profil : member.foto_profil || null,
+          foto_profil: foto,
           nik: member.nik?.trim() || null,
           no_hp: member.no_hp?.trim() || null,
         });
@@ -731,20 +740,51 @@ export async function saveStrukturOrganisasiBatch(
       });
     }
 
+    // Cari foto struktur yatim yang tidak lagi dipakai di kategori ini maupun kategori lain
+    const otherCatRows = await tx.struktur_organisasi.findMany({
+      where: { kategori_organisasi: { not: kategori } },
+      select: { foto_profil: true },
+    });
+    for (const row of otherCatRows) {
+      if (row.foto_profil) retainedPhotos.add(row.foto_profil);
+    }
+
+    const orphaned = previousRows
+      .filter((r) => !r.is_bidan && r.foto_profil)
+      .map((r) => r.foto_profil as string)
+      .filter(
+        (foto) =>
+          !retainedPhotos.has(foto) &&
+          !foto.includes("/uploads/bidan/") &&
+          !foto.includes("/bidan/"),
+      );
+
     // Return updated grouped structure
     const updatedRows = await tx.struktur_organisasi.findMany({
       where: { kategori_organisasi: kategori },
       orderBy: [{ urutan_tampil: "asc" }, { id: "asc" }],
     });
 
-    return buildGroupedStruktur(
-      orderedGroups.map((g) => g.kelompok_pokja),
-      updatedRows.map(mapRowToStrukturItem),
-    );
+    return {
+      updatedGroups: buildGroupedStruktur(
+        orderedGroups.map((g) => g.kelompok_pokja),
+        updatedRows.map(mapRowToStrukturItem),
+      ),
+      orphanedPhotos: Array.from(new Set(orphaned)),
+    };
   }, {
     maxWait: 15000,
     timeout: 30000,
   });
+
+  // Hapus file yatim hanya setelah transaksi berhasil commit
+  for (const fotoPath of orphanedPhotos) {
+    await deleteUploadedFile(fotoPath).catch((err) => {
+      console.warn("[saveStrukturOrganisasiBatch] Gagal menghapus file yatim:", err);
+    });
+  }
+
+  return updatedGroups;
 }
 
 // ─── Single Member Operations ─────────────────────────────────────────────────

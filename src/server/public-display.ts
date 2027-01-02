@@ -30,6 +30,32 @@ import {
 const DISPLAY_SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
 export const PAIRING_TIMEOUT_MS = 30 * 60 * 1000; // Batas kedaluwarsa tiket pairing belum terverifikasi (30 menit)
 const LAST_SEEN_THROTTLE_MS = 30_000; // Throttle pencatatan status last_seen_at (30 detik)
+const EXPIRE_SWEEP_THROTTLE_MS = 60_000; // Throttle global pembersihan sesi kedaluwarsa (1 menit)
+const MAX_LAST_SEEN_THROTTLE_ENTRIES = 500;
+const MAX_CREDENTIAL_LENGTH = 128;
+
+let lastExpireSweepAtMs = 0;
+
+function setLastSeenThrottle(displayId: string, timestampMs: number): void {
+  if (lastSeenThrottleMap.has(displayId)) {
+    lastSeenThrottleMap.delete(displayId);
+  }
+  while (lastSeenThrottleMap.size >= MAX_LAST_SEEN_THROTTLE_ENTRIES) {
+    const oldestKey = lastSeenThrottleMap.keys().next().value;
+    if (oldestKey === undefined) break;
+    lastSeenThrottleMap.delete(oldestKey);
+  }
+  lastSeenThrottleMap.set(displayId, timestampMs);
+}
+
+async function expireDisplaySessionsThrottled(): Promise<void> {
+  const nowMs = Date.now();
+  if (nowMs - lastExpireSweepAtMs < EXPIRE_SWEEP_THROTTLE_MS) {
+    return;
+  }
+  lastExpireSweepAtMs = nowMs;
+  await expireDisplaySessions();
+}
 
 function hashSessionToken(credential: string): string {
   return createHash("sha256").update(credential).digest("hex");
@@ -84,55 +110,59 @@ export async function expireDisplaySessions(): Promise<void> {
   const sessionCutoff = new Date(now.getTime() - DISPLAY_SESSION_DURATION_MS);
   const pairingCutoff = new Date(now.getTime() - PAIRING_TIMEOUT_MS);
 
-  // 1. Nonaktifkan display pada tabel canonical jika durasi sesi 24 jam telah habis
-  await prisma.public_display.updateMany({
-    where: {
-      session_paired_at: { lte: sessionCutoff }
-    },
-    data: {
-      status_display: status_izin_display.TIDAK_AKTIF,
-      session_token_hash: null,
-      session_paired_at: null,
-      updated_at: now
-    }
-  });
+  const expiredIds = await prisma.$transaction(async (tx) => {
+    // 1. Nonaktifkan display pada tabel canonical jika durasi sesi 24 jam telah habis
+    await tx.public_display.updateMany({
+      where: {
+        session_paired_at: { lte: sessionCutoff }
+      },
+      data: {
+        status_display: status_izin_display.TIDAK_AKTIF,
+        session_token_hash: null,
+        session_paired_at: null,
+        updated_at: now
+      }
+    });
 
-  // 2. Tandai EXPIRED untuk sesi aktif yang telah melewati batas berakhir_pada
-  await prisma.sesi_public_display.updateMany({
-    where: {
-      status: { not: status_display.EXPIRED },
-      berakhir_pada: { lte: now }
-    },
-    data: {
-      credential_hash: null,
-      status: status_display.EXPIRED
-    }
-  });
-
-  // 3. Batas Kedaluwarsa Otomatis (Timeout Pairing): Sesi PAIRING yang tidak kunjung
-  // diverifikasi dalam batas waktu (15-30 menit) otomatis menjadi EXPIRED.
-  const expiredPairings = await prisma.sesi_public_display.findMany({
-    where: {
-      status: status_display.PAIRING,
-      dibuat_pada: { lte: pairingCutoff }
-    },
-    select: { id: true }
-  });
-
-  if (expiredPairings.length > 0) {
-    const expiredIds = expiredPairings.map((p) => p.id);
-
-    await prisma.sesi_public_display.updateMany({
-      where: { id: { in: expiredIds } },
+    // 2. Tandai EXPIRED untuk sesi aktif yang telah melewati batas berakhir_pada
+    await tx.sesi_public_display.updateMany({
+      where: {
+        status: { not: status_display.EXPIRED },
+        berakhir_pada: { lte: now }
+      },
       data: {
         credential_hash: null,
         status: status_display.EXPIRED
       }
     });
 
-    await prisma.public_display.updateMany({
+    // 3. Batas Kedaluwarsa Otomatis (Timeout Pairing): Sesi PAIRING yang tidak kunjung
+    // diverifikasi dalam batas waktu (15-30 menit) otomatis menjadi EXPIRED.
+    const expiredPairings = await tx.sesi_public_display.findMany({
       where: {
-        display_id: { in: expiredIds },
+        status: status_display.PAIRING,
+        dibuat_pada: { lte: pairingCutoff }
+      },
+      select: { id: true }
+    });
+
+    if (expiredPairings.length === 0) {
+      return [] as string[];
+    }
+
+    const ids = expiredPairings.map((p) => p.id);
+
+    await tx.sesi_public_display.updateMany({
+      where: { id: { in: ids } },
+      data: {
+        credential_hash: null,
+        status: status_display.EXPIRED
+      }
+    });
+
+    await tx.public_display.updateMany({
+      where: {
+        display_id: { in: ids },
         session_paired_at: null
       },
       data: {
@@ -141,9 +171,11 @@ export async function expireDisplaySessions(): Promise<void> {
       }
     });
 
-    for (const id of expiredIds) {
-      lastSeenThrottleMap.delete(id);
-    }
+    return ids;
+  });
+
+  for (const id of expiredIds) {
+    lastSeenThrottleMap.delete(id);
   }
 }
 
@@ -157,38 +189,42 @@ export async function clearExpiredPublicDisplayPairings(
 ): Promise<{ deletedCount: number }> {
   await expireDisplaySessions();
 
-  const whereClause: Prisma.sesi_public_displayWhereInput = {
-    status: status_display.EXPIRED,
-    ...(displayId ? { id: displayId } : {})
-  };
+  const deletedIds = await prisma.$transaction(async (tx) => {
+    const whereClause: Prisma.sesi_public_displayWhereInput = {
+      status: status_display.EXPIRED,
+      ...(displayId ? { id: displayId } : {})
+    };
 
-  const expiredSessions = await prisma.sesi_public_display.findMany({
-    where: whereClause,
-    select: { id: true }
-  });
+    const expiredSessions = await tx.sesi_public_display.findMany({
+      where: whereClause,
+      select: { id: true }
+    });
 
-  if (expiredSessions.length === 0) {
-    return { deletedCount: 0 };
-  }
+    if (expiredSessions.length === 0) {
+      return [] as string[];
+    }
 
-  const ids = expiredSessions.map((s) => s.id);
+    const ids = expiredSessions.map((s) => s.id);
 
-  // 1. Hapus dari tabel sesi_public_display
-  const deleteResult = await prisma.sesi_public_display.deleteMany({
-    where: { id: { in: ids } }
-  });
+    // 1. Hapus dari tabel sesi_public_display
+    await tx.sesi_public_display.deleteMany({
+      where: { id: { in: ids } }
+    });
 
-  // 2. Hapus entitas terkait dari tabel canonical public_display
-  await prisma.public_display.deleteMany({
-    where: { display_id: { in: ids } }
+    // 2. Hapus entitas terkait dari tabel canonical public_display
+    await tx.public_display.deleteMany({
+      where: { display_id: { in: ids } }
+    });
+
+    return ids;
   });
 
   // 3. Bersihkan cache throttle
-  for (const id of ids) {
+  for (const id of deletedIds) {
     lastSeenThrottleMap.delete(id);
   }
 
-  return { deletedCount: deleteResult.count };
+  return { deletedCount: deletedIds.length };
 }
 
 function serializePairing(session: {
@@ -221,14 +257,6 @@ export async function createPublicDisplayPairing(
   const credential = randomBytes(32).toString("base64url");
   const credentialHash = await bcrypt.hash(credential, 12);
 
-  const session = await prisma.sesi_public_display.create({
-    data: {
-      credential_hash: credentialHash,
-      scope,
-      status: status_display.PAIRING
-    }
-  });
-
   const defaultNamaDisplay =
     namaDisplay ||
     (scope === "KLUSTER_2"
@@ -237,27 +265,39 @@ export async function createPublicDisplayPairing(
         ? "TV Kluster 3"
         : "TV Ruang Tunggu (Kluster 2 & 3)");
 
-  await prisma.public_display.upsert({
-    where: { display_id: session.id },
-    create: {
-      display_id: session.id,
-      nama_display: defaultNamaDisplay,
-      status_display: status_izin_display.AKTIF,
-      display_scope: scope,
-      credential_hash: credentialHash,
-      session_token_hash: null,
-      session_paired_at: null,
-      last_seen_at: null
-    },
-    update: {
-      nama_display: defaultNamaDisplay,
-      status_display: status_izin_display.AKTIF,
-      display_scope: scope,
-      credential_hash: credentialHash,
-      session_token_hash: null,
-      session_paired_at: null,
-      updated_at: new Date()
-    }
+  const session = await prisma.$transaction(async (tx) => {
+    const createdSession = await tx.sesi_public_display.create({
+      data: {
+        credential_hash: credentialHash,
+        scope,
+        status: status_display.PAIRING
+      }
+    });
+
+    await tx.public_display.upsert({
+      where: { display_id: createdSession.id },
+      create: {
+        display_id: createdSession.id,
+        nama_display: defaultNamaDisplay,
+        status_display: status_izin_display.AKTIF,
+        display_scope: scope,
+        credential_hash: credentialHash,
+        session_token_hash: null,
+        session_paired_at: null,
+        last_seen_at: null
+      },
+      update: {
+        nama_display: defaultNamaDisplay,
+        status_display: status_izin_display.AKTIF,
+        display_scope: scope,
+        credential_hash: credentialHash,
+        session_token_hash: null,
+        session_paired_at: null,
+        updated_at: new Date()
+      }
+    });
+
+    return createdSession;
   });
 
   return {
@@ -290,29 +330,32 @@ export async function listPublicDisplayPairings(): Promise<PublicDisplayPairingS
 
 export async function disconnectPublicDisplay(displayId: string): Promise<void> {
   await expireDisplaySessions();
-  lastSeenThrottleMap.delete(displayId);
 
-  await prisma.public_display.updateMany({
-    where: { display_id: displayId },
-    data: {
-      status_display: status_izin_display.TIDAK_AKTIF,
-      audio_autoplay_blocked: null,
-      audio_status_reported_at: null,
-      updated_at: new Date()
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.sesi_public_display.updateMany({
+      where: {
+        id: displayId,
+        status: { not: status_display.EXPIRED }
+      },
+      data: { status: status_display.DISCONNECTED }
+    });
+
+    if (result.count === 0) {
+      throw new PublicDisplayAuthorizationError("expired");
     }
+
+    await tx.public_display.updateMany({
+      where: { display_id: displayId },
+      data: {
+        status_display: status_izin_display.TIDAK_AKTIF,
+        audio_autoplay_blocked: null,
+        audio_status_reported_at: null,
+        updated_at: new Date()
+      }
+    });
   });
 
-  const result = await prisma.sesi_public_display.updateMany({
-    where: {
-      id: displayId,
-      status: { not: status_display.EXPIRED }
-    },
-    data: { status: status_display.DISCONNECTED }
-  });
-
-  if (result.count === 0) {
-    throw new PublicDisplayAuthorizationError("expired");
-  }
+  lastSeenThrottleMap.delete(displayId);
 }
 
 /**
@@ -322,27 +365,31 @@ export async function disconnectPublicDisplay(displayId: string): Promise<void> 
  */
 export async function activatePublicDisplay(displayId: string): Promise<void> {
   await expireDisplaySessions();
-  lastSeenThrottleMap.delete(displayId);
 
-  await prisma.public_display.updateMany({
-    where: { display_id: displayId },
-    data: {
-      status_display: status_izin_display.AKTIF,
-      updated_at: new Date()
+  await prisma.$transaction(async (tx) => {
+    // Validasi state sesi_public_display SEBELUM mengaktifkan kembali public_display
+    const result = await tx.sesi_public_display.updateMany({
+      where: {
+        id: displayId,
+        status: status_display.DISCONNECTED
+      },
+      data: { status: status_display.PAIRING }
+    });
+
+    if (result.count === 0) {
+      throw new PublicDisplayAuthorizationError("expired");
     }
+
+    await tx.public_display.updateMany({
+      where: { display_id: displayId },
+      data: {
+        status_display: status_izin_display.AKTIF,
+        updated_at: new Date()
+      }
+    });
   });
 
-  const result = await prisma.sesi_public_display.updateMany({
-    where: {
-      id: displayId,
-      status: status_display.DISCONNECTED
-    },
-    data: { status: status_display.PAIRING }
-  });
-
-  if (result.count === 0) {
-    throw new PublicDisplayAuthorizationError("expired");
-  }
+  lastSeenThrottleMap.delete(displayId);
 }
 
 /**
@@ -350,35 +397,37 @@ export async function activatePublicDisplay(displayId: string): Promise<void> {
  * revoked sessions as well, so a display always returns to Unpaired.
  */
 export async function revokePublicDisplay(displayId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.sesi_public_display.updateMany({
+      where: {
+        id: displayId,
+        status: { not: status_display.EXPIRED }
+      },
+      data: {
+        credential_hash: null,
+        dicabut_pada: new Date(),
+        status: status_display.EXPIRED
+      }
+    });
+
+    if (result.count === 0) {
+      throw new PublicDisplayAuthorizationError("expired");
+    }
+
+    await tx.public_display.updateMany({
+      where: { display_id: displayId },
+      data: {
+        status_display: status_izin_display.TIDAK_AKTIF,
+        session_token_hash: null,
+        session_paired_at: null,
+        audio_autoplay_blocked: null,
+        audio_status_reported_at: null,
+        updated_at: new Date()
+      }
+    });
+  });
+
   lastSeenThrottleMap.delete(displayId);
-
-  await prisma.public_display.updateMany({
-    where: { display_id: displayId },
-    data: {
-      status_display: status_izin_display.TIDAK_AKTIF,
-      session_token_hash: null,
-      session_paired_at: null,
-      audio_autoplay_blocked: null,
-      audio_status_reported_at: null,
-      updated_at: new Date()
-    }
-  });
-
-  const result = await prisma.sesi_public_display.updateMany({
-    where: {
-      id: displayId,
-      status: { not: status_display.EXPIRED }
-    },
-    data: {
-      credential_hash: null,
-      dicabut_pada: new Date(),
-      status: status_display.EXPIRED
-    }
-  });
-
-  if (result.count === 0) {
-    throw new PublicDisplayAuthorizationError("expired");
-  }
 }
 
 export async function getLatestCallSignalForScope(
@@ -450,6 +499,15 @@ export async function getPublicDisplayQueueSnapshot(input: {
   displayId: string;
   autoplayBlocked?: boolean;
 }): Promise<QueueSynchronizationSnapshot> {
+  // Batasi panjang kredensial sebelum bcrypt.compare untuk mencegah beban CPU DoS
+  if (
+    typeof input.credential !== "string" ||
+    input.credential.length === 0 ||
+    input.credential.length > MAX_CREDENTIAL_LENGTH
+  ) {
+    throw new PublicDisplayAuthorizationError("invalid");
+  }
+
   // 1. Validasi awal status izin pada tabel canonical public_display (§11.4, §11.7.1, §11.12)
   const displayRecord = await prisma.public_display.findUnique({
     where: { display_id: input.displayId }
@@ -463,12 +521,12 @@ export async function getPublicDisplayQueueSnapshot(input: {
       displayRecord.session_paired_at &&
       Date.now() - displayRecord.session_paired_at.getTime() >= DISPLAY_SESSION_DURATION_MS
     ) {
-      await expireDisplaySessions();
+      await expireDisplaySessionsThrottled();
       throw new PublicDisplayAuthorizationError("expired");
     }
   }
 
-  // 2. Validasi sesi aktif
+  // 2. Validasi sesi aktif (JANGAN memicu tulis DB saat candidate === null untuk mencegah amplifikasi)
   const candidate = await prisma.sesi_public_display.findUnique({
     where: { id: input.displayId },
     select: {
@@ -482,8 +540,12 @@ export async function getPublicDisplayQueueSnapshot(input: {
     }
   });
 
-  if (!candidate || isExpired(candidate)) {
-    await expireDisplaySessions();
+  if (!candidate) {
+    throw new PublicDisplayAuthorizationError("expired");
+  }
+
+  if (isExpired(candidate)) {
+    await expireDisplaySessionsThrottled();
     throw new PublicDisplayAuthorizationError("expired");
   }
 
@@ -550,7 +612,7 @@ export async function getPublicDisplayQueueSnapshot(input: {
         updateData.audio_status_reported_at = nowDate;
       }
 
-      lastSeenThrottleMap.set(candidate.id, nowMs);
+      setLastSeenThrottle(candidate.id, nowMs);
       await prisma.public_display.updateMany({
         where: { display_id: candidate.id },
         data: updateData
@@ -574,7 +636,10 @@ export async function getPublicDisplayQueueSnapshot(input: {
         readResult = await prisma.$transaction(
           async (tx) => {
             const [snapshotData, recentCallSignals] = await Promise.all([
-              getQueueSynchronizationSnapshotInTransaction(tx, categories, { retainLastCalledForDisplay: true }),
+              getQueueSynchronizationSnapshotInTransaction(tx, categories, {
+                retainLastCalledForDisplay: true,
+                skipEnsureOperationalDay: true,
+              }),
               getRecentCallSignalsForScope(tx, candidate.scope, operationalDate),
             ]);
 
@@ -663,7 +728,7 @@ export async function getPublicDisplayQueueSnapshot(input: {
         }
       });
 
-      lastSeenThrottleMap.set(session.id, pairedAt.getTime());
+      setLastSeenThrottle(session.id, pairedAt.getTime());
 
       const categories = getCategoriesForScope(session.scope);
       const operationalDate = getOperationalDate();

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { JadwalPosyanduCard } from "../src/components/bidan/layanan/jadwal-posyandu-card";
 import type { JadwalPosyanduItem } from "../src/lib/validations/schema";

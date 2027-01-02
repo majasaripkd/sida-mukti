@@ -29,6 +29,7 @@ import "server-only";
 import fs from "node:fs";
 import path from "node:path";
 import ExcelJS from "exceljs";
+import { neutralizeSpreadsheetFormula, sanitizeHeaderFilename } from "@/lib/security";
 import {
   NAMA_FILE_SASARAN,
   NAMA_OUTPUT_LAPORAN,
@@ -111,10 +112,14 @@ export function formatNamaFileExcel(params: ParameterPenamaanFile): string {
     bulanStr = bulan.trim();
   }
 
-  // Sanitasi sasaran: hilangkan garis miring jika ada, gantikan dengan strip
-  const sasaranClean = sasaran.replace(/\//g, "-").trim();
+  // Sanitasi sasaran dan seluruh komponen nama file untuk keamanan header Content-Disposition
+  const sasaranClean = sanitizeHeaderFilename(sasaran.replace(/\//g, "-"), "Laporan", 60);
+  const bulanClean = sanitizeHeaderFilename(bulanStr, "Bulan", 20);
+  const rwClean = sanitizeHeaderFilename(rwPart, "RW", 20);
+  const rtClean = rtPart ? `_${sanitizeHeaderFilename(rtPart, "", 16)}` : "";
+  const tahunClean = sanitizeHeaderFilename(String(tahun), "Tahun", 10);
 
-  return `${jenis_file}_${sasaranClean}_${rwPart}${rtPart}_${bulanStr}_${tahun}.xlsx`;
+  return `${jenis_file}_${sasaranClean}_${rwClean}${rtClean}_${bulanClean}_${tahunClean}.xlsx`;
 }
 
 /**
@@ -352,10 +357,10 @@ export function cleanCellValue(val: unknown): string | number | boolean | Date |
         // bukan JSON
       }
     }
-    return val;
+    return neutralizeSpreadsheetFormula(val);
   }
   if (typeof val === "object") {
-    return resolveCellValue(val as NilaiLaporan<unknown>, false);
+    return neutralizeSpreadsheetFormula(resolveCellValue(val as NilaiLaporan<unknown>, false));
   }
   return val as string | number | boolean | Date;
 }
@@ -363,15 +368,24 @@ export function cleanCellValue(val: unknown): string | number | boolean | Date |
 // ─── §8.2 — Helper Membaca Aset Logo ────────────────────────────────────────
 
 export function cariDanBacaLogo(namaFile: string): Buffer | null {
-  const possiblePaths = [
-    path.join(process.cwd(), "public", "images", namaFile),
-    path.join(process.cwd(), "_All", namaFile),
+  const safeBaseName = path.basename(namaFile);
+  if (!safeBaseName || safeBaseName !== namaFile || !/\.(png|jpe?g)$/i.test(safeBaseName)) {
+    return null;
+  }
+
+  const baseDirs = [
+    path.resolve(process.cwd(), "public", "images"),
+    path.resolve(process.cwd(), "_All"),
   ];
 
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
+  for (const baseDir of baseDirs) {
+    const resolvedPath = path.resolve(baseDir, safeBaseName);
+    if (!resolvedPath.startsWith(baseDir + path.sep)) {
+      continue;
+    }
+    if (fs.existsSync(resolvedPath)) {
       try {
-        return fs.readFileSync(p);
+        return fs.readFileSync(resolvedPath);
       } catch {
         // abaikan error baca file jika terkunci
       }

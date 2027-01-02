@@ -48,7 +48,7 @@ export type UsiaSnapshotInput = z.infer<typeof usiaSnapshotSchema>;
 // (K2_Ibu_NifasMenyusui.md §Identitas – Nama Pasangan)
 
 export const namaPasanganSchema = z.object({
-  nama_pasangan: z.string().optional().nullable(),
+  nama_pasangan: z.string().max(100).optional().nullable(),
 });
 
 export type NamaPasanganInput = z.infer<typeof namaPasanganSchema>;
@@ -129,7 +129,7 @@ export const identitasData1xPersalinanSchema = z.object({
    * Tempat Bersalin — Textbox.
    * (K2_Ibu_NifasMenyusui.md §Identitas › Field dan Tipe Input)
    */
-  tempat_bersalin: z.string().optional().nullable(),
+  tempat_bersalin: z.string().max(200).optional().nullable(),
 
   /**
    * Cara Persalinan — Dropdown.
@@ -621,7 +621,7 @@ export const section5Schema = z.object({
   /**
    * Text Area Edukasi (helper text tergantung pilihan Ya / Tidak).
    */
-  keterangan_edukasi: z.string().optional().nullable(),
+  keterangan_edukasi: z.string().max(1000).optional().nullable(),
 
   /**
    * 2. Rujuk — Choice Chips horizontal, single-select: Ya | Tidak
@@ -636,7 +636,7 @@ export const section5Schema = z.object({
   /**
    * Text Area Rujuk (helper text tergantung pilihan Ya / Tidak).
    */
-  keterangan_rujuk: z.string().optional().nullable(),
+  keterangan_rujuk: z.string().max(1000).optional().nullable(),
 });
 
 export type Section5Input = z.infer<typeof section5Schema>;

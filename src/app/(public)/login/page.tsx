@@ -77,7 +77,12 @@ function LoginForm() {
         }
 
         // Pengalihan otomatis ke modul tujuan tanpa pemilihan manual (§12.1, §12.2, §15)
-        if (result.redirectTo) {
+        if (
+          result.redirectTo &&
+          result.redirectTo.startsWith("/") &&
+          !result.redirectTo.startsWith("//") &&
+          !result.redirectTo.includes("\\")
+        ) {
           window.location.href = result.redirectTo;
         }
       } catch {

@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -425,9 +425,9 @@ async function run() {
 
   // ─── Test 9: Integrasi Mock Transaction Database (_buildDataRegisterInTx) ───
   console.log("Test 9: Integrasi Mock Transaction Database (_buildDataRegisterInTx)");
-  const mockTx: any = {
+  const mockTx = {
     snapshot_sasaran_bulanan: {
-      findMany: async (args: any) => {
+      findMany: async (args: { where?: { sasaran_individu_snapshot?: { in?: string[] } } }) => {
         if (args.where?.sasaran_individu_snapshot?.in?.includes("Bayi")) {
           return [childPool[0]];
         }
@@ -458,7 +458,7 @@ async function run() {
       rw: "01",
       tahun: 2026,
     },
-    mockTx,
+    mockTx as unknown as Parameters<typeof _buildDataRegisterInTx>[1],
   );
 
   assert.ok(regDb);

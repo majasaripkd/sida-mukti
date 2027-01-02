@@ -223,7 +223,11 @@ export const createWargaSchema = z.object({
     .optional(),
   status_medis: z.enum(STATUS_MEDIS_VALUES).nullable().optional().transform(() => undefined),
   status_keaktifan_warga: z.enum(STATUS_KEAKTIFAN_VALUES).optional(),
-  tanggal_meninggal: z.string().nullable().optional(),
+  tanggal_meninggal: z
+    .string()
+    .datetime({ offset: true, message: "Format tanggal meninggal harus ISO 8601 yang valid." })
+    .nullable()
+    .optional(),
   is_bayi_tanpa_nik: z.boolean().optional(),
 });
 

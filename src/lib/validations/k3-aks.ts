@@ -102,9 +102,9 @@ export type Data1xRiwayatPerilakuAksInput = z.infer<
 export const identitasAksPayloadSchema = z.object({
   usia: usiaSnapshotAksSchema,
   no_hp: noHpAksSchema,
-  riwayat_keluarga_penyakit: z.array(z.string()).default([]),
-  riwayat_diri_sendiri: z.array(z.string()).default([]),
-  perilaku_berisiko_diri_sendiri: z.array(z.string()).default([]),
+  riwayat_keluarga_penyakit: z.array(z.string().max(100)).max(20).default([]),
+  riwayat_diri_sendiri: z.array(z.string().max(100)).max(20).default([]),
+  perilaku_berisiko_diri_sendiri: z.array(z.string().max(100)).max(20).default([]),
 });
 
 export type IdentitasAksPayloadInput = z.infer<
@@ -320,16 +320,16 @@ export function evaluasiIndikatorSection2Aks(
 }
 
 export const section2AksSchema = z.object({
-  bab: z.string().optional().nullable(),
-  bak: z.string().optional().nullable(),
-  membersihkan_diri: z.string().optional().nullable(),
-  penggunaan_wc: z.string().optional().nullable(),
-  makan_minum: z.string().optional().nullable(),
-  bergerak: z.string().optional().nullable(),
-  berjalan: z.string().optional().nullable(),
-  berpakaian: z.string().optional().nullable(),
-  naik_turun_tangga: z.string().optional().nullable(),
-  mandi: z.string().optional().nullable(),
+  bab: z.string().max(200).optional().nullable(),
+  bak: z.string().max(200).optional().nullable(),
+  membersihkan_diri: z.string().max(200).optional().nullable(),
+  penggunaan_wc: z.string().max(250).optional().nullable(),
+  makan_minum: z.string().max(200).optional().nullable(),
+  bergerak: z.string().max(200).optional().nullable(),
+  berjalan: z.string().max(200).optional().nullable(),
+  berpakaian: z.string().max(200).optional().nullable(),
+  naik_turun_tangga: z.string().max(200).optional().nullable(),
+  mandi: z.string().max(200).optional().nullable(),
   total_skor: z.number().int().min(0).max(20).optional().nullable(),
   tingkat_ketergantungan: z
     .enum(TINGKAT_KETERGANTUNGAN_AKS_OPTIONS)
@@ -360,9 +360,9 @@ export type EdukasiRujukAksOption = (typeof EDUKASI_RUJUK_AKS_OPTIONS)[number];
  */
 export const section3AksSchema = z.object({
   edukasi: z.enum(EDUKASI_RUJUK_AKS_OPTIONS).optional().nullable(),
-  keterangan_edukasi: z.string().optional().nullable(),
+  keterangan_edukasi: z.string().max(1000, "Keterangan edukasi maksimal 1000 karakter.").optional().nullable(),
   rujuk: z.enum(EDUKASI_RUJUK_AKS_OPTIONS).optional().nullable(),
-  keterangan_rujuk: z.string().optional().nullable(),
+  keterangan_rujuk: z.string().max(1000, "Keterangan rujuk maksimal 1000 karakter.").optional().nullable(),
 });
 
 export type Section3AksInput = z.infer<typeof section3AksSchema>;

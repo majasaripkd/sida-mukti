@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
+import { requireBidanModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -24,6 +25,9 @@ export const runtime = "nodejs";
  *   §11.7 — Baris data di bawah judul kosong tanpa data contoh
  */
 export async function GET(): Promise<NextResponse> {
+  const authorization = await requireBidanModule();
+  if (authorization instanceof NextResponse) return authorization;
+
   try {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "SIPM Posyandu Sida Mukti";

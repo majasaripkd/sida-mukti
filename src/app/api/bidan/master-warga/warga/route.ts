@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { listWargaPaginated, createWarga } from "@/server/warga";
 import { createWargaSchema } from "@/lib/validations/schema";
 import { requireBidanModule } from "@/app/api/_authorization";
+import { isPlainObject, sanitizeClientErrorMessage } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+
 /**
  * Route Handler GET /api/bidan/master-warga/warga (§4.1, §6.1, §6.2, §23.3)
- * Menyediakan data warga terpaginasi (infinite scroll) dengan dukungan filter RW,
- * status keaktifan (default: Aktif), sasaran individu, partial search, dan sorting.
  */
 export async function GET(request: NextRequest) {
   const authorization = await requireBidanModule();
@@ -26,8 +28,29 @@ export async function GET(request: NextRequest) {
     const sasaran = searchParams.get("sasaran") || undefined;
     const q = searchParams.get("q") || undefined;
     const sort = searchParams.get("sort") || "a-z";
-    const offset = parseInt(searchParams.get("offset") || "0", 10);
-    const limit = parseInt(searchParams.get("limit") || "16", 10);
+    const offsetRaw = searchParams.get("offset");
+    const limitRaw = searchParams.get("limit");
+
+    let offset = 0;
+    let limit = 16;
+    if (offsetRaw !== null && offsetRaw.trim() !== "") {
+      if (!/^\d+$/.test(offsetRaw.trim())) {
+        return NextResponse.json(
+          { success: false, error: "Parameter offset tidak valid." },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      offset = Math.max(0, parseInt(offsetRaw.trim(), 10));
+    }
+    if (limitRaw !== null && limitRaw.trim() !== "") {
+      if (!/^\d+$/.test(limitRaw.trim())) {
+        return NextResponse.json(
+          { success: false, error: "Parameter limit tidak valid." },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      limit = Math.min(200, Math.max(1, parseInt(limitRaw.trim(), 10)));
+    }
 
     const result = await listWargaPaginated({
       rw,
@@ -37,8 +60,8 @@ export async function GET(request: NextRequest) {
       sasaran_individu: sasaran,
       query: q,
       sort,
-      offset: isNaN(offset) ? 0 : Math.max(0, offset),
-      limit: isNaN(limit) ? 16 : Math.max(1, limit),
+      offset,
+      limit,
     });
 
     return NextResponse.json(
@@ -49,34 +72,33 @@ export async function GET(request: NextRequest) {
         hasMore: result.hasMore,
         version: result.version,
       },
-      {
-        headers: { "Cache-Control": "no-store, max-age=0" },
-      },
+      { headers: NO_STORE_HEADERS },
     );
   } catch (error) {
     console.error("Error listing warga:", error);
     return NextResponse.json(
-      { success: false, error: "Internal Server Error" },
-      { status: 500 },
+      { success: false, error: "Terjadi gangguan sementara." },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
 
 /**
  * Route Handler POST /api/bidan/master-warga/warga (§10.1, §10.2, §14.3, §14.4)
- * Menambahkan data master warga baru:
- * - Validasi schema Zod terpusat createWargaSchema (§2.5, §15, §16, §18).
- * - Pemeriksaan keunikan NIK sebelum commit transaksi (§14.3).
- * - Menghasilkan NIK Sementara jika NIK tidak disertakan (bayi baru lahir, §1.2).
- * - Mengembalikan pesan "NIK sudah terdaftar." jika duplikat (§14.4).
  */
 export async function POST(request: NextRequest) {
   const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) return authorization;
 
   try {
-    const body = await request.json();
-    const validated = createWargaSchema.parse(body);
+    const rawBody = await request.json().catch(() => null);
+    if (!isPlainObject(rawBody)) {
+      return NextResponse.json(
+        { success: false, error: "Format payload tidak valid." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    const validated = createWargaSchema.parse(rawBody);
     const result = await createWarga(validated);
 
     return NextResponse.json(
@@ -84,29 +106,41 @@ export async function POST(request: NextRequest) {
         success: true,
         data: result,
       },
-      {
-        status: 201,
-        headers: { "Cache-Control": "no-store, max-age=0" },
-      },
+      { status: 201, headers: NO_STORE_HEADERS },
     );
   } catch (error) {
     if (error instanceof ZodError) {
       return NextResponse.json(
         { success: false, error: error.errors[0]?.message ?? "Validasi data gagal." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
-
-    if (error instanceof Error) {
-      return NextResponse.json(
-        { success: false, error: error.message },
-        { status: 400 },
-      );
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === "P2002") {
+        return NextResponse.json(
+          { success: false, error: "NIK sudah terdaftar." },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+      if (error.code === "P2003") {
+        return NextResponse.json(
+          { success: false, error: "Referensi data terkait tidak valid." },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
     }
 
+    console.error("[POST /api/bidan/master-warga/warga] Error:", error);
     return NextResponse.json(
-      { success: false, error: "Gagal menambahkan data warga." },
-      { status: 500 },
+      {
+        success: false,
+        error: sanitizeClientErrorMessage(
+          error,
+          "Gagal menambahkan data warga.",
+          ["NIK sudah terdaftar."],
+        ),
+      },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 }

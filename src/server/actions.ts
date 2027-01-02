@@ -2,13 +2,24 @@
 
 import "server-only";
 
+import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { AuthError } from "next-auth";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { auth, signIn, signOut, authModuleStorage } from "@/lib/auth";
+import { signIn, signOut, authModuleStorage } from "@/lib/auth";
 import { getDestinationForModule, isModuleName, type ModuleName } from "@/lib/auth.config";
 import prisma from "@/lib/prisma";
+import { checkRateLimit, getClientRateLimitKey } from "@/lib/rate-limit";
+import {
+  detectImageMagicBytes,
+  isSafeInternalCallbackUrl,
+  normalizeEmail,
+  parseStrictPositiveInt,
+  sanitizeClientErrorMessage,
+} from "@/lib/security";
+import { verifyActiveSession } from "@/server/auth-guard";
 import { loginCredentialsSchema } from "@/lib/validations/schema";
 import { ubahSandiSchema } from "@/lib/validations/account";
 
@@ -132,8 +143,8 @@ export async function validasiReferensiAntreanUntukForm(
 ): Promise<QueueScreeningContext> {
   let userModule: string | undefined;
   try {
-    const session = await auth();
-    userModule = session?.user?.module;
+    const activeSession = await verifyActiveSession();
+    userModule = activeSession?.module;
   } catch (error) {
     if (isNextRedirectError(error)) {
       throw error;
@@ -223,6 +234,26 @@ export async function loginAction(
   }
 
   const { email_modul, password } = parsed.data;
+  const normalizedEmail = normalizeEmail(email_modul);
+
+  const reqHeaders = await headers().catch(() => null);
+  const clientKey = getClientRateLimitKey(reqHeaders);
+  const ipRl = checkRateLimit(clientKey, {
+    namespace: "login-action-ip",
+    limit: 20,
+    windowMs: 15 * 60 * 1000,
+  });
+  const accountRl = checkRateLimit(`${clientKey}:${normalizedEmail}`, {
+    namespace: "login-action-account",
+    limit: 10,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!ipRl.allowed || !accountRl.allowed) {
+    return {
+      success: false,
+      error: "Terlalu banyak percobaan masuk. Silakan tunggu beberapa menit lalu coba kembali.",
+    };
+  }
 
   // Eksekusi autentikasi terpusat pada satu pintu (signIn / authorize) tanpa pemanggilan database/bcrypt ganda
   try {
@@ -230,7 +261,7 @@ export async function loginAction(
 
     await authModuleStorage.run(store, async () => {
       await signIn("credentials", {
-        email_modul,
+        email_modul: normalizedEmail,
         password,
         redirect: false,
       });
@@ -248,11 +279,10 @@ export async function loginAction(
     const defaultDestination = getDestinationForModule(account.nama_modul);
     let targetRedirect = defaultDestination;
 
-    if (callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")) {
-      const expectedPrefix = defaultDestination.replace("/dashboard", "");
-      if (callbackUrl.startsWith(expectedPrefix)) {
-        targetRedirect = callbackUrl;
-      }
+    const expectedPrefix = defaultDestination.replace("/dashboard", "");
+    const safeCallback = isSafeInternalCallbackUrl(callbackUrl, expectedPrefix);
+    if (safeCallback) {
+      targetRedirect = safeCallback;
     }
 
     // §6.3 Log Login Kader / Modul
@@ -333,6 +363,7 @@ import {
   allocateQueueReceiptSchema,
   confirmQueueReceiptSchema,
   panggilUlangAntreanSchema,
+  MAX_IMPORT_FILE_SIZE_BYTES,
   type ImportWargaRowInput,
   type ImportWargaValidationResult,
 } from "@/lib/validations/schema";
@@ -350,14 +381,14 @@ export type WargaActionResult = {
 export async function createWargaAction(
   rawInput: unknown,
 ): Promise<WargaActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan" && session.user.module !== "Meja Pendaftaran") {
+  if (session.module !== "Bidan" && session.module !== "Meja Pendaftaran") {
     return {
       success: false,
       error: "Akses ditolak: Anda tidak memiliki izin untuk menambah data warga.",
@@ -402,14 +433,14 @@ export async function createWargaAction(
 export async function createWargaMejaPendaftaranAction(
   rawInput: unknown,
 ): Promise<WargaActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Meja Pendaftaran" && session.user.module !== "Bidan") {
+  if (session.module !== "Meja Pendaftaran" && session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Anda tidak memiliki izin untuk menambah data warga.",
@@ -455,14 +486,14 @@ export async function updateWargaAction(
   id: number,
   rawInput: unknown,
 ): Promise<WargaActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan" && session.user.module !== "Meja Pendaftaran") {
+  if (session.module !== "Bidan" && session.module !== "Meja Pendaftaran") {
     return {
       success: false,
       error: "Akses ditolak: Anda tidak memiliki izin untuk memperbarui data warga.",
@@ -480,11 +511,15 @@ export async function updateWargaAction(
   try {
     const updated = await updateWarga(id, parsed.data);
     if (parsed.data.tanggal_lahir) {
+      const namaAktor =
+        session.module === "Bidan"
+          ? await resolveNamaBidanAktif(session.name)
+          : "Petugas Modul";
       await recordLogAktivitas({
         kategori_aktivitas: "Data Warga",
         jenis_ikon_status: "Info",
-        nama_aktor_snapshot: "Petugas Modul",
-        jabatan_aktor_snapshot: "Meja Pendaftaran",
+        nama_aktor_snapshot: namaAktor,
+        jabatan_aktor_snapshot: session.module,
         deskripsi_aktivitas: `Pembaruan tanggal lahir warga ${updated.nama} memicu penyesuaian Status Usia`,
       });
     }
@@ -493,15 +528,14 @@ export async function updateWargaAction(
       data: updated,
     };
   } catch (error) {
-    if (error instanceof Error) {
-      return {
-        success: false,
-        error: error.message,
-      };
-    }
+    console.error("[updateWargaAction] Error:", error);
     return {
       success: false,
-      error: "Gagal memperbarui data warga.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal memperbarui data warga.",
+        ["NIK sudah terdaftar."],
+      ),
     };
   }
 }
@@ -514,14 +548,14 @@ export async function updateStatusKeaktifanAction(
   id: number,
   rawInput: unknown,
 ): Promise<WargaActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengubah status keaktifan warga.",
@@ -564,14 +598,14 @@ export async function updateStatusMedisAction(
   id: number,
   rawInput: unknown,
 ): Promise<WargaActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Meja Pendaftaran" && session.user.module !== "Bidan") {
+  if (session.module !== "Meja Pendaftaran" && session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Anda tidak memiliki izin untuk memperbarui status medis warga.",
@@ -589,7 +623,7 @@ export async function updateStatusMedisAction(
   try {
     // Identitas aktor pengubah wajib ditentukan dari sesi server (bukan client)
     const actorModule =
-      session.user.module === "Bidan" ? "Bidan" : "Meja Pendaftaran";
+      session.module === "Bidan" ? "Bidan" : "Meja Pendaftaran";
     const updated = await updateStatusMedis(id, parsed.data, {
       actorModule,
     });
@@ -598,9 +632,13 @@ export async function updateStatusMedisAction(
       data: updated,
     };
   } catch (error) {
+    console.error("[updateStatusMedisAction] Error:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Gagal memperbarui status medis warga.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal memperbarui status medis warga.",
+      ),
     };
   }
 }
@@ -617,14 +655,14 @@ export async function updateAturanStatusUsiaAction(
   error?: string;
   locked?: boolean;
 }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengubah aturan Status Usia.",
@@ -642,7 +680,7 @@ export async function updateAturanStatusUsiaAction(
   try {
     const rules = hydrateAturanFromInput(parsed.data.aturan);
     const saved = await simpanAturanStatusUsia(rules, {
-      actorModule: session.user.module,
+      actorModule: session.module,
       konfirmasiLintasForm: parsed.data.konfirmasi_lintas_form,
       requireCrossFormConfirmation: true,
     });
@@ -694,14 +732,14 @@ const PESAN_VALIDASI_ALOKASI_ANTREAN = new Set([
 export async function allocateQueueReceiptAction(
   rawInput: unknown,
 ): Promise<{ success: boolean; data?: QueueReceiptAllocation; error?: string; alreadyRegistered?: boolean }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Meja Pendaftaran") {
+  if (session.module !== "Meja Pendaftaran") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Meja Pendaftaran yang berwenang mengalokasikan antrean.",
@@ -767,14 +805,14 @@ export async function confirmQueueReceiptAction(
   error?: string;
   code?: string;
 }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Meja Pendaftaran") {
+  if (session.module !== "Meja Pendaftaran") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Meja Pendaftaran yang berwenang mengonfirmasi antrean.",
@@ -835,14 +873,14 @@ export async function confirmQueueReceiptAction(
 export async function panggilUlangAntreanAction(
   rawInput: unknown,
 ): Promise<{ success: boolean; version?: string; error?: string }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Meja Pendaftaran") {
+  if (session.module !== "Meja Pendaftaran") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Meja Pendaftaran yang berwenang memanggil ulang antrean.",
@@ -877,22 +915,41 @@ export async function checkNikUniquenessAction(
   nik: string,
   excludeWargaId?: number,
 ): Promise<{ isUnique: boolean; message?: string }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       isUnique: false,
       message: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
+  if (session.module !== "Bidan" && session.module !== "Meja Pendaftaran") {
+    return {
+      isUnique: false,
+      message: "Akses ditolak.",
+    };
+  }
 
-  if (!nik || typeof nik !== "string" || nik.trim().length !== 16) {
+  const trimmed = typeof nik === "string" ? nik.trim() : "";
+  if (!/^\d{16}$/.test(trimmed)) {
     return {
       isUnique: false,
       message: "NIK harus berjumlah tepat 16 digit angka.",
     };
   }
 
-  return checkNikUniqueness(nik.trim(), excludeWargaId);
+  let safeExcludeId: number | undefined = undefined;
+  if (excludeWargaId !== undefined) {
+    const parsedExclude = parseStrictPositiveInt(excludeWargaId);
+    if (parsedExclude === null) {
+      return {
+        isUnique: false,
+        message: "Parameter excludeWargaId tidak valid.",
+      };
+    }
+    safeExcludeId = parsedExclude;
+  }
+
+  return checkNikUniqueness(trimmed, safeExcludeId);
 }
 
 // ─── Import Warga Server Actions (§12–§22, §24.2, _Global/01.md §20.1) ──────────
@@ -916,14 +973,14 @@ export type ExecuteImportActionResult = {
 export async function validateImportWargaAction(
   formData: FormData,
 ): Promise<ValidateImportActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang memvalidasi berkas import warga.",
@@ -931,11 +988,23 @@ export async function validateImportWargaAction(
   }
 
   try {
-    const file = formData.get("file") as File | null;
-    if (!file) {
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
       return {
         success: false,
         error: "Berkas Excel tidak ditemukan dalam permintaan.",
+      };
+    }
+    if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
+      return {
+        success: false,
+        error: "Ukuran file melebihi batas maksimal 5 MB.",
+      };
+    }
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      return {
+        success: false,
+        error: "Format file tidak valid. Hanya berkas berformat .xlsx yang diterima.",
       };
     }
 
@@ -952,31 +1021,28 @@ export async function validateImportWargaAction(
       result: validationResult,
     };
   } catch (error) {
+    console.error("[validateImportWargaAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal memproses validasi berkas import warga.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal memproses validasi berkas import warga.",
+      ),
     };
   }
 }
 
-/**
- * Server Action Eksekusi Import Warga (§12.4, §13.4, §24.2).
- * Menyimpan seluruh data baris yang valid ke database dalam Atomic Transaction.
- */
 export async function executeImportWargaAction(
   rows: ImportWargaRowInput[],
 ): Promise<ExecuteImportActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengeksekusi import data warga.",
@@ -985,10 +1051,11 @@ export async function executeImportWargaAction(
 
   try {
     const result = await executeImportWarga(rows);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Data Warga",
       jenis_ikon_status: "Success",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: `Import data warga berhasil: ${result.count} data warga baru ditambahkan`,
     });
@@ -997,12 +1064,13 @@ export async function executeImportWargaAction(
       count: result.count,
     };
   } catch (error) {
+    console.error("[executeImportWargaAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Terjadi kesalahan saat menyimpan data import warga.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Terjadi kesalahan saat menyimpan data import warga.",
+      ),
     };
   }
 }
@@ -1024,6 +1092,9 @@ import {
   updateKaderSchema,
   reorderKaderSchema,
   validateFotoKaderFile,
+  MAX_FOTO_KADER_SIZE,
+  ERROR_FOTO_KADER_FORMAT,
+  ERROR_FOTO_KADER_SIZE,
 } from "@/lib/validations/kader";
 import { revalidatePath } from "next/cache";
 
@@ -1046,14 +1117,14 @@ export type ReorderKaderActionResult = {
 export async function createKaderAction(
   rawInput: unknown,
 ): Promise<KaderActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengelola data kader.",
@@ -1063,6 +1134,7 @@ export async function createKaderAction(
   let newlyUploadedPath: string | null = null;
   try {
     let payload: Record<string, unknown> = {};
+    let pendingFotoFile: { buffer: Buffer; name: string } | null = null;
 
     if (rawInput instanceof FormData) {
       const formData = rawInput;
@@ -1076,24 +1148,30 @@ export async function createKaderAction(
         kategori_kader: (formData.get("kategori_kader") as string) || "",
         status_keaktifan_kader:
           (formData.get("status_keaktifan_kader") as string) || "Aktif",
+        foto_profil: (formData.get("foto_profil") as string) || null,
       };
 
-      const fotoFile = formData.get("foto_file") as File | null;
-      if (fotoFile && fotoFile.size > 0) {
-        const fileCheck = validateFotoKaderFile(fotoFile);
+      const rawFoto = formData.get("foto_file");
+      if (rawFoto instanceof File && rawFoto.size > 0) {
+        if (rawFoto.size > MAX_FOTO_KADER_SIZE) {
+          return { success: false, error: ERROR_FOTO_KADER_SIZE };
+        }
+        const fileCheck = validateFotoKaderFile(rawFoto);
         if (!fileCheck.valid) {
           return {
             success: false,
             error: fileCheck.error || "Berkas foto profil tidak valid.",
           };
         }
-        const arrayBuffer = await fotoFile.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const uploadedPath = await saveUploadedFotoKader(buffer, fotoFile.name);
-        newlyUploadedPath = uploadedPath;
-        payload.foto_profil = uploadedPath;
-      } else {
-        payload.foto_profil = (formData.get("foto_profil") as string) || null;
+        const buffer = Buffer.from(await rawFoto.arrayBuffer());
+        if (buffer.length > MAX_FOTO_KADER_SIZE) {
+          return { success: false, error: ERROR_FOTO_KADER_SIZE };
+        }
+        if (!detectImageMagicBytes(buffer)) {
+          return { success: false, error: ERROR_FOTO_KADER_FORMAT };
+        }
+        pendingFotoFile = { buffer, name: rawFoto.name };
+        payload.foto_profil = null;
       }
     } else if (typeof rawInput === "object" && rawInput !== null) {
       payload = { ...(rawInput as Record<string, unknown>) };
@@ -1101,20 +1179,28 @@ export async function createKaderAction(
 
     const parsed = createKaderSchema.safeParse(payload);
     if (!parsed.success) {
-      if (newlyUploadedPath) {
-        await deleteUploadedFile(newlyUploadedPath);
-      }
       return {
         success: false,
         error: parsed.error.errors[0]?.message ?? "Data input kader tidak valid.",
       };
     }
 
-    const created = await createKader(parsed.data);
+    const finalData = { ...parsed.data };
+    if (pendingFotoFile) {
+      const uploadedPath = await saveUploadedFotoKader(
+        pendingFotoFile.buffer,
+        pendingFotoFile.name,
+      );
+      newlyUploadedPath = uploadedPath;
+      finalData.foto_profil = uploadedPath;
+    }
+
+    const created = await createKader(finalData);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Success",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: `Menambahkan kader baru: ${created.nama_kader}`,
     });
@@ -1135,31 +1221,30 @@ export async function createKaderAction(
     if (newlyUploadedPath) {
       await deleteUploadedFile(newlyUploadedPath);
     }
+    console.error("[createKaderAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal menambahkan data kader.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal menambahkan data kader.",
+        ["NIK sudah terdaftar.", ERROR_FOTO_KADER_FORMAT, ERROR_FOTO_KADER_SIZE],
+      ),
     };
   }
 }
 
-/**
- * Server Action Edit Data Kader (_Spesifik/Bidan_User.md §2.3, _Global/03.md §17.2).
- */
 export async function updateKaderAction(
   id: number,
   rawInput: unknown,
 ): Promise<KaderActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengelola data kader.",
@@ -1169,6 +1254,7 @@ export async function updateKaderAction(
   let newlyUploadedPath: string | null = null;
   try {
     let payload: Record<string, unknown> = {};
+    let pendingFotoFile: { buffer: Buffer; name: string } | null = null;
 
     if (rawInput instanceof FormData) {
       const formData = rawInput;
@@ -1190,22 +1276,31 @@ export async function updateKaderAction(
         status_keaktifan_kader: getField("status_keaktifan_kader"),
       };
 
-      const fotoFile = formData.get("foto_file") as File | null;
-      if (fotoFile && fotoFile.size > 0) {
-        const fileCheck = validateFotoKaderFile(fotoFile);
+      if (formData.has("foto_profil")) {
+        payload.foto_profil = (formData.get("foto_profil") as string) || null;
+      }
+
+      const rawFoto = formData.get("foto_file");
+      if (rawFoto instanceof File && rawFoto.size > 0) {
+        if (rawFoto.size > MAX_FOTO_KADER_SIZE) {
+          return { success: false, error: ERROR_FOTO_KADER_SIZE };
+        }
+        const fileCheck = validateFotoKaderFile(rawFoto);
         if (!fileCheck.valid) {
           return {
             success: false,
             error: fileCheck.error || "Berkas foto profil tidak valid.",
           };
         }
-        const arrayBuffer = await fotoFile.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const uploadedPath = await saveUploadedFotoKader(buffer, fotoFile.name);
-        newlyUploadedPath = uploadedPath;
-        payload.foto_profil = uploadedPath;
-      } else if (formData.has("foto_profil")) {
-        payload.foto_profil = (formData.get("foto_profil") as string) || null;
+        const buffer = Buffer.from(await rawFoto.arrayBuffer());
+        if (buffer.length > MAX_FOTO_KADER_SIZE) {
+          return { success: false, error: ERROR_FOTO_KADER_SIZE };
+        }
+        if (!detectImageMagicBytes(buffer)) {
+          return { success: false, error: ERROR_FOTO_KADER_FORMAT };
+        }
+        pendingFotoFile = { buffer, name: rawFoto.name };
+        delete payload.foto_profil;
       }
     } else if (typeof rawInput === "object" && rawInput !== null) {
       payload = { ...(rawInput as Record<string, unknown>) };
@@ -1213,20 +1308,28 @@ export async function updateKaderAction(
 
     const parsed = updateKaderSchema.safeParse(payload);
     if (!parsed.success) {
-      if (newlyUploadedPath) {
-        await deleteUploadedFile(newlyUploadedPath);
-      }
       return {
         success: false,
         error: parsed.error.errors[0]?.message ?? "Data pembaruan kader tidak valid.",
       };
     }
 
-    const updated = await updateKader(id, parsed.data);
+    const finalData = { ...parsed.data };
+    if (pendingFotoFile) {
+      const uploadedPath = await saveUploadedFotoKader(
+        pendingFotoFile.buffer,
+        pendingFotoFile.name,
+      );
+      newlyUploadedPath = uploadedPath;
+      finalData.foto_profil = uploadedPath;
+    }
+
+    const updated = await updateKader(id, finalData);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Info",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: `Memperbarui data kader: ${updated.nama_kader}`,
     });
@@ -1247,31 +1350,34 @@ export async function updateKaderAction(
     if (newlyUploadedPath) {
       await deleteUploadedFile(newlyUploadedPath);
     }
+    console.error("[updateKaderAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal memperbarui data kader.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal memperbarui data kader.",
+        [
+          "NIK sudah terdaftar.",
+          "Data kader tidak ditemukan.",
+          ERROR_FOTO_KADER_FORMAT,
+          ERROR_FOTO_KADER_SIZE,
+        ],
+      ),
     };
   }
 }
 
-/**
- * Server Action Hapus Data Kader.
- * Menghapus record fisik data kader dari database dan membersihkan foto profil jika ada.
- */
 export async function deleteKaderAction(
   id: number,
 ): Promise<KaderActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang menghapus data kader.",
@@ -1280,10 +1386,11 @@ export async function deleteKaderAction(
 
   try {
     const deleted = await deleteKader(id);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Warning",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: `Menghapus data kader: ${deleted.nama_kader}`,
     });
@@ -1301,32 +1408,27 @@ export async function deleteKaderAction(
       data: deleted,
     };
   } catch (error) {
+    console.error("[deleteKaderAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal menghapus data kader.",
+      error: "Gagal menghapus data kader.",
     };
   }
 }
 
 export const softDeleteKaderAction = deleteKaderAction;
 
-/**
- * Server Action Menyimpan Urutan Tampil Data Kader Secara Otomatis.
- */
 export async function reorderKaderAction(
   orderedIds: unknown,
 ): Promise<ReorderKaderActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengatur urutan data kader.",
@@ -1343,10 +1445,11 @@ export async function reorderKaderAction(
     }
 
     const data = await reorderKader(parsed.data);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Info",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: "Memperbarui urutan tampil data kader posyandu",
     });
@@ -1365,28 +1468,29 @@ export async function reorderKaderAction(
       data,
     };
   } catch (error) {
+    console.error("[reorderKaderAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal menyimpan perubahan urutan kader.",
+      error: "Gagal menyimpan perubahan urutan kader.",
     };
   }
 }
 
-/**
- * Server Action Pengecekan Keunikan NIK Kader Real-Time.
- */
 export async function checkNikKaderUniquenessAction(
   nik?: string | null,
   excludeKaderId?: number,
 ): Promise<{ isUnique: boolean; message?: string }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       isUnique: false,
       message: "Unauthorized: Sesi tidak valid atau belum login.",
+    };
+  }
+  if (session.module !== "Bidan") {
+    return {
+      isUnique: false,
+      message: "Akses ditolak.",
     };
   }
 
@@ -1397,14 +1501,26 @@ export async function checkNikKaderUniquenessAction(
   }
 
   const trimmed = nik.trim();
-  if (trimmed.length !== 16 || !/^\d{16}$/.test(trimmed)) {
+  if (!/^\d{16}$/.test(trimmed)) {
     return {
       isUnique: false,
       message: "NIK kader harus berjumlah tepat 16 digit angka.",
     };
   }
 
-  return checkNikKaderUniqueness(trimmed, excludeKaderId);
+  let safeExcludeId: number | undefined = undefined;
+  if (excludeKaderId !== undefined) {
+    const parsedExclude = parseStrictPositiveInt(excludeKaderId);
+    if (parsedExclude === null) {
+      return {
+        isUnique: false,
+        message: "Parameter excludeKaderId tidak valid.",
+      };
+    }
+    safeExcludeId = parsedExclude;
+  }
+
+  return checkNikKaderUniqueness(trimmed, safeExcludeId);
 }
 
 // ─── Struktur Organisasi Server Actions (revisi.md Bagian C, D, E) ────────────
@@ -1428,11 +1544,17 @@ export type SaveStrukturBatchResult = {
 export async function getStrukturOrganisasiGroupedAction(
   kategori: "PKD" | "FKD",
 ): Promise<{ success: boolean; data?: KelompokOrganisasiGroup[]; error?: string }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
+    };
+  }
+  if (session.module !== "Bidan") {
+    return {
+      success: false,
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengakses struktur organisasi.",
     };
   }
 
@@ -1440,9 +1562,10 @@ export async function getStrukturOrganisasiGroupedAction(
     const data = await getStrukturOrganisasiGrouped(kategori);
     return { success: true, data };
   } catch (err) {
+    console.error("[getStrukturOrganisasiGroupedAction] Error:", err);
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Gagal memuat data struktur organisasi.",
+      error: "Gagal memuat data struktur organisasi.",
     };
   }
 }
@@ -1451,14 +1574,14 @@ export async function saveStrukturOrganisasiBatchAction(
   kategori: "PKD" | "FKD",
   groupsRaw: unknown,
 ): Promise<SaveStrukturBatchResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengelola struktur organisasi.",
@@ -1472,11 +1595,12 @@ export async function saveStrukturOrganisasiBatchAction(
     });
 
     const result = await saveStrukturOrganisasiBatch(kategori, parsed.kelompok);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
 
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Success",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: `Menyimpan pembaruan susunan struktur organisasi ${kategori}`,
     });
@@ -1493,9 +1617,10 @@ export async function saveStrukturOrganisasiBatchAction(
       data: result,
     };
   } catch (err) {
+    console.error("[saveStrukturOrganisasiBatchAction] Error:", err);
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Gagal menyimpan struktur organisasi.",
+      error: "Gagal menyimpan struktur organisasi.",
     };
   }
 }
@@ -1503,14 +1628,14 @@ export async function saveStrukturOrganisasiBatchAction(
 export async function uploadFotoStrukturAction(
   formData: FormData,
 ): Promise<{ success: boolean; url?: string; error?: string }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengunggah foto profil struktur.",
@@ -1518,8 +1643,8 @@ export async function uploadFotoStrukturAction(
   }
 
   try {
-    const fotoFile = formData.get("foto_file") as File | null;
-    if (!fotoFile || fotoFile.size === 0) {
+    const fotoFile = formData.get("foto_file");
+    if (!(fotoFile instanceof File) || fotoFile.size === 0) {
       return { success: false, error: "Berkas foto tidak ditemukan." };
     }
 
@@ -1532,15 +1657,22 @@ export async function uploadFotoStrukturAction(
       return { success: false, error: "Format foto profil hanya boleh .jpg atau .png." };
     }
 
-    const arrayBuffer = await fotoFile.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const buffer = Buffer.from(await fotoFile.arrayBuffer());
+    if (buffer.length > 1 * 1024 * 1024) {
+      return { success: false, error: "Batas max file foto profil 1 MB." };
+    }
+    if (!detectImageMagicBytes(buffer)) {
+      return { success: false, error: "Format foto profil hanya boleh .jpg atau .png." };
+    }
+
     const uploadedPath = await saveUploadedFotoStruktur(buffer, fotoFile.name);
 
     return { success: true, url: uploadedPath };
   } catch (err) {
+    console.error("[uploadFotoStrukturAction] Error:", err);
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Gagal mengunggah foto profil.",
+      error: "Gagal mengunggah foto profil.",
     };
   }
 }
@@ -1572,14 +1704,14 @@ export type RollingActionResult = {
 export async function eksekusiRollingAction(
   rw?: string
 ): Promise<RollingActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengeksekusi rolling tugas.",
@@ -1589,11 +1721,12 @@ export async function eksekusiRollingAction(
   try {
     const hasil = await eksekusiRollingTugas(rw);
     const formasiAktif = await getFormasiAktif();
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     const rwLabel = rw ? (rw.toUpperCase().startsWith("RW") ? rw.toUpperCase() : `RW ${rw}`) : "";
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Success",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: rwLabel
         ? `Menjalankan eksekusi rolling penugasan kader posyandu ${rwLabel}`
@@ -1614,30 +1747,25 @@ export async function eksekusiRollingAction(
       warning: hasil.warning,
     };
   } catch (error) {
+    console.error("[eksekusiRollingAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal menjalankan rolling tugas.",
+      error: "Gagal menjalankan rolling tugas.",
     };
   }
 }
 
-/**
- * Server Action Penyimpanan Hasil Revisi Rolling (§3.11, §3.12).
- */
 export async function simpanRevisiRollingAction(
   rawInput: unknown
 ): Promise<RollingActionResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang merevisi formasi rolling tugas.",
@@ -1656,10 +1784,11 @@ export async function simpanRevisiRollingAction(
 
     const hasil = await simpanRevisiRolling(parsed.data);
     const formasiAktif = await getFormasiAktif();
+    const namaBidan = await resolveNamaBidanAktif(session.name);
     await recordLogAktivitas({
       kategori_aktivitas: "Sistem",
       jenis_ikon_status: "Warning",
-      nama_aktor_snapshot: "Bidan Desa",
+      nama_aktor_snapshot: namaBidan,
       jabatan_aktor_snapshot: "Bidan",
       deskripsi_aktivitas: "Menyimpan revisi formasi penugasan kader posyandu",
     });
@@ -1677,25 +1806,26 @@ export async function simpanRevisiRollingAction(
       data: formasiAktif,
     };
   } catch (error) {
+    console.error("[simpanRevisiRollingAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal menyimpan formasi revisi rolling.",
+      error: "Gagal menyimpan formasi revisi rolling.",
     };
   }
 }
 
-/**
- * Server Action Mengambil Daftar Kader Pengganti untuk Mode Edit (§3.6, §3.10).
- */
 export async function getPilihanKaderPenggantiAction() {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
+    };
+  }
+  if (session.module !== "Bidan") {
+    return {
+      success: false,
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengakses daftar kader pengganti.",
     };
   }
 
@@ -1703,30 +1833,25 @@ export async function getPilihanKaderPenggantiAction() {
     const data = await getPilihanKaderPengganti();
     return { success: true, data };
   } catch (error) {
+    console.error("[getPilihanKaderPenggantiAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal memuat daftar kader pengganti.",
+      error: "Gagal memuat daftar kader pengganti.",
     };
   }
 }
 
-/**
- * Server Action Ubah Sandi Akun Modul Canonical (§4.3, §4.4, §4.5, §4.6, _Global/01.md §20.1).
- */
 export async function ubahSandiAction(
   rawInput: unknown,
 ): Promise<UbahSandiResult> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession();
+  if (!session) {
     return {
       success: false,
       error: "Unauthorized: Sesi tidak valid atau belum login.",
     };
   }
-  if (session.user.module !== "Bidan") {
+  if (session.module !== "Bidan") {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengelola kata sandi akun.",
@@ -1750,7 +1875,8 @@ export async function ubahSandiAction(
       };
     }
 
-    const result = await ubahSandi(parsed.data);
+    const namaBidan = await resolveNamaBidanAktif(session.name);
+    const result = await ubahSandi(parsed.data, namaBidan);
 
     if (result.success) {
       try {
@@ -1763,10 +1889,10 @@ export async function ubahSandiAction(
 
     return result;
   } catch (error) {
+    console.error("[ubahSandiAction] Error:", error);
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Gagal memperbarui kata sandi.",
+      error: "Gagal memperbarui kata sandi.",
     };
   }
 }
@@ -1784,6 +1910,11 @@ import {
 } from "@/server/bidan-profile";
 import {
   validateFotoBidanFile,
+  updateBidanSchema,
+  gantiBidanSchema,
+  MAX_FOTO_BIDAN_SIZE,
+  ERROR_FOTO_BIDAN_SIZE,
+  ERROR_FOTO_BIDAN_FORMAT,
   type GantiBidanInput,
 } from "@/lib/validations/bidan";
 
@@ -1798,17 +1929,21 @@ export type BidanActionResult = {
  * Mendukung mutasi melalui FormData (dengan file upload foto profil) maupun JSON.
  * Menjamin sinkronisasi dua arah email ke akun_modul dan kontak landing page.
  */
+const ALLOWED_BIDAN_PROFILE_ERRORS = new Set([
+  "Data profil Bidan tidak ditemukan.",
+  "NIK sudah terdaftar pada data Bidan lain.",
+  "Email sudah digunakan oleh akun modul lain.",
+  "Email sudah terdaftar.",
+  "Akun modul Bidan tidak ditemukan.",
+  "Kata sandi akun salah. Otorisasi serah terima jabatan ditolak.",
+  "Data NIK dan nama bidan baru sama dengan bidan aktif saat ini. Gunakan tombol Edit Profil untuk memperbarui atau mengoreksi data bidan aktif.",
+]);
+
 export async function updateBidanProfileAction(
   rawInput: unknown,
 ): Promise<BidanActionResult> {
-  const session = await auth();
-  if (!session?.user) {
-    return {
-      success: false,
-      error: "Unauthorized: Sesi tidak valid atau belum login.",
-    };
-  }
-  if (session.user.module !== "Bidan") {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang memperbarui profil Bidan.",
@@ -1818,12 +1953,13 @@ export async function updateBidanProfileAction(
   let newlyUploadedPath: string | null = null;
   try {
     let payload: Record<string, unknown> = {};
+    let pendingFotoBuffer: { buffer: Buffer; name: string } | null = null;
 
     if (rawInput instanceof FormData) {
       const formData = rawInput;
       const getField = (name: string) => {
         const val = formData.get(name);
-        return val !== null ? (val as string) : undefined;
+        return typeof val === "string" ? val : undefined;
       };
 
       const nikVal = getField("nik");
@@ -1837,28 +1973,55 @@ export async function updateBidanProfileAction(
         email: getField("email"),
       };
 
-      const fotoFile = formData.get("foto_file") as File | null;
-      if (fotoFile && fotoFile.size > 0) {
-        const fileCheck = validateFotoBidanFile(fotoFile);
+      const rawFoto = formData.get("foto_file");
+      if (rawFoto instanceof File && rawFoto.size > 0) {
+        if (rawFoto.size > MAX_FOTO_BIDAN_SIZE) {
+          return { success: false, error: ERROR_FOTO_BIDAN_SIZE };
+        }
+        const fileCheck = validateFotoBidanFile(rawFoto);
         if (!fileCheck.valid) {
           return {
             success: false,
             error: fileCheck.error || "Berkas foto profil tidak valid.",
           };
         }
-        const arrayBuffer = await fotoFile.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const uploadedPath = await saveUploadedFotoBidan(buffer, fotoFile.name);
-        newlyUploadedPath = uploadedPath;
-        payload.foto_profil = uploadedPath;
+        const buffer = Buffer.from(await rawFoto.arrayBuffer());
+        if (!detectImageMagicBytes(buffer)) {
+          return { success: false, error: ERROR_FOTO_BIDAN_FORMAT };
+        }
+        pendingFotoBuffer = { buffer, name: rawFoto.name };
       } else if (formData.has("foto_profil")) {
-        payload.foto_profil = (formData.get("foto_profil") as string) || null;
+        const fotoProfilVal = getField("foto_profil");
+        payload.foto_profil = fotoProfilVal || null;
       }
-    } else if (typeof rawInput === "object" && rawInput !== null) {
+    } else if (typeof rawInput === "object" && rawInput !== null && !Array.isArray(rawInput)) {
       payload = { ...(rawInput as Record<string, unknown>) };
+    } else {
+      return { success: false, error: "Format data profil Bidan tidak valid." };
     }
 
-    const updated = await updateBidanProfile(payload);
+    // Validasi Zod seluruh field teks/foto path SEBELUM mengunggah berkas ke storage
+    const parsed = updateBidanSchema.safeParse(payload);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ||
+          "Data profil Bidan tidak memenuhi ketentuan validasi.",
+      };
+    }
+
+    const finalPayload: Record<string, unknown> = { ...parsed.data };
+    if (pendingFotoBuffer) {
+      const uploadedPath = await saveUploadedFotoBidan(
+        pendingFotoBuffer.buffer,
+        pendingFotoBuffer.name,
+      );
+      newlyUploadedPath = uploadedPath;
+      finalPayload.foto_profil = uploadedPath;
+    }
+
+    const updated = await updateBidanProfile(finalPayload);
 
     return {
       success: true,
@@ -1868,12 +2031,14 @@ export async function updateBidanProfileAction(
     if (newlyUploadedPath) {
       await deleteUploadedFile(newlyUploadedPath);
     }
+    console.error("[updateBidanProfileAction]", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Gagal memperbarui data profil Bidan.",
+      error: sanitizeClientErrorMessage(
+        error,
+        "Gagal memperbarui data profil Bidan.",
+        ALLOWED_BIDAN_PROFILE_ERRORS,
+      ),
     };
   }
 }
@@ -1886,14 +2051,8 @@ export async function updateBidanProfileAction(
 export async function gantiBidanAction(
   rawInput: unknown,
 ): Promise<BidanActionResult> {
-  const session = await auth();
-  if (!session?.user) {
-    return {
-      success: false,
-      error: "Unauthorized: Sesi tidak valid atau belum login.",
-    };
-  }
-  if (session.user.module !== "Bidan") {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang melakukan serah terima jabatan Bidan.",
@@ -1903,12 +2062,13 @@ export async function gantiBidanAction(
   let newlyUploadedPath: string | null = null;
   try {
     let payload: Record<string, unknown> = {};
+    let pendingFotoBuffer: { buffer: Buffer; name: string } | null = null;
 
     if (rawInput instanceof FormData) {
       const formData = rawInput;
       const getField = (name: string) => {
         const val = formData.get(name);
-        return val !== null ? (val as string) : undefined;
+        return typeof val === "string" ? val : undefined;
       };
 
       payload = {
@@ -1931,23 +2091,66 @@ export async function gantiBidanAction(
         foto_profil: null,
       };
 
-      const fotoFile = formData.get("foto_file") as File | null;
-      if (fotoFile && fotoFile.size > 0) {
-        const fileCheck = validateFotoBidanFile(fotoFile);
+      const rawFoto = formData.get("foto_file");
+      if (rawFoto instanceof File && rawFoto.size > 0) {
+        if (rawFoto.size > MAX_FOTO_BIDAN_SIZE) {
+          return { success: false, error: ERROR_FOTO_BIDAN_SIZE };
+        }
+        const fileCheck = validateFotoBidanFile(rawFoto);
         if (!fileCheck.valid) {
           return {
             success: false,
             error: fileCheck.error || "Berkas foto profil tidak valid.",
           };
         }
-        const arrayBuffer = await fotoFile.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const uploadedPath = await saveUploadedFotoBidan(buffer, fotoFile.name);
-        newlyUploadedPath = uploadedPath;
-        payload.foto_profil = uploadedPath;
+        const buffer = Buffer.from(await rawFoto.arrayBuffer());
+        if (!detectImageMagicBytes(buffer)) {
+          return { success: false, error: ERROR_FOTO_BIDAN_FORMAT };
+        }
+        pendingFotoBuffer = { buffer, name: rawFoto.name };
       }
-    } else if (typeof rawInput === "object" && rawInput !== null) {
+    } else if (typeof rawInput === "object" && rawInput !== null && !Array.isArray(rawInput)) {
       payload = { ...(rawInput as Record<string, unknown>) };
+    } else {
+      return { success: false, error: "Format data serah terima jabatan tidak valid." };
+    }
+
+    // Validasi Zod + kata sandi akun saat ini SEBELUM mengunggah file foto ke storage
+    const parsed = gantiBidanSchema.safeParse(payload);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ||
+          "Data serah terima jabatan Bidan tidak valid.",
+      };
+    }
+
+    if (pendingFotoBuffer) {
+      const akunBidan = await prisma.akun_modul.findUnique({
+        where: { id: session.id },
+        select: { password: true },
+      });
+      if (!akunBidan) {
+        return { success: false, error: "Akun modul Bidan tidak ditemukan." };
+      }
+      const passwordOk = await bcrypt.compare(
+        parsed.data.password_konfirmasi,
+        akunBidan.password,
+      );
+      if (!passwordOk) {
+        return {
+          success: false,
+          error: "Kata sandi akun salah. Otorisasi serah terima jabatan ditolak.",
+        };
+      }
+
+      const uploadedPath = await saveUploadedFotoBidan(
+        pendingFotoBuffer.buffer,
+        pendingFotoBuffer.name,
+      );
+      newlyUploadedPath = uploadedPath;
+      payload.foto_profil = uploadedPath;
     }
 
     const updated = await gantiBidanProfile(
@@ -1962,12 +2165,21 @@ export async function gantiBidanAction(
     if (newlyUploadedPath) {
       await deleteUploadedFile(newlyUploadedPath);
     }
+    console.error("[gantiBidanAction]", error);
+    const dynamicSerahTerimaMsg =
+      error instanceof Error &&
+      error.message.startsWith("Tanggal serah terima (")
+        ? error.message
+        : null;
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Gagal melakukan serah terima jabatan Bidan.",
+        dynamicSerahTerimaMsg ??
+        sanitizeClientErrorMessage(
+          error,
+          "Gagal melakukan serah terima jabatan Bidan.",
+          ALLOWED_BIDAN_PROFILE_ERRORS,
+        ),
     };
   }
 }
@@ -1981,8 +2193,8 @@ export async function gantiBidanAction(
 export async function fetchLogAktivitasAction(
   filter: GetLogAktivitasFilter
 ): Promise<PaginatedLogResult> {
-  const session = await auth();
-  if (!session?.user || session.user.module !== "Bidan") {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     throw new Error("Akses ditolak: Hanya modul Bidan yang berwenang mengakses log aktivitas.");
   }
   return getLogAktivitasPaginated(filter);
@@ -1996,11 +2208,11 @@ export async function getFormasiAktifAction(): Promise<{
   data?: PenugasanKaderItem[];
   error?: string;
 }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
-      error: "Unauthorized: Sesi tidak valid atau belum login.",
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengakses formasi aktif.",
     };
   }
 
@@ -2008,9 +2220,10 @@ export async function getFormasiAktifAction(): Promise<{
     const data = await getFormasiAktif();
     return { success: true, data };
   } catch (error) {
+    console.error("[getFormasiAktifAction]", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Gagal memuat formasi aktif.",
+      error: sanitizeClientErrorMessage(error, "Gagal memuat formasi aktif."),
     };
   }
 }
@@ -2023,11 +2236,11 @@ export async function listAkunModulAction(): Promise<{
   data?: AkunModulItem[];
   error?: string;
 }> {
-  const session = await auth();
-  if (!session?.user) {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
-      error: "Unauthorized: Sesi tidak valid atau belum login.",
+      error: "Akses ditolak: Hanya modul Bidan yang berwenang mengakses daftar akun modul.",
     };
   }
 
@@ -2035,9 +2248,10 @@ export async function listAkunModulAction(): Promise<{
     const data = await listAkunModul();
     return { success: true, data };
   } catch (error) {
+    console.error("[listAkunModulAction]", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Gagal memuat daftar akun modul.",
+      error: sanitizeClientErrorMessage(error, "Gagal memuat daftar akun modul."),
     };
   }
 }
@@ -2050,8 +2264,8 @@ export async function getBidanProfileAction(): Promise<{
   data?: BidanWithDerived | null;
   error?: string;
 }> {
-  const session = await auth();
-  if (!session?.user || session.user.module !== "Bidan") {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
       error: "Akses ditolak: Hanya modul Bidan yang berwenang mengakses profil Bidan.",
@@ -2062,9 +2276,10 @@ export async function getBidanProfileAction(): Promise<{
     const data = await getBidanProfile();
     return { success: true, data };
   } catch (error) {
+    console.error("[getBidanProfileAction]", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Gagal memuat profil bidan.",
+      error: sanitizeClientErrorMessage(error, "Gagal memuat profil bidan."),
     };
   }
 }
@@ -2078,8 +2293,8 @@ export async function getRiwayatBidanAction(): Promise<{
   data?: RiwayatBidanItem[];
   error?: string;
 }> {
-  const session = await auth();
-  if (!session?.user || session.user.module !== "Bidan") {
+  const session = await verifyActiveSession(["Bidan"]);
+  if (!session) {
     return {
       success: false,
       error:
@@ -2091,10 +2306,10 @@ export async function getRiwayatBidanAction(): Promise<{
     const data = await getRiwayatBidan();
     return { success: true, data };
   } catch (error) {
+    console.error("[getRiwayatBidanAction]", error);
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Gagal memuat riwayat Bidan.",
+      error: sanitizeClientErrorMessage(error, "Gagal memuat riwayat Bidan."),
     };
   }
 }

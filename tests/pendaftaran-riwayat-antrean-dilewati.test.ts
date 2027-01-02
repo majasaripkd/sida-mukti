@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("lib/auth") ||
@@ -21,7 +21,7 @@ const origLoad = (Module as any)._load;
       },
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -484,7 +484,7 @@ test("Tab Antrean Dilewati & Function Panggil Ulang (§3, §4, §5) Test Suite",
       ];
       const sortedRecallNomor = sortOperationalQueues(sampleWithRecall, "nomor");
       assert.equal(
-        sortedRecallNomor[0].queueNumber,
+        sortedRecallNomor[0]!.queueNumber,
         10,
         "Antrean yang memiliki recalledAt wajib mendapat prioritas teratas"
       );

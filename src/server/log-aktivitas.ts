@@ -109,7 +109,8 @@ function serializeLogItem(raw: {
 export async function getLogAktivitasPaginated(
   filter: GetLogAktivitasFilter = {}
 ): Promise<PaginatedLogResult> {
-  const { search, kategori = "Semua", cursor, limit = 15 } = filter;
+  const { search, kategori = "Semua", cursor } = filter;
+  const limit = Math.max(1, Math.min(Math.floor(Number(filter.limit ?? 15) || 15), 100));
 
   // 1. Bangun kondisi filter WHERE
   const where: Prisma.log_aktivitasWhereInput = {};
@@ -121,7 +122,7 @@ export async function getLogAktivitasPaginated(
 
   // Filter Partial Search pada Nama Aktor Snapshot dan Deskripsi Aktivitas (§6.8)
   if (search && search.trim().length > 0) {
-    const query = search.trim();
+    const query = search.trim().slice(0, 100);
     where.OR = [
       {
         nama_aktor_snapshot: {
@@ -138,22 +139,33 @@ export async function getLogAktivitasPaginated(
     ];
   }
 
+  // Validasi cursor numerik sebelum BigInt(cursor)
+  let parsedCursor: bigint | null = null;
+  if (cursor !== undefined && cursor !== null && String(cursor).trim() !== "") {
+    const cursorStr = String(cursor).trim();
+    if (!/^\d+$/.test(cursorStr)) {
+      throw new Error("Cursor log aktivitas tidak valid.");
+    }
+    parsedCursor = BigInt(cursorStr);
+  }
+
   // 2. Hitung total data yang cocok untuk statistik
   const totalCount = await prisma.log_aktivitas.count({ where });
 
-  // 3. Query records dengan cursor pagination
+  // 3. Query records dengan cursor pagination + tie-breaker id DESC
   const take = limit + 1; // ambil 1 item ekstra untuk mengecek hasMore
   const queryArgs: Prisma.log_aktivitasFindManyArgs = {
     where,
-    orderBy: {
-      waktu_aktivitas: "desc",
-    },
+    orderBy: [
+      { waktu_aktivitas: "desc" },
+      { id: "desc" },
+    ],
     take,
   };
 
-  if (cursor) {
+  if (parsedCursor !== null) {
     queryArgs.cursor = {
-      id: BigInt(cursor),
+      id: parsedCursor,
     };
     queryArgs.skip = 1; // lewati cursor item itu sendiri
   }

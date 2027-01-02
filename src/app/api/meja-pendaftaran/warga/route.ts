@@ -222,7 +222,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       { success: true, data: result },
-      { status: 201 },
+      { status: 201, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {
     console.error("Error creating warga for Meja Pendaftaran:", error);
@@ -231,21 +231,19 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           error: error.errors[0]?.message ?? "Validasi data warga gagal.",
-          errors: error.errors,
         },
-        { status: 400 },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
-    if (error instanceof Error) {
-      const status = error.message === "NIK sudah terdaftar." ? 400 : 500;
+    if (error instanceof Error && error.message === "NIK sudah terdaftar.") {
       return NextResponse.json(
-        { success: false, error: error.message },
-        { status },
+        { success: false, error: "NIK sudah terdaftar." },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
     return NextResponse.json(
-      { success: false, error: "Internal Server Error" },
-      { status: 500 },
+      { success: false, error: "Terjadi gangguan sementara saat menyimpan data warga." },
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }

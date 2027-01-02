@@ -43,22 +43,27 @@ export async function cleanupArsipPenugasan(): Promise<{
   // Cari identitas formasi aktif terbaru agar tidak ikut terhapus
   const formasiTerbaru = await prisma.riwayat_penugasan.findFirst({
     orderBy: { created_at: "desc" },
-    select: { created_at: true },
+    select: { formasi_id: true, created_at: true },
   });
 
-  // Bangun kondisi exclusi formasi aktif
+  // Bangun kondisi exclusi formasi aktif (utamakan formasi_id bila tersedia)
   const whereClause = formasiTerbaru
-    ? {
-      created_at: {
-        lt: batasRetensi,
-        not: formasiTerbaru.created_at, // Pastikan formasi aktif tidak terhapus
-      },
-    }
+    ? formasiTerbaru.formasi_id
+      ? {
+          created_at: { lt: batasRetensi },
+          NOT: { formasi_id: formasiTerbaru.formasi_id },
+        }
+      : {
+          created_at: {
+            lt: batasRetensi,
+            not: formasiTerbaru.created_at,
+          },
+        }
     : {
-      created_at: {
-        lt: batasRetensi,
-      },
-    };
+        created_at: {
+          lt: batasRetensi,
+        },
+      };
 
   const hasil = await prisma.riwayat_penugasan.deleteMany({
     where: whereClause,
@@ -95,6 +100,17 @@ export async function fallbackAntreanHarian(): Promise<{
   waktuEksekusi: Date;
 }> {
   const waktuEksekusi = new Date();
+  // Pastikan jendela toleransi 02.00 WIB dipatuhi (aman bila cron Vercel Hobby berjalan 00.00 WIB)
+  const currentWibHour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(waktuEksekusi),
+  );
+  if (currentWibHour < 2) {
+    return { diupdate: 0, waktuEksekusi };
+  }
   const diupdate = await fallbackExpiredActiveQueues();
   return { diupdate, waktuEksekusi };
 }

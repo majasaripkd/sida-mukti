@@ -2,6 +2,7 @@ import "server-only";
 
 import prisma from "@/lib/prisma";
 import bcrypt from "bcryptjs";
+import { recordLogAktivitas } from "@/server/log-aktivitas";
 import {
   ubahSandiSchema,
   type UbahSandiInput,
@@ -10,9 +11,7 @@ import {
 
 /**
  * Mengambil daftar informasi 4 akun modul canonical (§4.1, _Global/02.md §9).
- *
- * Sesuai Dokumen Spesifik §4.1 dan _Global/02.md §9.4, field password tersembunyi
- * dan tidak boleh diekspos/dikirimkan ke frontend.
+ * Field password tersembunyi dan tidak pernah dikirimkan ke frontend.
  */
 export async function listAkunModul(): Promise<AkunModulItem[]> {
   const accounts = await prisma.akun_modul.findMany({
@@ -39,17 +38,15 @@ export interface UbahSandiResult {
 
 /**
  * Memperbarui kata sandi akun modul canonical (§4.4, §4.5, §4.6).
- *
- * Alur:
- * 1. Validasi input menggunakan skema Zod ubahSandiSchema (termasuk kompleksitas sandi baru).
- * 2. Cek eksistensi akun pada tabel akun_modul.
- * 3. Validasi kesesuaian sandi lama via bcryptjs. Jika tidak cocok, tolak dan kembalikan pesan
- *    khusus "Sandi lama salah" (§4.4).
- * 4. Hash sandi baru menggunakan bcryptjs (12 salt rounds per _Global/01.md §5.2).
- * 5. Update password dan updated_at pada tabel akun_modul (§4.6, Global 02 §9.5).
+ * - Menolak sandiBaru === sandiLama.
+ * - Menggunakan transaksi DB atomik & bcryptjs 12 salt rounds.
+ * - Memperbarui akun_modul.updated_at sehingga JWT lama otomatis dicabut.
+ * - Mencatat audit trail tanpa pernah menyertakan isi sandi.
  */
-export async function ubahSandi(input: UbahSandiInput): Promise<UbahSandiResult> {
-  // 1. Validasi skema Zod terpusat (§4.5, _Global/01.md §19.5)
+export async function ubahSandi(
+  input: UbahSandiInput,
+  actorName?: string,
+): Promise<UbahSandiResult> {
   const validation = ubahSandiSchema.safeParse(input);
   if (!validation.success) {
     const fieldErrors: Record<string, string> = {};
@@ -68,50 +65,81 @@ export async function ubahSandi(input: UbahSandiInput): Promise<UbahSandiResult>
 
   const { akunId, sandiLama, sandiBaru } = validation.data;
 
-  // 2. Cari record akun modul
-  const account = await prisma.akun_modul.findUnique({
-    where: { id: akunId },
-  });
-
-  if (!account) {
+  if (sandiBaru === sandiLama) {
     return {
       success: false,
-      error: "Akun modul tidak ditemukan.",
-    };
-  }
-
-  // 3. Validasi Sandi Lama via bcryptjs (§4.4)
-  const isOldPasswordMatch = await bcrypt.compare(sandiLama, account.password);
-  if (!isOldPasswordMatch) {
-    return {
-      success: false,
-      error: "Sandi lama salah",
+      error: "Sandi baru tidak boleh sama dengan sandi lama.",
       fieldErrors: {
-        sandiLama: "Sandi lama salah",
+        sandiBaru: "Sandi baru tidak boleh sama dengan sandi lama.",
       },
     };
   }
 
-  // 4. Hash Sandi Baru menggunakan bcryptjs (_Global/01.md §5.2)
-  const hashedPassword = await bcrypt.hash(sandiBaru, 12);
+  const txResult = await prisma.$transaction(async (tx) => {
+    const account = await tx.akun_modul.findUnique({
+      where: { id: akunId },
+    });
 
-  // 5. Simpan pembaruan sandi & perbarui akun_modul.updated_at (§4.6, _Global/02.md §9.5)
-  const updatedAccount = await prisma.akun_modul.update({
-    where: { id: akunId },
-    data: {
-      password: hashedPassword,
-      updated_at: new Date(),
-    },
-    select: {
-      id: true,
-      nama_modul: true,
-      email_modul: true,
-      updated_at: true,
-    },
+    if (!account) {
+      return {
+        ok: false as const,
+        error: "Akun modul tidak ditemukan.",
+      };
+    }
+
+    const isOldPasswordMatch = await bcrypt.compare(sandiLama, account.password);
+    if (!isOldPasswordMatch) {
+      return {
+        ok: false as const,
+        error: "Sandi lama salah",
+        fieldErrors: {
+          sandiLama: "Sandi lama salah",
+        },
+      };
+    }
+
+    const hashedPassword = await bcrypt.hash(sandiBaru, 12);
+
+    const updatedAccount = await tx.akun_modul.update({
+      where: { id: akunId },
+      data: {
+        password: hashedPassword,
+        updated_at: new Date(),
+      },
+      select: {
+        id: true,
+        nama_modul: true,
+        email_modul: true,
+        updated_at: true,
+      },
+    });
+
+    return {
+      ok: true as const,
+      data: updatedAccount,
+    };
+  });
+
+  if (!txResult.ok) {
+    return {
+      success: false,
+      error: txResult.error,
+      ...(txResult.fieldErrors ? { fieldErrors: txResult.fieldErrors } : {}),
+    };
+  }
+
+  await recordLogAktivitas({
+    kategori_aktivitas: "Sistem",
+    jenis_ikon_status: "Warning",
+    nama_aktor_snapshot: actorName || "Bidan",
+    jabatan_aktor_snapshot: "Bidan",
+    deskripsi_aktivitas: `Kata sandi akun modul "${txResult.data.nama_modul}" berhasil diperbarui (sesi lama dicabut otomatis).`,
+  }).catch((err) => {
+    console.warn("[ubahSandi] Gagal mencatat log aktivitas:", err);
   });
 
   return {
     success: true,
-    data: updatedAccount,
+    data: txResult.data,
   };
 }

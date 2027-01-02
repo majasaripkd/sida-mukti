@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
+import { parseStrictPositiveInt } from "@/lib/security";
 import {
   getLayananKesehatanList,
   createLayananKesehatan,
@@ -33,6 +34,11 @@ function extractFirstValidationError(fieldErrors: Record<string, string[] | unde
  * Mengambil seluruh daftar layanan kesehatan (dinamis, boleh kosong).
  */
 export async function GET() {
+  const authorization = await requireBidanModule();
+  if (authorization instanceof NextResponse) {
+    return authorization;
+  }
+
   try {
     const data = await getLayananKesehatanList();
 
@@ -56,20 +62,9 @@ export async function GET() {
  * Menambahkan layanan kesehatan dinamis baru (khusus modul Bidan).
  */
 export async function POST(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak menambah layanan kesehatan.",
-      },
-      { status: 403 },
-    );
   }
 
   try {
@@ -133,33 +128,22 @@ export async function POST(request: NextRequest) {
  * Memperbarui layanan kesehatan (khusus modul Bidan).
  */
 export async function PUT(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
   }
 
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak mengedit layanan kesehatan.",
-      },
-      { status: 403 },
-    );
-  }
-
   try {
     const body = await request.json();
-    const id = Number(body?.id);
+    const id = parseStrictPositiveInt(body?.id);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (id === null) {
       return NextResponse.json(
         {
           success: false,
           error: "ID layanan kesehatan wajib disertakan dan berupa angka positif.",
         },
-        { status: 400 },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
 
@@ -209,10 +193,9 @@ export async function PUT(request: NextRequest) {
     }
 
     console.error("Error updating layanan kesehatan:", error);
-    const message = error instanceof Error ? error.message : "Internal Server Error";
     return NextResponse.json(
-      { success: false, error: message },
-      { status: 500 },
+      { success: false, error: "Gagal memperbarui layanan kesehatan." },
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }
@@ -222,20 +205,9 @@ export async function PUT(request: NextRequest) {
  * Menghapus layanan kesehatan berdasarkan ID (query ?id=... atau JSON body { id }).
  */
 export async function DELETE(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak menghapus layanan kesehatan.",
-      },
-      { status: 403 },
-    );
   }
 
   try {
@@ -251,14 +223,14 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    const id = Number(rawId);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = parseStrictPositiveInt(rawId);
+    if (id === null) {
       return NextResponse.json(
         {
           success: false,
           error: "ID layanan kesehatan wajib disertakan dan berupa angka positif.",
         },
-        { status: 400 },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
 

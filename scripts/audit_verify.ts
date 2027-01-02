@@ -60,7 +60,8 @@ async function run() {
 
   for (const model of models) {
     const beforeCount = baseline[model] ?? -1;
-    const afterCount = await (prismaProd[model as keyof PrismaClient] as any).count();
+    const delegate = prismaProd[model] as unknown as { count: () => Promise<number> };
+    const afterCount = await delegate.count();
 
     const isMatch = beforeCount === afterCount;
     if (!isMatch) {

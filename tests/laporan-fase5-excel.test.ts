@@ -1,7 +1,7 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (
     request.includes("_authorization") ||
@@ -12,7 +12,7 @@ const origLoad = (Module as any)._load;
       requireAuthenticatedModule: async () => ({ module: "Bidan" }),
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -141,21 +141,21 @@ async function run() {
   assert.ok(depthAnak >= 3, `Depth rekapitulasi anak/remaja (${depthAnak}) harus >= 3`);
 
   // Verifikasi penyesuaian penamaan teks label header Rekapitulasi Anak/Remaja
-  assert.equal(treeAnak[1].header, "Jumlah Sasaran");
-  assert.equal(treeAnak[1].children?.[0].header, "Anak (6 - 9 Tahun)");
-  assert.equal(treeAnak[1].children?.[1].header, "Remaja (10 - 17 Tahun)");
-  assert.equal(treeAnak[1].children?.[2].header, "Datang");
-  assert.equal(treeAnak[1].children?.[2].children?.[0].header, "Anak (6 - 9 Tahun)");
-  assert.equal(treeAnak[1].children?.[2].children?.[1].header, "Remaja (10 - 17 Tahun)");
-  assert.equal(treeAnak[1].children?.[3].header, "Tidak Datang");
-  assert.equal(treeAnak[1].children?.[3].children?.[0].header, "Anak (6 - 9 Tahun)");
-  assert.equal(treeAnak[1].children?.[3].children?.[1].header, "Remaja (10 - 17 Tahun)");
+  assert.equal(treeAnak[1]!.header, "Jumlah Sasaran");
+  assert.equal(treeAnak[1]!.children?.[0]!.header, "Anak (6 - 9 Tahun)");
+  assert.equal(treeAnak[1]!.children?.[1]!.header, "Remaja (10 - 17 Tahun)");
+  assert.equal(treeAnak[1]!.children?.[2]!.header, "Datang");
+  assert.equal(treeAnak[1]!.children?.[2]!.children?.[0]!.header, "Anak (6 - 9 Tahun)");
+  assert.equal(treeAnak[1]!.children?.[2]!.children?.[1]!.header, "Remaja (10 - 17 Tahun)");
+  assert.equal(treeAnak[1]!.children?.[3]!.header, "Tidak Datang");
+  assert.equal(treeAnak[1]!.children?.[3]!.children?.[0]!.header, "Anak (6 - 9 Tahun)");
+  assert.equal(treeAnak[1]!.children?.[3]!.children?.[1]!.header, "Remaja (10 - 17 Tahun)");
   assert.equal(
-    treeAnak[2].header,
+    treeAnak[2]!.header,
     "Jumlah sasaran dengan Hasil Penimbangan/Pengukuran/Pemeriksaan",
   );
-  assert.equal(treeAnak[5].header, "Jumlah sasaran");
-  assert.equal(treeAnak[6].header, "Jumlah sasaran");
+  assert.equal(treeAnak[5]!.header, "Jumlah sasaran");
+  assert.equal(treeAnak[6]!.header, "Jumlah sasaran");
 
   const treeLansia = getTreeRekapitulasiDewasaLansia();
   const depthLansia = hitungKedalamanTree(treeLansia);
@@ -183,9 +183,10 @@ async function run() {
   console.log("Test 4: §8.3 poin 5 & §17.1 — Styling Header & Penanganan Nilai Cell");
 
   // Verifikasi styling header
-  assert.equal((STYLES_EXCEL.headerFill as any).type, "pattern");
-  assert.equal((STYLES_EXCEL.headerFill as any).pattern, "solid");
-  assert.equal((STYLES_EXCEL.headerFill as any).fgColor?.argb, "FFEFEFEF");
+  const headerFill = STYLES_EXCEL.headerFill as { type?: string; pattern?: string; fgColor?: { argb?: string } };
+  assert.equal(headerFill.type, "pattern");
+  assert.equal(headerFill.pattern, "solid");
+  assert.equal(headerFill.fgColor?.argb, "FFEFEFEF");
   assert.equal(STYLES_EXCEL.headerFont.bold, true);
   assert.equal(STYLES_EXCEL.headerAlignment.horizontal, "center");
   assert.equal(STYLES_EXCEL.headerAlignment.wrapText, true);
@@ -195,7 +196,7 @@ async function run() {
   assert.equal(resolveCellValue(10, true, "numerik"), null);
   assert.equal(resolveCellValue("Ada", true, "teks"), null);
   assert.equal(
-    resolveCellValue({ status: "ada", nilai: 5 } as any, true, "numerik"),
+    resolveCellValue({ status: "ada", nilai: 5 } as unknown as Parameters<typeof resolveCellValue>[0], true, "numerik"),
     null,
   );
 
@@ -204,11 +205,11 @@ async function run() {
   assert.equal(resolveCellValue(null, false, "numerik"), 0);
   assert.equal(resolveCellValue(undefined, false, "numerik"), 0);
   assert.equal(
-    resolveCellValue({ status: "nihil", nilai: 0 } as any, false, "numerik"),
+    resolveCellValue({ status: "nihil", nilai: 0 } as unknown as Parameters<typeof resolveCellValue>[0], false, "numerik"),
     0,
   );
   assert.equal(
-    resolveCellValue({ status: "ada", nilai: 15 } as any, false, "numerik"),
+    resolveCellValue({ status: "ada", nilai: 15 } as unknown as Parameters<typeof resolveCellValue>[0], false, "numerik"),
     15,
   );
 
@@ -216,7 +217,7 @@ async function run() {
   assert.equal(resolveCellValue(null, false, "teks"), "-");
   assert.equal(resolveCellValue(undefined, false, "teks"), "-");
   assert.equal(
-    resolveCellValue({ status: "kosong", nilai: "-" } as any, false, "teks"),
+    resolveCellValue({ status: "kosong", nilai: "-" } as unknown as Parameters<typeof resolveCellValue>[0], false, "teks"),
     "-",
   );
   assert.equal(resolveCellValue("Laki-laki", false, "teks"), "Laki-laki");
@@ -227,14 +228,14 @@ async function run() {
   console.log("Test 5: Generator Workbook Rekapitulasi Tahunan (§9 & §10)");
 
   // Siapkan dummy data tahunan (12 bulan)
-  const dummyTahunanBumil: HasilEngineLaporanTahunan = {
+  const dummyTahunanBumil = {
     parameter: {
       kategori: "K2",
       output: NAMA_OUTPUT_LAPORAN.IBU_HAMIL_NIFAS_MENYUSUI,
       rw: "03",
       tahun: 2026,
     },
-    hasil_per_bulan: Array.from({ length: 12 }, (_, i): any => {
+    hasil_per_bulan: Array.from({ length: 12 }, (_, i) => {
       const bulan = i + 1;
       const isMasaDepan = bulan > 8; // Bulan > 8 adalah future
       return {
@@ -368,8 +369,8 @@ async function run() {
           },
         },
       };
-    }),
-  };
+    }) as unknown as HasilEngineLaporanTahunan["hasil_per_bulan"],
+  } as unknown as HasilEngineLaporanTahunan;
 
   const wbBumil = await generateExcelWorkbook(dummyTahunanBumil, {
     jenis_file: "Tabel_Rekapitulasi",
@@ -404,7 +405,7 @@ async function run() {
   // Row 6 adalah headerStartRow
   const cellHdr1 = wsBumil.getCell(6, 1);
   assert.equal(cellHdr1.value, "Bulan dan Tahun");
-  assert.equal((cellHdr1.fill as any).fgColor?.argb, "FFEFEFEF");
+  assert.equal((cellHdr1.fill as { fgColor?: { argb?: string } }).fgColor?.argb, "FFEFEFEF");
   assert.equal(cellHdr1.font?.bold, true);
 
   // Baris data pertama (Januari 2026) -> dataStartRow = 6 + depthBumil
@@ -430,14 +431,14 @@ async function run() {
   assert.ok(buffer.length > 1000, "Buffer excel harus berisi binary data yang valid");
 
   // Verifikasi Workbook Rekapitulasi Anak/Remaja
-  const dummyTahunanAnak: HasilEngineLaporanTahunan = {
+  const dummyTahunanAnak = {
     parameter: {
       kategori: "K2",
       output: NAMA_OUTPUT_LAPORAN.ANAK_REMAJA,
       rw: "03",
       tahun: 2026,
     },
-    hasil_per_bulan: Array.from({ length: 12 }, (_, i): any => {
+    hasil_per_bulan: Array.from({ length: 12 }, (_, i) => {
       const bulan = i + 1;
       return {
         snapshot_tersedia: true,
@@ -500,8 +501,8 @@ async function run() {
           jumlah_anak_remaja_dirujuk: { status: "ada", nilai: 1 },
         },
       };
-    }),
-  };
+    }) as unknown as HasilEngineLaporanTahunan["hasil_per_bulan"],
+  } as unknown as HasilEngineLaporanTahunan;
 
   const wbAnak = await generateExcelWorkbook(dummyTahunanAnak, {
     jenis_file: "Tabel_Rekapitulasi",
@@ -635,7 +636,7 @@ async function run() {
           Des: null,
         },
       },
-    } as any),
+    } as unknown as NonNullable<HasilEngineLaporanTahunan["data_register"]>),
   };
 
   const wbReg = await generateExcelWorkbook(dummyRegisterBumil, {
@@ -742,14 +743,14 @@ async function run() {
 
   // Panggilan tanpa parameter wajib -> 400 Bad Request
   const reqInvalid = new Request("http://localhost/api/v1/laporan/export");
-  const resInvalid = await apiRoute.GET(reqInvalid as any);
+  const resInvalid = await apiRoute.GET(reqInvalid as unknown as Parameters<typeof apiRoute.GET>[0]);
   assert.equal(resInvalid.status, 400);
 
   // Panggilan dengan jenis_file tidak valid -> 400
   const reqBadKind = new Request(
     "http://localhost/api/v1/laporan/export?jenis_file=Sembarang&kategori=K2&output=Ibu%20Hamil%2FNifas%2FMenyusui&rw=01&tahun=2026",
   );
-  const resBadKind = await apiRoute.GET(reqBadKind as any);
+  const resBadKind = await apiRoute.GET(reqBadKind as unknown as Parameters<typeof apiRoute.GET>[0]);
   assert.equal(resBadKind.status, 400);
 
   console.log("  ✓ Test 8 passed");

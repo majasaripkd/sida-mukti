@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -29,7 +29,7 @@ test("Template Import Warga — Unduh Template Excel & Kompatibilitas Import", a
 
   // 2. Baca isi workbook Excel
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as any);
+  await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
   const worksheet = workbook.getWorksheet("Template Import Warga");
   assert.ok(worksheet, "Worksheet 'Template Import Warga' harus ada.");
@@ -152,7 +152,7 @@ test("Template Import Warga — Unduh Template Excel & Kompatibilitas Import", a
   const emptyImportResult = await parseAndValidateImportExcel(
     buffer,
     "Template_Import_Warga.xlsx",
-    mockDbClient as any
+    mockDbClient as unknown as Parameters<typeof parseAndValidateImportExcel>[2]
   );
   assert.strictEqual(emptyImportResult.isValid, false);
   assert.strictEqual(emptyImportResult.totalRows, 0);
@@ -194,7 +194,7 @@ test("Template Import Warga — Unduh Template Excel & Kompatibilitas Import", a
   const filledImportResult = await parseAndValidateImportExcel(
     filledBuffer,
     "Template_Import_Warga_Terisi.xlsx",
-    mockDbClient as any
+    mockDbClient as unknown as Parameters<typeof parseAndValidateImportExcel>[2]
   );
 
   assert.strictEqual(filledImportResult.isValid, true);

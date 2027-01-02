@@ -23,6 +23,7 @@ import { TambahKaderModal } from "./tambah-kader-modal";
 import { LihatKaderModal } from "./lihat-kader-modal";
 import { EditKaderModal } from "./edit-kader-modal";
 import { KaderPosyanduShowcase } from "@/components/landing/organogram-chart";
+import { isSafeAvatarSrc } from "@/lib/security";
 import { reorderKaderAction } from "@/server/actions";
 import type { KaderWithDerived } from "@/server/kader";
 import {
@@ -703,10 +704,10 @@ export function DataKaderTab({
                               <div className="relative flex items-center justify-between gap-3 p-3.5 rounded-xl border bg-white border-gray-200/80 hover:border-gray-300 shadow-sm transition-all h-[76px]">
                                 {/* Kiri: Foto Profil Bulat */}
                                 <div className="relative h-11 w-11 rounded-full overflow-hidden bg-gray-100 border border-gray-200 shrink-0 flex items-center justify-center">
-                                  {kader.foto_profil ? (
+                                  {isSafeAvatarSrc(kader.foto_profil) ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
-                                      src={kader.foto_profil}
+                                      src={kader.foto_profil.trim()}
                                       alt={kader.nama_kader}
                                       className="h-full w-full object-cover"
                                     />

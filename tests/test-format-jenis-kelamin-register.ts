@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -40,8 +40,8 @@ async function runTests() {
   const leafBayi = ambilLeafColumns(treeBayi);
   const jkColBayi = leafBayi.find((l) => l.header === "Jenis Kelamin");
   assert.ok(jkColBayi, "Kolom Jenis Kelamin harus ada pada Bayi/Balita/Apras");
-  assert.equal(jkColBayi.getValue!({ jenis_kelamin: "LAKI_LAKI" } as any, false), "Laki-Laki");
-  assert.equal(jkColBayi.getValue!({ jenis_kelamin: "PEREMPUAN" } as any, false), "Perempuan");
+  assert.equal(jkColBayi.getValue!({ jenis_kelamin: "LAKI_LAKI" } as unknown as Parameters<NonNullable<typeof jkColBayi.getValue>>[0], false), "Laki-Laki");
+  assert.equal(jkColBayi.getValue!({ jenis_kelamin: "PEREMPUAN" } as unknown as Parameters<NonNullable<typeof jkColBayi.getValue>>[0], false), "Perempuan");
   console.log("  ✓ Test 2 Passed: Tree Bayi/Balita/Apras memetakan gender menjadi 'Laki-Laki' & 'Perempuan'");
 
   // 3. Tree Anak/Remaja
@@ -49,8 +49,8 @@ async function runTests() {
   const leafAnak = ambilLeafColumns(treeAnak);
   const jkColAnak = leafAnak.find((l) => l.header === "Jenis Kelamin");
   assert.ok(jkColAnak, "Kolom Jenis Kelamin harus ada pada Anak/Remaja");
-  assert.equal(jkColAnak.getValue!({ jenis_kelamin: "LAKI_LAKI" } as any, false), "Laki-Laki");
-  assert.equal(jkColAnak.getValue!({ jenis_kelamin: "PEREMPUAN" } as any, false), "Perempuan");
+  assert.equal(jkColAnak.getValue!({ jenis_kelamin: "LAKI_LAKI" } as unknown as Parameters<NonNullable<typeof jkColAnak.getValue>>[0], false), "Laki-Laki");
+  assert.equal(jkColAnak.getValue!({ jenis_kelamin: "PEREMPUAN" } as unknown as Parameters<NonNullable<typeof jkColAnak.getValue>>[0], false), "Perempuan");
   console.log("  ✓ Test 3 Passed: Tree Anak/Remaja memetakan gender menjadi 'Laki-Laki' & 'Perempuan'");
 
   // 4. Tree Dewasa/Lansia
@@ -58,8 +58,8 @@ async function runTests() {
   const leafDewasa = ambilLeafColumns(treeDewasa);
   const jkColDewasa = leafDewasa.find((l) => l.header === "Jenis Kelamin");
   assert.ok(jkColDewasa, "Kolom Jenis Kelamin harus ada pada Dewasa/Lansia");
-  assert.equal(jkColDewasa.getValue!({ jenis_kelamin: "LAKI_LAKI" } as any, false), "Laki-Laki");
-  assert.equal(jkColDewasa.getValue!({ jenis_kelamin: "PEREMPUAN" } as any, false), "Perempuan");
+  assert.equal(jkColDewasa.getValue!({ jenis_kelamin: "LAKI_LAKI" } as unknown as Parameters<NonNullable<typeof jkColDewasa.getValue>>[0], false), "Laki-Laki");
+  assert.equal(jkColDewasa.getValue!({ jenis_kelamin: "PEREMPUAN" } as unknown as Parameters<NonNullable<typeof jkColDewasa.getValue>>[0], false), "Perempuan");
   console.log("  ✓ Test 4 Passed: Tree Dewasa/Lansia memetakan gender menjadi 'Laki-Laki' & 'Perempuan'");
 
   // 5. Full Workbook Generation for Dewasa/Lansia
@@ -100,7 +100,7 @@ async function runTests() {
     },
   };
 
-  const wbDewasa = await generateExcelWorkbook(mockDewasaRegister as any, {
+  const wbDewasa = await generateExcelWorkbook(mockDewasaRegister as unknown as Parameters<typeof generateExcelWorkbook>[0], {
     jenis_file: "Data_Register",
     output: NAMA_OUTPUT_LAPORAN.DEWASA_LANSIA,
     rw: "01",

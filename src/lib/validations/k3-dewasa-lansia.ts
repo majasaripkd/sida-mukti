@@ -111,9 +111,9 @@ export const identitasDewasaLansiaPayloadSchema = z.object({
   nama_ayah: namaAyahDewasaLansiaSchema,
   nama_ibu: namaIbuDewasaLansiaSchema,
   no_hp: noHpDewasaLansiaSchema,
-  riwayat_keluarga_penyakit: z.array(z.string()).default([]),
-  riwayat_diri_sendiri: z.array(z.string()).default([]),
-  perilaku_berisiko_diri_sendiri: z.array(z.string()).default([]),
+  riwayat_keluarga_penyakit: z.array(z.string().max(100)).max(20).default([]),
+  riwayat_diri_sendiri: z.array(z.string().max(100)).max(20).default([]),
+  perilaku_berisiko_diri_sendiri: z.array(z.string().max(100)).max(20).default([]),
 });
 
 export type IdentitasDewasaLansiaPayloadInput = z.infer<
@@ -803,15 +803,15 @@ export function evaluasiIndikatorSection5DewasaLansia(
  * (K3_DewasaLansia.md §Section 5)
  */
 export const section5DewasaLansiaSchema = z.object({
-  puma_jenis_kelamin: z.string().optional().nullable(),
-  puma_usia: z.string().optional().nullable(),
-  puma_merokok: z.string().optional().nullable(),
-  puma_napas_pendek: z.string().optional().nullable(),
-  puma_dahak: z.string().optional().nullable(),
-  puma_batuk: z.string().optional().nullable(),
-  puma_spirometri: z.string().optional().nullable(),
-  skor_puma: z.number().int().nonnegative().optional().nullable(),
-  puma_kategori: z.string().optional().nullable(),
+  puma_jenis_kelamin: z.string().max(64).optional().nullable(),
+  puma_usia: z.string().max(64).optional().nullable(),
+  puma_merokok: z.string().max(64).optional().nullable(),
+  puma_napas_pendek: z.string().max(64).optional().nullable(),
+  puma_dahak: z.string().max(64).optional().nullable(),
+  puma_batuk: z.string().max(64).optional().nullable(),
+  puma_spirometri: z.string().max(64).optional().nullable(),
+  skor_puma: z.number().int().nonnegative().max(100).optional().nullable(),
+  puma_kategori: z.string().max(32).optional().nullable(),
 });
 
 export const section5Schema = section5DewasaLansiaSchema;
@@ -920,9 +920,9 @@ export type EdukasiRujukK3Option = (typeof EDUKASI_RUJUK_K3_OPTIONS)[number];
  */
 export const section8DewasaLansiaSchema = z.object({
   edukasi: z.enum(EDUKASI_RUJUK_K3_OPTIONS).optional().nullable(),
-  keterangan_edukasi: z.string().optional().nullable(),
+  keterangan_edukasi: z.string().max(1000, "Keterangan edukasi maksimal 1000 karakter.").optional().nullable(),
   rujuk: z.enum(EDUKASI_RUJUK_K3_OPTIONS).optional().nullable(),
-  keterangan_rujuk: z.string().optional().nullable(),
+  keterangan_rujuk: z.string().max(1000, "Keterangan rujuk maksimal 1000 karakter.").optional().nullable(),
 });
 
 export const section8Schema = section8DewasaLansiaSchema;

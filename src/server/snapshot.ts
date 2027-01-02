@@ -259,16 +259,7 @@ export async function buatSnapshotBatch(
     return 0;
   }
 
-  try {
-    return await prisma.$transaction(execute, { maxWait: 15000, timeout: 60000 });
-  } catch (txError: unknown) {
-    const errorMsg = txError instanceof Error ? txError.message : String(txError);
-    console.warn(
-      "[buatSnapshotBatch] Transaction pool error, fallback to direct execution:",
-      errorMsg,
-    );
-    return execute(prisma as unknown as Prisma.TransactionClient);
-  }
+  return prisma.$transaction(execute, { maxWait: 15000, timeout: 60000 });
 }
 
 // ─── Snapshot Tambahan Per Warga (Warga Baru / Warga Pindahan) ───────────────
@@ -353,6 +344,13 @@ export async function buatSnapshotWarga(
         data: {
           status_medis_snapshot: warga.status_medis as Prisma.snapshot_sasaran_bulananCreateManyInput["status_medis_snapshot"],
           sasaran_individu_snapshot: sasaran_individu,
+          status_keaktifan_snapshot: warga.status_keaktifan_warga as Prisma.snapshot_sasaran_bulananCreateManyInput["status_keaktifan_snapshot"],
+        },
+      });
+    } else {
+      await tx.snapshot_sasaran_bulanan.update({
+        where: { id: existingSnapshot.id },
+        data: {
           status_keaktifan_snapshot: warga.status_keaktifan_warga as Prisma.snapshot_sasaran_bulananCreateManyInput["status_keaktifan_snapshot"],
         },
       });
@@ -471,8 +469,9 @@ export async function sinkronkanSnapshotStatusMedisWarga(
       bulanTahun,
       aturanAktif,
     );
-    await tx.snapshot_sasaran_bulanan.create({
-      data,
+    await tx.snapshot_sasaran_bulanan.createMany({
+      data: [data],
+      skipDuplicates: true,
     });
   }
 }

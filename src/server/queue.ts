@@ -234,7 +234,8 @@ async function runSerializable<T>(operation: (tx: QueueTransaction) => Promise<T
       }
 
       if (attempt < MAX_TRANSACTION_RETRIES - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+        const jitter = Math.floor(Math.random() * 100);
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1) + jitter));
       }
     }
   }
@@ -244,13 +245,14 @@ async function runSerializable<T>(operation: (tx: QueueTransaction) => Promise<T
 
 export function getJakartaCurrentHour(now = new Date()): number {
   const formatter = new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    hour12: false,
+    hour: "2-digit",
+    hourCycle: "h23",
     timeZone: JAKARTA_TIME_ZONE,
   });
   const hourStr = formatter.format(now);
   const hour = parseInt(hourStr, 10);
-  return Number.isNaN(hour) ? (now.getUTCHours() + 7) % 24 : hour;
+  if (Number.isNaN(hour)) return (now.getUTCHours() + 7) % 24;
+  return hour === 24 ? 0 : hour;
 }
 
 export async function recoverMissedScheduledTransitionsInTransaction(
@@ -485,10 +487,12 @@ async function getCurrentWargaCategory(
 export async function getQueueSynchronizationSnapshotInTransaction(
   tx: QueueDbClient,
   categories: readonly QueueCategory[] = queueCategories,
-  options?: { retainLastCalledForDisplay?: boolean },
+  options?: { retainLastCalledForDisplay?: boolean; skipEnsureOperationalDay?: boolean },
 ): Promise<QueueSynchronizationSnapshot> {
   const operationalDate = getOperationalDate();
-  await ensureOperationalDay(tx, operationalDate);
+  if (!options?.skipEnsureOperationalDay) {
+    await ensureOperationalDay(tx, operationalDate);
+  }
 
   const [state, audioMasterState, tvAudioState, queues] = await Promise.all([
     tx.status_sinkronisasi_antrean.findUnique({
@@ -1759,11 +1763,13 @@ function createDefaultSasaranK3(): Record<string, number> {
 
 function getJakartaHour(date: Date): number {
   const parts = new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    hour12: false,
+    hour: "2-digit",
+    hourCycle: "h23",
     timeZone: JAKARTA_TIME_ZONE,
   }).format(date);
-  return parseInt(parts, 10);
+  const hour = parseInt(parts, 10);
+  if (Number.isNaN(hour)) return (date.getUTCHours() + 7) % 24;
+  return hour === 24 ? 0 : hour;
 }
 
 function getJakartaMonthIndex(date: Date): number {
@@ -2185,6 +2191,18 @@ export async function confirmQueueReceipt(
       throw new Error("Alokasi antrean sudah melewati tanggal operasionalnya. Daftarkan warga kembali.");
     }
 
+    // Cegah pendaftaran ganda warga yang sama pada hari operasional yang sama
+    const existingSameDay = await tx.riwayat_pendaftaran.findFirst({
+      where: {
+        warga_id: allocation.warga_id,
+        tanggal_pendaftaran: operationalDate,
+      },
+      select: { id: true },
+    });
+    if (existingSameDay) {
+      throw new Error("Warga telah didaftarkan, silahkan daftar warga yang lain");
+    }
+
     const warga = await getCurrentWargaCategory(tx, allocation.warga_id);
     if (warga.category !== category) {
       throw new Error("Kategori pelayanan warga berubah. Daftarkan warga kembali.");
@@ -2250,7 +2268,8 @@ export async function registerAndConfirmQueueReceipt(input: {
   idempotencyKey?: string;
   petugas?: PetugasPendaftaranRef;
 }): Promise<ConfirmedQueueRegistration> {
-  return runSerializable(async (tx) => {
+  try {
+    return await runSerializable(async (tx) => {
     const operationalDate = getOperationalDate();
 
     // 1. Guard idempotensi jika idempotencyKey telah diproses
@@ -2414,7 +2433,58 @@ export async function registerAndConfirmQueueReceipt(input: {
       statusMedis: warga.statusMedis,
       sasaranIndividu: warga.sasaranIndividu,
     };
-  });
+    });
+  } catch (error) {
+    if (
+      input.idempotencyKey &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const existingAllocation = await prisma.alokasi_nomor_antrean.findUnique({
+        where: { idempotency_key: input.idempotencyKey },
+        select: {
+          id: true,
+          kategori: true,
+          nomor_antrean: true,
+          riwayat_pendaftaran_id: true,
+          warga_id: true,
+        },
+      });
+      if (existingAllocation) {
+        if (existingAllocation.warga_id !== input.wargaId) {
+          throw new Error("Kunci idempotensi sudah digunakan untuk warga lain.");
+        }
+        if (existingAllocation.riwayat_pendaftaran_id !== null) {
+          const queue = await prisma.antrean.findUnique({
+            where: { riwayat_pendaftaran_id: existingAllocation.riwayat_pendaftaran_id },
+            select: { id: true, versi_sinkronisasi: true },
+          });
+          const category = mapCategory(existingAllocation.kategori);
+          const warga = await getCurrentWargaCategory(prisma, input.wargaId);
+          const dt = formatStrukDateTime(new Date());
+          return {
+            allocationId: existingAllocation.id,
+            category,
+            confirmed: true,
+            queueId: queue?.id ?? "",
+            queueNumber: existingAllocation.nomor_antrean,
+            receiptNumber: formatQueueNumber(category, existingAllocation.nomor_antrean),
+            registrationId: existingAllocation.riwayat_pendaftaran_id,
+            version: queue?.versi_sinkronisasi.toString() ?? "0",
+            residentName: warga.nama,
+            tempatPosyandu: "Posyandu Prima Sida Mukti",
+            hari: dt.hari,
+            tanggal: dt.tanggal,
+            waktu: dt.waktu,
+            statusUsia: warga.statusUsia,
+            statusMedis: warga.statusMedis,
+            sasaranIndividu: warga.sasaranIndividu,
+          };
+        }
+      }
+    }
+    throw error;
+  }
 }
 
 async function getCurrentQueue(

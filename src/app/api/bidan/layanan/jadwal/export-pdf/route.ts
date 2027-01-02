@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
+import { sanitizeHeaderFilename } from "@/lib/security";
 import {
   buildDokumenPdfDaftarJadwalPosyandu,
   generateHtmlDokumenPdf,
@@ -20,20 +21,9 @@ export const runtime = "nodejs";
  * - _Global/02.md §12.6, §17.1
  */
 export async function GET(req: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak mengakses ekspor PDF jadwal posyandu.",
-      },
-      { status: 403 }
-    );
   }
 
   try {
@@ -51,14 +41,18 @@ export async function GET(req: NextRequest) {
       });
 
     const html = generateHtmlDokumenPdf(doc);
+    const safeFilename = `${sanitizeHeaderFilename(filename.replace(/\.pdf$/i, ""), "Jadwal_Posyandu", 120)}.pdf`;
 
     if (format === "json") {
-      return NextResponse.json({
-        success: true,
-        filename,
-        html,
-        totalItems,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          filename: safeFilename,
+          html,
+          totalItems,
+        },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
     }
 
     if (format === "download" || format === "pdf") {
@@ -66,7 +60,8 @@ export async function GET(req: NextRequest) {
       return new NextResponse(Buffer.from(pdfBytes), {
         headers: {
           "Content-Type": "application/pdf",
-          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Content-Disposition": `attachment; filename="${safeFilename}"`,
+          "Cache-Control": "no-store, max-age=0",
         },
       });
     }
@@ -75,20 +70,25 @@ export async function GET(req: NextRequest) {
     return new NextResponse(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store, max-age=0",
       },
     });
   } catch (error) {
-    const errorMsg =
-      error instanceof Error ? error.message : "Terjadi kesalahan saat memproses ekspor PDF.";
-    const isNoActiveJadwal =
-      typeof errorMsg === "string" && errorMsg.includes("Tidak terdapat jadwal aktif");
+    console.error("[GET /api/bidan/layanan/jadwal/export-pdf] Error:", error);
+    const errorMsg = error instanceof Error ? error.message : "";
+    const isNoActiveJadwal = errorMsg.includes("Tidak terdapat jadwal aktif");
 
     return NextResponse.json(
       {
         success: false,
-        error: errorMsg,
+        error: isNoActiveJadwal
+          ? errorMsg
+          : "Terjadi kesalahan saat memproses ekspor PDF.",
       },
-      { status: isNoActiveJadwal ? 400 : 500 }
+      {
+        status: isNoActiveJadwal ? 400 : 500,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      }
     );
   }
 }

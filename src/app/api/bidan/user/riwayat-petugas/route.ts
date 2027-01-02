@@ -27,8 +27,10 @@ export async function GET(request: Request) {
   const limitParam = searchParams.get("limit");
   const offsetParam = searchParams.get("offset");
 
-  const limit = limitParam ? Number.parseInt(limitParam, 10) : 20;
-  const offset = offsetParam ? Number.parseInt(offsetParam, 10) : 0;
+  const rawLimit = limitParam ? Number.parseInt(limitParam, 10) : 20;
+  const rawOffset = offsetParam ? Number.parseInt(offsetParam, 10) : 0;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 20;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
 
   try {
     const result = await getRiwayatPetugas({
@@ -45,8 +47,8 @@ export async function GET(request: Request) {
       petugasKey,
       sort,
       dir,
-      limit: Number.isFinite(limit) ? limit : 20,
-      offset: Number.isFinite(offset) ? offset : 0,
+      limit,
+      offset,
     });
 
     return NextResponse.json(result, {
@@ -56,7 +58,7 @@ export async function GET(request: Request) {
     console.error("[GET /api/bidan/user/riwayat-petugas] Error:", error);
     return NextResponse.json(
       { message: "Gagal memuat data riwayat petugas kader." },
-      { status: 500 },
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }

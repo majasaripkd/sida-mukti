@@ -1,6 +1,6 @@
 /**
  * Unified Storage Adapter — Abstraksi Penyimpanan Berkas Upload
- * 
+ *
  * Mendukung Mode Ganda:
  * 1. Mode LOKAL (Default Development):
  *    - Menyimpan file ke public/uploads/{folder}/
@@ -8,7 +8,7 @@
  * 2. Mode CLOUD (Production / Serverless):
  *    - Mengunggah file ke layanan penyimpanan cloud (Supabase Storage / Cloudinary / AWS S3)
  *    - Mengembalikan public URL yang aman dan persisten di platform serverless seperti Vercel
- * 
+ *
  * server-only: Modul ini menangani kredensial server dan operasi I/O backend.
  */
 
@@ -18,6 +18,15 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 export type StorageFolder = "kader" | "bidan" | "struktur" | "dokumentasi" | string;
+
+const ALLOWED_UPLOAD_FOLDERS = new Set([
+  "kader",
+  "bidan",
+  "struktur",
+  "dokumentasi",
+]);
+
+const ALLOWED_IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png"]);
 
 export interface UploadOptions {
   buffer: Buffer;
@@ -33,6 +42,27 @@ export interface StorageAdapter {
 
 // ─── Helpers Sanitasi & Format ────────────────────────────────────────────────
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function encodeS3ObjectKey(objectKey: string): string {
+  return objectKey
+    .split("/")
+    .filter(Boolean)
+    .map((segment) =>
+      encodeURIComponent(segment).replace(
+        /[!'()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
+    )
+    .join("/");
+}
+
+function isAllowedFolder(folder: string): boolean {
+  return ALLOWED_UPLOAD_FOLDERS.has(folder);
+}
+
 /**
  * Menghasilkan MIME Type berdasarkan ekstensi berkas.
  */
@@ -44,10 +74,6 @@ export function getMimeType(filename: string): string {
       return "image/jpeg";
     case ".png":
       return "image/png";
-    case ".webp":
-      return "image/webp";
-    case ".gif":
-      return "image/gif";
     default:
       return "application/octet-stream";
   }
@@ -55,60 +81,104 @@ export function getMimeType(filename: string): string {
 
 /**
  * Membuat nama berkas unik dan aman untuk penyimpanan fisik maupun cloud.
+ * Menggunakan allowlist ekstensi ketat (.jpg, .jpeg, .png) dan crypto.randomBytes().
  */
 export function generateSafeFileName(
   originalFilename: string,
   prefix: string,
 ): string {
   const ext = path.extname(originalFilename).toLowerCase();
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+    throw new Error("Ekstensi berkas gambar tidak diizinkan.");
+  }
   const safeExt = ext === ".jpeg" ? ".jpg" : ext;
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 24) || "file";
   const timestamp = Date.now();
-  const randomSuffix = Math.random().toString(36).substring(2, 8);
+  const randomSuffix = crypto.randomBytes(6).toString("hex");
   const safeBase = path
     .basename(originalFilename, ext)
     .replace(/[^a-zA-Z0-9_-]/g, "_")
-    .substring(0, 30);
-  return `${prefix}-${timestamp}-${safeBase}-${randomSuffix}${safeExt}`;
+    .substring(0, 30) || "img";
+  return `${safePrefix}-${timestamp}-${safeBase}-${randomSuffix}${safeExt}`;
 }
 
 /**
- * Mengecek apakah berkas termasuk aset sistem bawaan/placeholder yang dilarang dihapus.
+ * Mengecek apakah berkas termasuk aset sistem bawaan/placeholder resmi yang dilarang dihapus.
+ * Dicocokkan secara presisi berdasarkan path/basename aset resmi (bukan substring longgar).
  */
 export function isProtectedAsset(pathOrUrl: string): boolean {
-  const lower = pathOrUrl.toLowerCase();
-  return (
-    lower.includes("placeholder") ||
-    lower.includes("logo_") ||
-    lower.includes("peta_") ||
-    lower.includes("default")
-  );
+  const normalized = pathOrUrl.trim().replace(/\\/g, "/").toLowerCase();
+  let pathname = normalized;
+  if (normalized.startsWith("http://") || normalized.startsWith("https://")) {
+    try {
+      pathname = new URL(normalized).pathname.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+  const basename = path.posix.basename(pathname);
+
+  if (pathname.startsWith("/images/")) {
+    return true;
+  }
+  if (/^\/dokumentasi\/placeholder-\d+\.(jpg|jpeg|png|webp)$/.test(pathname)) {
+    return true;
+  }
+  if (/^(logo_posyandu|logo_pemkab|peta_desa|placeholder-\d+|default-avatar)\.(jpg|jpeg|png|webp|svg|ico)$/.test(basename)) {
+    return true;
+  }
+  return false;
 }
 
 // ─── 1. Local Storage Adapter ─────────────────────────────────────────────────
 
 export class LocalStorageAdapter implements StorageAdapter {
   async uploadFile({ buffer, filename, folder }: UploadOptions): Promise<string> {
-    try {
-      const uploadDir = path.join(process.cwd(), "public", "uploads", folder);
-      await fs.mkdir(uploadDir, { recursive: true });
+    if (!isAllowedFolder(folder)) {
+      throw new Error("Folder penyimpanan tidak valid.");
+    }
+    const safeFilename = path.basename(filename);
+    if (
+      !safeFilename ||
+      safeFilename !== filename ||
+      safeFilename.includes("..") ||
+      safeFilename.includes("/") ||
+      safeFilename.includes("\\")
+    ) {
+      throw new Error("Nama berkas tidak valid.");
+    }
 
-      const targetFilePath = path.join(uploadDir, filename);
+    try {
+      const uploadsRoot = path.resolve(process.cwd(), "public", "uploads");
+      const uploadDir = path.resolve(uploadsRoot, folder);
+      if (!uploadDir.startsWith(uploadsRoot + path.sep)) {
+        throw new Error("Folder penyimpanan di luar batas direktori.");
+      }
+
+      const targetFilePath = path.resolve(uploadDir, safeFilename);
+      if (!targetFilePath.startsWith(uploadDir + path.sep)) {
+        throw new Error("Lokasi berkas di luar batas direktori.");
+      }
+
+      await fs.mkdir(uploadDir, { recursive: true });
       await fs.writeFile(targetFilePath, buffer);
 
-      return `/uploads/${folder}/${filename}`;
+      return `/uploads/${folder}/${safeFilename}`;
     } catch (error: unknown) {
       const err = error as { code?: string; message?: string };
       if (err.code === "EROFS" || err.code === "EACCES" || err.code === "EPERM") {
         throw new Error(
-          `Gagal menyimpan berkas ke penyimpanan lokal: Lingkungan hosting bersifat read-only (${err.code}). Aktifkan STORAGE_MODE="cloud" (Supabase / Cloudinary / AWS S3) pada berkas environment untuk hosting produksi serverless.`
+          `Gagal menyimpan berkas ke penyimpanan lokal: Lingkungan hosting bersifat read-only (${err.code}). Aktifkan STORAGE_MODE="cloud" (Supabase / Cloudinary / AWS S3) pada berkas environment untuk hosting produksi serverless.`,
         );
       }
-      throw new Error(`Gagal menyimpan berkas ke direktori lokal: ${err.message || String(error)}`);
+      throw new Error(
+        `Gagal menyimpan berkas ke direktori lokal: ${err.message || String(error)}`,
+      );
     }
   }
 
   async deleteFile(filePath: string): Promise<boolean> {
-    if (!filePath || typeof filePath !== "string") {
+    if (!filePath || typeof pathOrString(filePath) !== "string") {
       return false;
     }
 
@@ -149,10 +219,10 @@ export class LocalStorageAdapter implements StorageAdapter {
       ) {
         return false;
       }
-      const err = error as { code?: string; message?: string };
+      const err = error as { code?: string };
       if (err.code === "EROFS" || err.code === "EACCES" || err.code === "EPERM") {
         console.warn(
-          `Peringatan: Gagal menghapus berkas lokal karena sistem berkas bersifat read-only (${err.code}).`
+          `Peringatan: Gagal menghapus berkas lokal karena sistem berkas bersifat read-only (${err.code}).`,
         );
         return false;
       }
@@ -160,6 +230,10 @@ export class LocalStorageAdapter implements StorageAdapter {
       return false;
     }
   }
+}
+
+function pathOrString(v: unknown): string {
+  return typeof v === "string" ? v : "";
 }
 
 // ─── 2. Supabase Storage Adapter ──────────────────────────────────────────────
@@ -171,10 +245,10 @@ export class SupabaseStorageAdapter implements StorageAdapter {
 
   constructor() {
     this.url = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+    // DILARANG fallback ke NEXT_PUBLIC_SUPABASE_ANON_KEY untuk operasi tulis/hapus server
     this.key =
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       process.env.SUPABASE_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       "";
     this.bucket = process.env.SUPABASE_STORAGE_BUCKET || "uploads";
 
@@ -191,10 +265,14 @@ export class SupabaseStorageAdapter implements StorageAdapter {
         "Konfigurasi Supabase Storage belum lengkap (SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY tidak ditemukan).",
       );
     }
+    if (!isAllowedFolder(folder)) {
+      throw new Error("Folder penyimpanan tidak valid.");
+    }
 
     const mime = contentType || getMimeType(filename);
-    const objectPath = `${folder}/${filename}`;
-    const endpoint = `${this.url}/storage/v1/object/${this.bucket}/${objectPath}`;
+    const objectPath = `${folder}/${path.basename(filename)}`;
+    const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+    const endpoint = `${this.url}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodedPath}`;
 
     const response = await fetch(endpoint, {
       method: "POST",
@@ -213,8 +291,7 @@ export class SupabaseStorageAdapter implements StorageAdapter {
       );
     }
 
-    // Mengembalikan Public URL Supabase Storage
-    return `${this.url}/storage/v1/object/public/${this.bucket}/${objectPath}`;
+    return `${this.url}/storage/v1/object/public/${encodeURIComponent(this.bucket)}/${encodedPath}`;
   }
 
   async deleteFile(pathOrUrl: string): Promise<boolean> {
@@ -223,29 +300,47 @@ export class SupabaseStorageAdapter implements StorageAdapter {
     if (!this.url || !this.key) return false;
 
     try {
+      let configuredOrigin: string;
+      try {
+        configuredOrigin = new URL(this.url).origin.toLowerCase();
+      } catch {
+        return false;
+      }
+
       let objectPath = "";
 
-      // Jika input berupa full Supabase public URL
-      const publicPrefix = `${this.url}/storage/v1/object/public/${this.bucket}/`;
-      if (pathOrUrl.startsWith(publicPrefix)) {
-        objectPath = pathOrUrl.slice(publicPrefix.length);
+      if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+        const parsed = new URL(pathOrUrl);
+        if (parsed.origin.toLowerCase() !== configuredOrigin) {
+          return false;
+        }
+        const escapedBucket = escapeRegExp(this.bucket);
+        const urlMatch = parsed.pathname.match(
+          new RegExp(`^/storage/v1/object/public/${escapedBucket}/(.+)$`),
+        );
+        if (!urlMatch?.[1]) {
+          return false;
+        }
+        objectPath = decodeURIComponent(urlMatch[1]);
       } else if (pathOrUrl.startsWith("/uploads/")) {
         objectPath = pathOrUrl.slice("/uploads/".length);
       } else if (pathOrUrl.startsWith("uploads/")) {
         objectPath = pathOrUrl.slice("uploads/".length);
       } else {
-        // Ambil path setelah bucket jika cocok format URL umum
-        const urlMatch = pathOrUrl.match(new RegExp(`/storage/v1/object/public/${this.bucket}/(.+)$`));
-        if (urlMatch && urlMatch[1]) {
-          objectPath = urlMatch[1];
-        } else {
-          objectPath = pathOrUrl.replace(/^\/+/, "");
-        }
+        return false;
       }
 
-      if (!objectPath) return false;
+      const firstSegment = objectPath.split("/")[0] || "";
+      if (
+        !objectPath ||
+        objectPath.includes("..") ||
+        objectPath.includes("\\") ||
+        !isAllowedFolder(firstSegment)
+      ) {
+        return false;
+      }
 
-      const endpoint = `${this.url}/storage/v1/object/${this.bucket}`;
+      const endpoint = `${this.url}/storage/v1/object/${encodeURIComponent(this.bucket)}`;
       const response = await fetch(endpoint, {
         method: "DELETE",
         headers: {
@@ -275,7 +370,10 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     this.cloudName = process.env.CLOUDINARY_CLOUD_NAME || "";
     this.apiKey = process.env.CLOUDINARY_API_KEY || "";
     this.apiSecret = process.env.CLOUDINARY_API_SECRET || "";
-    this.baseFolder = process.env.CLOUDINARY_FOLDER || "posyandu";
+    this.baseFolder = (process.env.CLOUDINARY_FOLDER || "posyandu").replace(
+      /^\/+|\/+$/g,
+      "",
+    );
 
     if (!this.cloudName) {
       console.warn("[CloudinaryStorage] CLOUDINARY_CLOUD_NAME belum disetel.");
@@ -284,13 +382,18 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
 
   async uploadFile({ buffer, filename, folder, contentType }: UploadOptions): Promise<string> {
     if (!this.cloudName) {
-      throw new Error("Konfigurasi Cloudinary belum lengkap (CLOUDINARY_CLOUD_NAME tidak ditemukan).");
+      throw new Error(
+        "Konfigurasi Cloudinary belum lengkap (CLOUDINARY_CLOUD_NAME tidak ditemukan).",
+      );
+    }
+    if (!isAllowedFolder(folder)) {
+      throw new Error("Folder penyimpanan tidak valid.");
     }
 
     const mime = contentType || getMimeType(filename);
     const base64Data = `data:${mime};base64,${buffer.toString("base64")}`;
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const publicId = path.parse(filename).name;
+    const publicId = path.parse(path.basename(filename)).name;
     const targetFolder = `${this.baseFolder}/${folder}`;
 
     const formData = new URLSearchParams();
@@ -308,7 +411,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
       formData.append("upload_preset", process.env.CLOUDINARY_UPLOAD_PRESET);
     }
 
-    const endpoint = `https://api.cloudinary.com/v1_1/${this.cloudName}/image/upload`;
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(this.cloudName)}/image/upload`;
     const response = await fetch(endpoint, {
       method: "POST",
       body: formData,
@@ -335,10 +438,30 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     if (!this.cloudName || !this.apiKey || !this.apiSecret) return false;
 
     try {
-      // Ekstrak public_id dari Cloudinary URL
-      const match = pathOrUrl.match(/\/upload\/(?:v\d+\/)?(.+?)\.[a-zA-Z0-9]+$/);
-      const publicId = match ? match[1] : null;
-      if (!publicId) return false;
+      const parsed = new URL(pathOrUrl);
+      if (parsed.hostname.toLowerCase() !== "res.cloudinary.com") {
+        return false;
+      }
+
+      const escapedCloud = escapeRegExp(this.cloudName);
+      const match = parsed.pathname.match(
+        new RegExp(`^/${escapedCloud}/image/upload/(?:v\\d+/)?(.+)\\.[a-zA-Z0-9]+$`),
+      );
+      const publicId = match?.[1] ? decodeURIComponent(match[1]) : null;
+      if (
+        !publicId ||
+        publicId.includes("..") ||
+        !publicId.startsWith(`${this.baseFolder}/`)
+      ) {
+        return false;
+      }
+
+      const folderAfterBase = publicId
+        .slice(this.baseFolder.length + 1)
+        .split("/")[0] || "";
+      if (!isAllowedFolder(folderAfterBase)) {
+        return false;
+      }
 
       const timestamp = Math.floor(Date.now() / 1000).toString();
       const signatureString = `public_id=${publicId}&timestamp=${timestamp}${this.apiSecret}`;
@@ -350,7 +473,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
       formData.append("api_key", this.apiKey);
       formData.append("signature", signature);
 
-      const endpoint = `https://api.cloudinary.com/v1_1/${this.cloudName}/image/destroy`;
+      const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(this.cloudName)}/image/destroy`;
       const response = await fetch(endpoint, {
         method: "POST",
         body: formData,
@@ -392,6 +515,20 @@ export class S3StorageAdapter implements StorageAdapter {
     return `${this.bucket}.s3.${this.region}.amazonaws.com`;
   }
 
+  private isPathStyle(): boolean {
+    if (!this.endpointUrl) return false;
+    const host = this.getHost().toLowerCase();
+    return !host.startsWith(`${this.bucket.toLowerCase()}.`);
+  }
+
+  private buildCanonicalUri(objectKey: string): string {
+    const encodedKey = encodeS3ObjectKey(objectKey);
+    if (this.isPathStyle()) {
+      return `/${encodeURIComponent(this.bucket)}/${encodedKey}`;
+    }
+    return `/${encodedKey}`;
+  }
+
   private sign(key: Buffer | string, msg: string): Buffer {
     return crypto.createHmac("sha256", key).update(msg).digest();
   }
@@ -407,16 +544,19 @@ export class S3StorageAdapter implements StorageAdapter {
     if (!this.bucket || !this.accessKey || !this.secretKey) {
       throw new Error("Konfigurasi AWS S3 belum lengkap.");
     }
+    if (!isAllowedFolder(folder)) {
+      throw new Error("Folder penyimpanan tidak valid.");
+    }
 
     const mime = contentType || getMimeType(filename);
-    const objectKey = `${folder}/${filename}`;
+    const objectKey = `${folder}/${path.basename(filename)}`;
     const host = this.getHost();
     const now = new Date();
     const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
     const dateStamp = amzDate.substring(0, 8);
     const payloadHash = crypto.createHash("sha256").update(buffer).digest("hex");
 
-    const canonicalUri = `/${objectKey}`;
+    const canonicalUri = this.buildCanonicalUri(objectKey);
     const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
     const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
     const canonicalRequest = `PUT\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
@@ -445,7 +585,9 @@ export class S3StorageAdapter implements StorageAdapter {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
-      throw new Error(`Gagal mengunggah file ke S3 (Status ${response.status}): ${errorText || response.statusText}`);
+      throw new Error(
+        `Gagal mengunggah file ke S3 (Status ${response.status}): ${errorText || response.statusText}`,
+      );
     }
 
     return requestUrl;
@@ -458,16 +600,36 @@ export class S3StorageAdapter implements StorageAdapter {
 
     try {
       const url = new URL(pathOrUrl);
-      const objectKey = url.pathname.replace(/^\/+/, "");
-      if (!objectKey) return false;
-
       const host = this.getHost();
+      if (url.host.toLowerCase() !== host.toLowerCase()) {
+        return false;
+      }
+
+      let rawObjectKey = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+      if (this.isPathStyle()) {
+        const bucketPrefix = `${this.bucket}/`;
+        if (!rawObjectKey.startsWith(bucketPrefix)) {
+          return false;
+        }
+        rawObjectKey = rawObjectKey.slice(bucketPrefix.length);
+      }
+
+      const firstSegment = rawObjectKey.split("/")[0] || "";
+      if (
+        !rawObjectKey ||
+        rawObjectKey.includes("..") ||
+        rawObjectKey.includes("\\") ||
+        !isAllowedFolder(firstSegment)
+      ) {
+        return false;
+      }
+
       const now = new Date();
       const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
       const dateStamp = amzDate.substring(0, 8);
       const payloadHash = crypto.createHash("sha256").update("").digest("hex");
 
-      const canonicalUri = `/${objectKey}`;
+      const canonicalUri = this.buildCanonicalUri(rawObjectKey);
       const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
       const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
       const canonicalRequest = `DELETE\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
@@ -505,10 +667,6 @@ export class S3StorageAdapter implements StorageAdapter {
 export type StorageMode = "local" | "cloud";
 export type StorageProvider = "supabase" | "cloudinary" | "s3";
 
-/**
- * Mendapatkan mode penyimpanan aktif berdasarkan environment variable.
- * Default: 'local' (ramah development lokal)
- */
 export function getStorageMode(): StorageMode {
   const mode = process.env.STORAGE_MODE?.toLowerCase();
   if (mode === "cloud") return "cloud";
@@ -517,23 +675,23 @@ export function getStorageMode(): StorageMode {
 
 /**
  * Mendapatkan adapter penyimpanan yang aktif sesuai environment variable.
+ * Menggunakan switch eksplisit agar env sisa provider lain tidak membajak pilihan.
  */
 export function getStorageAdapter(): StorageAdapter {
   const mode = getStorageMode();
 
   if (mode === "cloud") {
-    const provider = (process.env.STORAGE_PROVIDER || "").toLowerCase();
+    const provider = (process.env.STORAGE_PROVIDER || "supabase").trim().toLowerCase();
 
-    if (provider === "cloudinary" || process.env.CLOUDINARY_CLOUD_NAME) {
-      return new CloudinaryStorageAdapter();
+    switch (provider) {
+      case "cloudinary":
+        return new CloudinaryStorageAdapter();
+      case "s3":
+        return new S3StorageAdapter();
+      case "supabase":
+      default:
+        return new SupabaseStorageAdapter();
     }
-
-    if (provider === "s3" || process.env.AWS_S3_BUCKET || process.env.S3_BUCKET) {
-      return new S3StorageAdapter();
-    }
-
-    // Default provider untuk mode cloud: Supabase Storage
-    return new SupabaseStorageAdapter();
   }
 
   return new LocalStorageAdapter();
@@ -548,12 +706,6 @@ export interface SaveUploadedFileOptions {
   contentType?: string;
 }
 
-/**
- * Fungsi terpadu untuk menyimpan berkas unggahan:
- * - Menentukan penamaan berkas yang aman dan unik
- * - Menyalurkan penyimpanan ke adapter aktif (Lokal vs Cloud)
- * - Mengembalikan path URL publik yang siap disimpan ke database
- */
 export async function saveUploadedFile(options: SaveUploadedFileOptions): Promise<string> {
   const { buffer, originalFilename, folder, prefix = folder, customFilename, contentType } = options;
 
@@ -568,11 +720,6 @@ export async function saveUploadedFile(options: SaveUploadedFileOptions): Promis
   });
 }
 
-/**
- * Fungsi terpadu untuk menghapus berkas unggahan dari storage aktif:
- * - Mendukung path lokal (/uploads/...) maupun remote Cloud URL (Supabase/S3/Cloudinary)
- * - Mencegah directory traversal dan melindungi aset default sistem
- */
 export async function deleteUploadedFileFromStorage(pathOrUrl?: string | null): Promise<boolean> {
   if (!pathOrUrl || typeof pathOrUrl !== "string") {
     return false;
@@ -580,7 +727,6 @@ export async function deleteUploadedFileFromStorage(pathOrUrl?: string | null): 
 
   const normalized = pathOrUrl.trim().replace(/\\/g, "/");
 
-  // Jika URL mengarah ke cloud (http:// atau https://)
   if (normalized.startsWith("http://") || normalized.startsWith("https://")) {
     if (isProtectedAsset(normalized)) {
       return false;
@@ -589,12 +735,10 @@ export async function deleteUploadedFileFromStorage(pathOrUrl?: string | null): 
     return adapter.deleteFile(normalized);
   }
 
-  // Jika path merujuk ke folder lokal uploads
   if (normalized.startsWith("/uploads/") || normalized.startsWith("uploads/")) {
     const localAdapter = new LocalStorageAdapter();
     return localAdapter.deleteFile(normalized);
   }
 
-  // Bukan path/URL upload valid
   return false;
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { BidanUnscreenedCitizens } from "../src/components/bidan/dashboard/bidan-unscreened-citizens";
 import {
@@ -148,7 +148,7 @@ test("Bidan Dashboard - Refactor Fitur Ekspor PDF & Modal Pop-up Card", async (t
 
     assert.ok(shareData.files && shareData.files.length === 1);
     assert.equal(shareData.files?.[0]?.name, filename);
-    assert.equal((shareData as any).text, undefined);
-    assert.equal((shareData as any).title, undefined);
+    assert.equal((shareData as { text?: unknown }).text, undefined);
+    assert.equal((shareData as { title?: unknown }).title, undefined);
   });
 });

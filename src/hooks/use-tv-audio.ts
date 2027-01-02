@@ -64,8 +64,9 @@ function getServerSnapshot(): boolean {
   return true;
 }
 
+const TV_AUDIO_FETCH_TIMEOUT_MS = 8000;
+
 if (typeof window !== 'undefined') {
-  window.addEventListener(TV_AUDIO_EVENT, emitChange);
   window.addEventListener('storage', (e) => {
     if (e.key === TV_AUDIO_STORAGE_KEY && e.newValue !== null) {
       const next = e.newValue === 'true';
@@ -144,6 +145,7 @@ export function useTvAudio() {
       activeTvRefreshController.abort();
     }
     const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TV_AUDIO_FETCH_TIMEOUT_MS);
     activeTvRefreshController = controller;
 
     try {
@@ -163,6 +165,7 @@ export function useTvAudio() {
     } catch {
       // Abaikan kegagalan jaringan atau pembatalan saat fetching latar belakang
     } finally {
+      clearTimeout(timer);
       if (activeTvRefreshController === controller) {
         activeTvRefreshController = null;
       }
@@ -192,6 +195,8 @@ export function useTvAudio() {
       setTvAudioError(null);
       setIsUpdatingTvAudio(true);
 
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TV_AUDIO_FETCH_TIMEOUT_MS);
       try {
         const response = await fetch('/api/queue/audio-master-switch', {
           method: 'POST',
@@ -199,6 +204,7 @@ export function useTvAudio() {
             'Content-Type': 'application/json',
           },
           credentials: 'same-origin',
+          signal: controller.signal,
           body: JSON.stringify({
             isTvAudioEnabled: nextState,
           }),
@@ -233,6 +239,7 @@ export function useTvAudio() {
           isTvAudioEnabled: previousState,
         };
       } finally {
+        clearTimeout(timer);
         isMutatingTvGlobal = false;
         setIsUpdatingTvAudio(false);
       }

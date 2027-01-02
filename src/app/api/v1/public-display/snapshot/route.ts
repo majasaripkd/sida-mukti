@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { displayCredentialSchema, displayIdSchema, z } from "@/lib/validations/schema";
+import { checkRateLimit, getClientRateLimitKey } from "@/lib/rate-limit";
 import {
   getPublicDisplayQueueSnapshot,
   PublicDisplayAuthorizationError
@@ -33,6 +34,24 @@ function invalidSessionResponse(
 }
 
 export async function GET(request: Request) {
+  const rl = checkRateLimit(getClientRateLimitKey(request.headers), {
+    namespace: "public-display-snapshot",
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { code: "RATE_LIMITED" },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+          "Retry-After": String(rl.retryAfterSec),
+        },
+      },
+    );
+  }
+
   const displayId = request.headers.get("x-public-display-id");
   const credential = request.headers.get("x-public-display-credential");
   const parsedId = displayIdSchema.safeParse(displayId);

@@ -67,7 +67,12 @@ export interface UsiaKehamilanInputProps {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatDateForInput(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
 }
 
 function parseDateFromInput(value: string): Date | null {

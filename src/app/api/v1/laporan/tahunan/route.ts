@@ -35,10 +35,13 @@ import {
   type ParameterLaporanTahunan,
 } from "@/server/laporan";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireAllowedModules } from "@/app/api/_authorization";
+import { parseStrictPositiveInt } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
 
 // Set semua nilai output laporan yang valid sesuai S2.1 05.md
 const VALID_OUTPUT_LAPORAN = new Set<string>(
@@ -56,7 +59,11 @@ const OUTPUT_PER_KATEGORI: Record<KategoriLaporan, NamaOutputLaporan[]> = {
 };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireAllowedModules([
+    "Bidan",
+    "Meja Kluster 2",
+    "Meja Kluster 3",
+  ]);
   if (authorization instanceof NextResponse) return authorization;
 
   const { searchParams } = request.nextUrl;
@@ -92,6 +99,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   const kategori = kategoriRaw as KategoriLaporan;
 
+  if (
+    (authorization.module === "Meja Kluster 2" && kategori !== "K2") ||
+    (authorization.module === "Meja Kluster 3" && kategori !== "K3")
+  ) {
+    return NextResponse.json(
+      { code: "FORBIDDEN", error: "Akses ditolak untuk kategori laporan ini." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
+
   // Validasi output laporan
   if (!VALID_OUTPUT_LAPORAN.has(outputRaw)) {
     return NextResponse.json(
@@ -116,14 +133,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   // Validasi tahun
-  const tahun = parseInt(tahunRaw, 10);
-  if (isNaN(tahun) || tahun < 2000 || tahun > 2100) {
+  const tahun = parseStrictPositiveInt(tahunRaw, 2100);
+  if (tahun === null || tahun < 2000) {
     return NextResponse.json(
       {
         error:
           "Parameter 'tahun' harus berupa angka tahun yang valid (2000-2100).",
       },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -162,22 +179,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         ...hasil,
         aturan_status_usia: aturanStatusUsia,
       },
-      { status: 200 },
+      { status: 200, headers: NO_STORE_HEADERS },
     );
   } catch (error: unknown) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Terjadi kesalahan pada engine laporan tahunan.";
-
-    console.error("[API Laporan Tahunan] Error engine:", message, error);
+    console.error("[API Laporan Tahunan] Error engine:", error);
 
     return NextResponse.json(
       {
         error: "Gagal membangun laporan tahunan.",
-        detail: message,
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

@@ -42,10 +42,16 @@ import {
   type JenisFileLaporan,
 } from "@/server/excel";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireAllowedModules } from "@/app/api/_authorization";
+import {
+  parseStrictPositiveInt,
+  sanitizeHeaderFilename,
+} from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
 
 const VALID_OUTPUT_LAPORAN = new Set<string>(
   Object.values(NAMA_OUTPUT_LAPORAN),
@@ -61,7 +67,11 @@ const OUTPUT_PER_KATEGORI: Record<KategoriLaporan, NamaOutputLaporan[]> = {
 };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireAllowedModules([
+    "Bidan",
+    "Meja Kluster 2",
+    "Meja Kluster 3",
+  ]);
   if (authorization instanceof NextResponse) return authorization;
 
   const url = request.nextUrl ?? new URL(request.url);
@@ -114,6 +124,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   const kategori = kategoriRaw as KategoriLaporan;
 
+  if (
+    (authorization.module === "Meja Kluster 2" && kategori !== "K2") ||
+    (authorization.module === "Meja Kluster 3" && kategori !== "K3")
+  ) {
+    return NextResponse.json(
+      { code: "FORBIDDEN", error: "Akses ditolak untuk kategori laporan ini." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
+
   // Validasi output laporan
   if (!VALID_OUTPUT_LAPORAN.has(outputRaw)) {
     return NextResponse.json(
@@ -148,32 +168,36 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   // Resolusi tahun (jika tidak disediakan, gunakan tahun kalender Asia/Jakarta berjalan)
-  let tahun = tahunRaw ? parseInt(tahunRaw, 10) : NaN;
-  if (isNaN(tahun)) {
+  let tahun: number;
+  if (!tahunRaw) {
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Jakarta",
       year: "numeric",
     }).formatToParts(new Date());
     tahun = parseInt(parts.find((p) => p.type === "year")!.value, 10);
-  } else if (tahun < 2000 || tahun > 2100) {
-    return NextResponse.json(
-      {
-        error: "Parameter 'tahun' harus berupa angka tahun yang valid (2000–2100).",
-      },
-      { status: 400 },
-    );
+  } else {
+    const parsedTahun = parseStrictPositiveInt(tahunRaw, 2100);
+    if (parsedTahun === null || parsedTahun < 2000) {
+      return NextResponse.json(
+        {
+          error: "Parameter 'tahun' harus berupa angka tahun yang valid (2000–2100).",
+        },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    tahun = parsedTahun;
   }
 
   // Validasi bulan (opsional)
   let bulan: number | undefined = undefined;
   if (bulanRaw) {
-    const bulanParsed = parseInt(bulanRaw, 10);
-    if (isNaN(bulanParsed) || bulanParsed < 1 || bulanParsed > 12) {
+    const bulanParsed = parseStrictPositiveInt(bulanRaw, 12);
+    if (bulanParsed === null) {
       return NextResponse.json(
         {
           error: "Parameter 'bulan' harus berupa angka 1–12.",
         },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
     bulan = bulanParsed;
@@ -246,7 +270,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         ? NAMA_BULAN_INDONESIA[bulan]!
         : "Tahunan";
 
-    const namaFile = formatNamaFileExcel({
+    const namaFileRaw = formatNamaFileExcel({
       jenis_file,
       sasaran: namaSasaranFile,
       rw,
@@ -254,6 +278,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       bulan: bulanNama,
       tahun,
     });
+    const namaFile = `${sanitizeHeaderFilename(namaFileRaw.replace(/\.xlsx$/i, ""), "Laporan_Posyandu", 140)}.xlsx`;
 
     // Generate Excel Buffer dengan header rentang usia dinamis dari aturan aktif
     const aturanAktif = await getAturanStatusUsiaAktif();
@@ -278,13 +303,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
   } catch (error: unknown) {
     console.error("[GET /api/v1/laporan/export] Error:", error);
-    const errorMessage = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
       {
         error: "Terjadi kesalahan internal server saat membentuk file Excel.",
-        message: errorMessage,
       },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

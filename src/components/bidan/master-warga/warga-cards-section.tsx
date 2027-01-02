@@ -320,6 +320,7 @@ export function WargaCardsSection({
   const getViewModalData = (w: WargaWithDerived): FieldData[] => {
     const tglLahirFormatted = w.tanggal_lahir
       ? new Date(w.tanggal_lahir).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "2-digit",
         month: "long",
         year: "numeric",
@@ -328,6 +329,7 @@ export function WargaCardsSection({
 
     const tglMeninggalFormatted = w.tanggal_meninggal
       ? new Date(w.tanggal_meninggal).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "2-digit",
         month: "long",
         year: "numeric",
@@ -336,6 +338,7 @@ export function WargaCardsSection({
 
     const createdAtFormatted = w.created_at
       ? new Date(w.created_at).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "2-digit",
         month: "long",
         year: "numeric",
@@ -346,6 +349,7 @@ export function WargaCardsSection({
 
     const updatedAtFormatted = w.updated_at
       ? new Date(w.updated_at).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "2-digit",
         month: "long",
         year: "numeric",

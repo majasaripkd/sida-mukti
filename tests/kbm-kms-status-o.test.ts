@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import React from "react";
@@ -47,7 +47,7 @@ test("KBM KMS & Status O — Penimbangan BB Bayi/Balita/Apras Sesuai Standar Buk
       assert.strictEqual(getTargetKbmGram(u), 300, `Target KBM usia ${u} bulan harus 300g`);
     }
     // Usia 12–71 bulan: minimal 200 gram (0,2 kg)
-    for (let u of [12, 18, 24, 36, 48, 60, 71]) {
+    for (const u of [12, 18, 24, 36, 48, 60, 71]) {
       assert.strictEqual(getTargetKbmGram(u), 200, `Target KBM usia ${u} bulan harus 200g`);
     }
   });
@@ -239,7 +239,7 @@ test("KBM KMS & Status O — Penimbangan BB Bayi/Balita/Apras Sesuai Standar Buk
         wargaId: wargaRutin.id,
       });
       const conf1 = await confirmQueueReceipt(alloc1.allocationId);
-      await callOperationalQueue(conf1.queueId);
+      await callOperationalQueue(conf1.queueId, "KLUSTER_2");
       const ctx1 = await getQueueScreeningContext(conf1.queueId, "KLUSTER_2");
 
       assert.strictEqual(ctx1.statusPenimbanganSebelumnya, "HADIR_RUTIN");
@@ -299,7 +299,7 @@ test("KBM KMS & Status O — Penimbangan BB Bayi/Balita/Apras Sesuai Standar Buk
         wargaId: wargaAbsen.id,
       });
       const conf2 = await confirmQueueReceipt(alloc2.allocationId);
-      await callOperationalQueue(conf2.queueId);
+      await callOperationalQueue(conf2.queueId, "KLUSTER_2");
       const ctx2 = await getQueueScreeningContext(conf2.queueId, "KLUSTER_2");
 
       assert.strictEqual(ctx2.statusPenimbanganSebelumnya, "ABSEN_LEWAT_BULAN");
@@ -334,7 +334,7 @@ test("KBM KMS & Status O — Penimbangan BB Bayi/Balita/Apras Sesuai Standar Buk
         wargaId: wargaBaru.id,
       });
       const conf3 = await confirmQueueReceipt(alloc3.allocationId);
-      await callOperationalQueue(conf3.queueId);
+      await callOperationalQueue(conf3.queueId, "KLUSTER_2");
       const ctx3 = await getQueueScreeningContext(conf3.queueId, "KLUSTER_2");
 
       assert.strictEqual(ctx3.statusPenimbanganSebelumnya, "BELUM_ADA_RIWAYAT");

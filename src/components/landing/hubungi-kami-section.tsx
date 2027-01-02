@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { BidanKontakData } from "@/server/landing";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface HubungiKamiSectionProps {
   bidanKontak: BidanKontakData;
@@ -114,9 +115,10 @@ export function HubungiKamiSection({ bidanKontak }: HubungiKamiSectionProps) {
                   {/* Foto Profil Bidan */}
                   <div className="relative shrink-0 flex">
                     <div className="w-24 sm:w-32 md:w-36 self-stretch min-h-[120px] sm:min-h-[144px] rounded-2xl overflow-hidden border-2 border-white shadow-xs bg-gradient-to-br from-emerald-100 to-green-100 flex items-center justify-center">
-                      {bidanKontak.fotoProfil ? (
+                      {isSafeAvatarSrc(bidanKontak.fotoProfil) ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={bidanKontak.fotoProfil}
+                          src={bidanKontak.fotoProfil.trim()}
                           alt={bidanKontak.namaBidan}
                           className="w-full h-full object-cover"
                         />

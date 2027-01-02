@@ -99,6 +99,8 @@ function buildDdmmyy(tanggalLahir: Date, jenisKelamin: "Laki-laki" | "Perempuan"
  * @returns NIK Sementara 16 digit.
  * @throws Error jika sequence habis atau tanggal tidak valid.
  */
+const ensuredSequenceDbs = new WeakSet<object>();
+
 export async function generateNikSementara(
   tanggalLahir: Date,
   jenisKelamin: "Laki-laki" | "Perempuan",
@@ -107,15 +109,29 @@ export async function generateNikSementara(
   // Validasi tanggal lahir (§1.2)
   assertTanggalLahirValid(tanggalLahir);
 
-  // Pastikan sequence nik_sementara_seq telah terpasang di database
-  await tx.$executeRawUnsafe(`
-    CREATE SEQUENCE IF NOT EXISTS "nik_sementara_seq"
-      START WITH 1
-      INCREMENT BY 1
-      MINVALUE 1
-      MAXVALUE 99999999
-      NO CYCLE;
-  `);
+  // Guard DDL runtime: periksa eksistensi sequence terlebih dahulu agar tidak
+  // mengeksekusi DDL CREATE SEQUENCE berulang kali pada setiap pendaftaran.
+  if (!ensuredSequenceDbs.has(tx)) {
+    const seqCheck = await tx.$queryRaw<Array<{ exists: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'S' AND c.relname = 'nik_sementara_seq'
+      ) AS exists
+    `;
+    if (!seqCheck[0]?.exists) {
+      await tx.$executeRawUnsafe(`
+        CREATE SEQUENCE IF NOT EXISTS "nik_sementara_seq"
+          START WITH 1
+          INCREMENT BY 1
+          MINVALUE 1
+          MAXVALUE 99999999
+          NO CYCLE;
+      `);
+    }
+    ensuredSequenceDbs.add(tx);
+  }
 
   // Ambil angka urut dari sequence dalam transaksi yang sama (§1.2)
   const result = await tx.$queryRaw<[{ nextval: bigint }]>`

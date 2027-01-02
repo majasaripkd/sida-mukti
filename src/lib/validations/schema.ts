@@ -16,6 +16,7 @@ export const loginCredentialsSchema = z.object({
   password: z
     .string()
     .min(1, "Password wajib diisi.")
+    .max(200, "Password maksimal 200 karakter."),
 });
 
 export type LoginCredentials = z.infer<typeof loginCredentialsSchema>;
@@ -240,23 +241,26 @@ export {
 
 // ─── Pendaftaran Antrean Schemas (_Global/01.md §2.5, §19.5, _Spesifik/Pendaftaran_Pendaftaran.md §1) ─
 export const allocateQueueReceiptSchema = z.object({
-  idempotencyKey: z.string().min(1, "Idempotency key wajib diisi."),
+  idempotencyKey: z
+    .string()
+    .min(1, "Idempotency key wajib diisi.")
+    .max(100, "Idempotency key maksimal 100 karakter."),
   wargaId: z.number().int().positive("ID warga tidak valid."),
   preventDuplicate: z.boolean().optional(),
 });
 
 export const confirmQueueReceiptSchema = z
   .object({
-    allocationId: z.string().optional(),
+    allocationId: z.string().max(100, "Allocation ID maksimal 100 karakter.").optional(),
     wargaId: z.number().int().positive().optional(),
-    idempotencyKey: z.string().optional(),
+    idempotencyKey: z.string().max(100, "Idempotency key maksimal 100 karakter.").optional(),
   })
   .refine((data) => Boolean(data.allocationId || data.wargaId), {
     message: "Allocation ID atau Warga ID wajib diisi.",
   });
 
 export const panggilUlangAntreanSchema = z.object({
-  queueId: z.string().min(1, "Queue ID wajib diisi."),
+  queueId: z.string().min(1, "Queue ID wajib diisi.").max(100, "Queue ID maksimal 100 karakter."),
 });
 
 export type AllocateQueueReceiptInput = z.infer<typeof allocateQueueReceiptSchema>;

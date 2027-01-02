@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import React, { act } from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 // @ts-expect-error jsdom does not ship TypeScript types in this project

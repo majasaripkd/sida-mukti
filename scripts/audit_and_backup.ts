@@ -31,7 +31,7 @@ const models = [
   "push_subscription",
 ] as const;
 
-function safeStringify(data: any): string {
+function safeStringify(data: unknown): string {
   return JSON.stringify(
     data,
     (_key, value) => (typeof value === "bigint" ? value.toString() : value),
@@ -45,11 +45,13 @@ async function run() {
 
   for (const model of models) {
     try {
-      const count = await (prisma[model as keyof PrismaClient] as any).count();
+      const delegate = prisma[model] as unknown as { count: () => Promise<number> };
+      const count = await delegate.count();
       auditResults[model] = count;
       console.log(`Table [${model}]: ${count} baris`);
-    } catch (err: any) {
-      console.error(`Gagal menghitung table [${model}]:`, err.message);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`Gagal menghitung table [${model}]:`, message);
       auditResults[model] = -1;
     }
   }
@@ -70,14 +72,16 @@ async function run() {
   console.log(`[SUKSES] Backup Master Warga tersimpan di: ${wargaBackupPath} (${masterWargaData.length} records)`);
 
   // 2. Full dump semua 24 model untuk garansi keamanan absolut
-  const fullBackup: Record<string, any[]> = {};
+  const fullBackup: Record<string, unknown[]> = {};
   for (const model of models) {
     try {
-      const rows = await (prisma[model as keyof PrismaClient] as any).findMany();
+      const delegate = prisma[model] as unknown as { findMany: () => Promise<unknown[]> };
+      const rows = await delegate.findMany();
       fullBackup[model] = rows;
       console.log(`[BACKUP DUMP] Model ${model}: ${rows.length} rows`);
-    } catch (e: any) {
-      console.warn(`Warning reading ${model}:`, e.message);
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.warn(`Warning reading ${model}:`, message);
     }
   }
   const fullBackupPath = path.join(backupDir, `backup_full_database_${timestamp}.json`);

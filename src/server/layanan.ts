@@ -1,9 +1,11 @@
 import "server-only";
 
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
+import { detectImageMagicBytes } from "@/lib/security";
 import {
   createLayananKesehatanSchema,
   updateLayananKesehatanSchema,
@@ -222,7 +224,12 @@ function validateDokumentasiBufferAndName(
     throw new Error(ERROR_DOKUMENTASI_FORMAT);
   }
 
-  return { safeExt: ext === ".jpeg" ? ".jpg" : ext };
+  const magicType = detectImageMagicBytes(buffer);
+  if (!magicType) {
+    throw new Error(ERROR_DOKUMENTASI_FORMAT);
+  }
+
+  return { safeExt: magicType === "png" ? ".png" : ".jpg" };
 }
 
 /**
@@ -239,10 +246,17 @@ export async function getDokumentasiBerandaList(): Promise<dokumentasi_beranda[]
     list.map(async (item) => {
       if (item.foto_path?.startsWith("/uploads/")) {
         try {
+          const uploadsRoot = path.resolve(process.cwd(), "public", "uploads");
           const cleanPath = item.foto_path.startsWith("/")
             ? item.foto_path.slice(1)
             : item.foto_path;
           const diskPath = path.resolve(process.cwd(), "public", cleanPath);
+          if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+            return {
+              ...item,
+              foto_path: CANONICAL_PLACEHOLDERS[item.slot_urutan] ?? "",
+            };
+          }
           const stat = await fs.stat(diskPath);
           if (!stat.isFile() || stat.size === 0) {
             return {
@@ -274,57 +288,64 @@ export async function createNewDokumentasi(
 ): Promise<dokumentasi_beranda> {
   const { safeExt } = validateDokumentasiBufferAndName(buffer, originalFilename);
 
-  const count = await prisma.dokumentasi_beranda.count();
-  if (count >= MAX_DOKUMENTASI_ITEMS) {
-    throw new DokumentasiLimitError(
-      `Batas maksimal ${MAX_DOKUMENTASI_ITEMS} foto dokumentasi tercapai.`,
-    );
-  }
-
-  const aggregate = await prisma.dokumentasi_beranda.aggregate({
-    _max: { slot_urutan: true },
-  });
-  let nextSlot = (aggregate._max.slot_urutan ?? 0) + 1;
-  if (nextSlot > MAX_DOKUMENTASI_SLOT_VALUE) {
-    throw new Error("Slot urutan foto sudah mencapai batas maksimum database.");
-  }
-
-  const randomSuffix = Math.random().toString(36).slice(2, 6);
-  const fileName = `dokumentasi-slot-${nextSlot}-${Date.now()}-${randomSuffix}${safeExt}`;
-
-  const publicFotoPath = await saveUploadedFile({
-    buffer,
-    originalFilename,
-    folder: "dokumentasi",
-    customFilename: fileName,
-  });
-
-  // Simpan record ke database dengan retry aman jika terjadi benturan slot_urutan (P2002)
   let created: dokumentasi_beranda | null = null;
+  let uploadedPath: string | null = null;
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    const preflight = await prisma.$transaction(async (tx) => {
+      const count = await tx.dokumentasi_beranda.count();
+      if (count >= MAX_DOKUMENTASI_ITEMS) {
+        throw new DokumentasiLimitError(
+          `Batas maksimal ${MAX_DOKUMENTASI_ITEMS} foto dokumentasi tercapai.`,
+        );
+      }
+      const aggregate = await tx.dokumentasi_beranda.aggregate({
+        _max: { slot_urutan: true },
+      });
+      const candidateSlot = (aggregate._max.slot_urutan ?? 0) + 1;
+      if (candidateSlot > MAX_DOKUMENTASI_SLOT_VALUE) {
+        throw new Error("Slot urutan foto sudah mencapai batas maksimum database.");
+      }
+      return candidateSlot;
+    });
+
+    const randomSuffix = crypto.randomBytes(6).toString("hex");
+    const fileName = `dokumentasi-slot-${preflight}-${Date.now()}-${randomSuffix}${safeExt}`;
+    const publicFotoPath = await saveUploadedFile({
+      buffer,
+      originalFilename,
+      folder: "dokumentasi",
+      customFilename: fileName,
+    });
+    uploadedPath = publicFotoPath;
+
     try {
-      created = await prisma.dokumentasi_beranda.create({
-        data: {
-          slot_urutan: nextSlot,
-          foto_path: publicFotoPath,
-          updated_at: new Date(),
-        },
+      created = await prisma.$transaction(async (tx) => {
+        const count = await tx.dokumentasi_beranda.count();
+        if (count >= MAX_DOKUMENTASI_ITEMS) {
+          throw new DokumentasiLimitError(
+            `Batas maksimal ${MAX_DOKUMENTASI_ITEMS} foto dokumentasi tercapai.`,
+          );
+        }
+        return tx.dokumentasi_beranda.create({
+          data: {
+            slot_urutan: preflight,
+            foto_path: publicFotoPath,
+            updated_at: new Date(),
+          },
+        });
       });
       break;
     } catch (error) {
       lastError = error;
+      await deleteUploadedFile(publicFotoPath).catch(() => false);
+      uploadedPath = null;
       const code =
         error && typeof error === "object" && "code" in error
           ? String((error as { code?: unknown }).code)
           : "";
       if (code === "P2002" && attempt < 2) {
-        const latestAgg = await prisma.dokumentasi_beranda.aggregate({
-          _max: { slot_urutan: true },
-        });
-        nextSlot = (latestAgg._max.slot_urutan ?? 0) + 1;
-        if (nextSlot > MAX_DOKUMENTASI_SLOT_VALUE) break;
         continue;
       }
       break;
@@ -332,7 +353,9 @@ export async function createNewDokumentasi(
   }
 
   if (!created) {
-    await deleteUploadedFile(publicFotoPath).catch(() => false);
+    if (uploadedPath) {
+      await deleteUploadedFile(uploadedPath).catch(() => false);
+    }
     throw lastError instanceof Error
       ? lastError
       : new Error("Gagal menyimpan data foto dokumentasi ke database.");
@@ -382,7 +405,7 @@ export async function saveUploadedDokumentasi(
   }
 
   // 4. Simpan file baru melalui abstraksi storage terpadu (Lokal vs Cloud)
-  const randomSuffix = Math.random().toString(36).slice(2, 6);
+  const randomSuffix = crypto.randomBytes(6).toString("hex");
   const fileName = `dokumentasi-slot-${slot_urutan}-${Date.now()}-${randomSuffix}${safeExt}`;
 
   const publicFotoPath = await saveUploadedFile({

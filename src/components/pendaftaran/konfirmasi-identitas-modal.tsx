@@ -39,6 +39,7 @@ function formatDate(date: Date | string | null | undefined): string {
     const d = typeof date === "string" ? new Date(date) : date;
     if (isNaN(d.getTime())) return "-";
     return d.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       year: "numeric",
       month: "long",
       day: "numeric",
@@ -54,6 +55,7 @@ function formatDateTime(date: Date | string | null | undefined): string {
     const d = typeof date === "string" ? new Date(date) : date;
     if (isNaN(d.getTime())) return "-";
     return d.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       year: "numeric",
       month: "short",
       day: "numeric",

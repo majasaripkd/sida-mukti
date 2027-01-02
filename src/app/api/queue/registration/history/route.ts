@@ -171,15 +171,33 @@ export async function GET(request: Request) {
       let offset: number | undefined = undefined;
 
       if (limitParam) {
-        const parsedLimit = parseInt(limitParam, 10);
-        if (!isNaN(parsedLimit) && parsedLimit > 0) limit = parsedLimit;
+        if (!/^\d+$/.test(limitParam.trim())) {
+          return NextResponse.json(
+            { message: "Parameter limit tidak valid." },
+            { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+          );
+        }
+        const parsedLimit = parseInt(limitParam.trim(), 10);
+        if (parsedLimit > 0) limit = Math.min(parsedLimit, 200);
       }
       if (offsetParam) {
-        const parsedOffset = parseInt(offsetParam, 10);
-        if (!isNaN(parsedOffset) && parsedOffset >= 0) offset = parsedOffset;
+        if (!/^\d+$/.test(offsetParam.trim())) {
+          return NextResponse.json(
+            { message: "Parameter offset tidak valid." },
+            { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+          );
+        }
+        const parsedOffset = parseInt(offsetParam.trim(), 10);
+        if (parsedOffset >= 0) offset = parsedOffset;
       } else if (pageParam && limit) {
-        const parsedPage = parseInt(pageParam, 10);
-        if (!isNaN(parsedPage) && parsedPage > 1) {
+        if (!/^\d+$/.test(pageParam.trim())) {
+          return NextResponse.json(
+            { message: "Parameter page tidak valid." },
+            { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+          );
+        }
+        const parsedPage = parseInt(pageParam.trim(), 10);
+        if (parsedPage > 1) {
           offset = (parsedPage - 1) * limit;
         }
       }

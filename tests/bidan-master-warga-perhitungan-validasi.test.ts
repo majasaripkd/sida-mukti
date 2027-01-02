@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -39,31 +39,31 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
     assert.doesNotThrow(() => nikSchema.parse("9915082600000001"));
 
     // 1.3 NIK tidak valid: kurang dari 16 digit
-    assert.throws(() => nikSchema.parse("123456789012345"), (err: any) => {
-      return err.errors[0].message.includes("16 digit");
+    assert.throws(() => nikSchema.parse("123456789012345"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("16 digit");
     });
 
     // 1.4 NIK tidak valid: lebih dari 16 digit
-    assert.throws(() => nikSchema.parse("12345678901234567"), (err: any) => {
-      return err.errors[0].message.includes("16 digit");
+    assert.throws(() => nikSchema.parse("12345678901234567"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("16 digit");
     });
 
     // 1.5 NIK tidak valid: mengandung huruf
-    assert.throws(() => nikSchema.parse("320101010101000A"), (err: any) => {
-      return err.errors[0].message.includes("angka");
+    assert.throws(() => nikSchema.parse("320101010101000A"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("angka");
     });
 
     // 1.6 Nomor KK valid: 16 digit angka
     assert.doesNotThrow(() => noKkSchema.parse("3201010101010002"));
 
     // 1.7 Nomor KK tidak valid: kurang dari 16 digit
-    assert.throws(() => noKkSchema.parse("123456"), (err: any) => {
-      return err.errors[0].message.includes("16 digit");
+    assert.throws(() => noKkSchema.parse("123456"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("16 digit");
     });
 
     // 1.8 Nomor KK tidak valid: mengandung huruf
-    assert.throws(() => noKkSchema.parse("320101010101000B"), (err: any) => {
-      return err.errors[0].message.includes("angka");
+    assert.throws(() => noKkSchema.parse("320101010101000B"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("angka");
     });
   });
 
@@ -98,8 +98,8 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
     assert.doesNotThrow(() => tanggalLahirSchema.parse("2024-02-29"));
 
     // 3.3 Tanggal kabisat tidak valid pada tahun non-kabisat (2023 bukan kabisat)
-    assert.throws(() => tanggalLahirSchema.parse("2023-02-29"), (err: any) => {
-      return err.errors[0].message.includes("kalender yang valid");
+    assert.throws(() => tanggalLahirSchema.parse("2023-02-29"), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("kalender yang valid");
     });
 
     // 3.4 Tanggal tidak ada (30 Februari, 31 April)
@@ -108,8 +108,8 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
 
     // 3.5 Tanggal di masa depan ditolak
     const futureDate = "2099-01-01";
-    assert.throws(() => tanggalLahirSchema.parse(futureDate), (err: any) => {
-      return err.errors[0].message.includes("setelah tanggal hari ini");
+    assert.throws(() => tanggalLahirSchema.parse(futureDate), (err: unknown) => {
+      return (err as { errors: { message: string }[] }).errors[0]!.message.includes("setelah tanggal hari ini");
     });
 
     // 3.6 Helper isValidCalendarDate deterministik
@@ -239,7 +239,7 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
 
     const mockTx = {
       master_warga: {
-        findFirst: async ({ where }: any) => {
+        findFirst: async ({ where }: { where: { nik?: string; id?: { not?: number } } }) => {
           return mockDbRecords.find((r) => {
             if (r.nik !== where.nik) return false;
             if (where.id?.not && r.id === where.id.not) return false;
@@ -249,23 +249,25 @@ test("Bidan Master Warga — Perhitungan Sasaran & Validasi Test Suite", async (
       },
     };
 
+    const typedMockTx = mockTx as unknown as Parameters<typeof checkNikUniqueness>[2];
+
     // 7.1 Tambah Warga: NIK baru belum terdaftar -> valid
-    const resBaru = await checkNikUniqueness("3201010101010099", undefined, mockTx as any);
+    const resBaru = await checkNikUniqueness("3201010101010099", undefined, typedMockTx);
     assert.equal(resBaru.isUnique, true);
 
     // 7.2 Tambah Warga: NIK sudah ada -> tolak dengan pesan baku "NIK sudah terdaftar."
-    const resDuplikat = await checkNikUniqueness("3201010101010001", undefined, mockTx as any);
+    const resDuplikat = await checkNikUniqueness("3201010101010001", undefined, typedMockTx);
     assert.equal(resDuplikat.isUnique, false);
     assert.equal(resDuplikat.message, PESAN_NIK_SUDAH_TERDAFTAR);
     assert.equal(PESAN_NIK_SUDAH_TERDAFTAR, "NIK sudah terdaftar.");
 
     // 7.3 Edit Warga: Membedakan NIK milik record sendiri vs record lain (§14.3)
     // Edit warga id 1, NIK tetap 3201010101010001 -> BUKAN duplikat
-    const resSelf = await checkNikUniqueness("3201010101010001", 1, mockTx as any);
+    const resSelf = await checkNikUniqueness("3201010101010001", 1, typedMockTx);
     assert.equal(resSelf.isUnique, true);
 
     // Edit warga id 1, mengubah NIK menjadi 3201010101010002 (milik warga 2) -> DUPLIKAT
-    const resOther = await checkNikUniqueness("3201010101010002", 1, mockTx as any);
+    const resOther = await checkNikUniqueness("3201010101010002", 1, typedMockTx);
     assert.equal(resOther.isUnique, false);
     assert.equal(resOther.message, PESAN_NIK_SUDAH_TERDAFTAR);
 

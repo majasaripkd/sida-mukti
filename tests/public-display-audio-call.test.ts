@@ -2,15 +2,15 @@
 import Module from "node:module";
 
 // Mock server-only and authorization before loading server modules
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
   if (request.includes("_authorization")) {
     return {
       requireAuthenticatedModule: async () => ({ module: "Meja Pendaftaran" }),
     };
   }
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -19,7 +19,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 // @ts-expect-error jsdom does not bundle TypeScript declaration files
 import { JSDOM } from "jsdom";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 
 import {
   type PublicDisplayScope,

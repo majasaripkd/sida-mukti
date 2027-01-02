@@ -14,6 +14,7 @@
  */
 
 import { z } from "zod";
+import { isAllowedUploadPhotoPath } from "@/lib/security";
 
 // ─── Konstanta Batas Atas Lunak & Allowlist Ikon ──────────────────────────────
 
@@ -160,9 +161,10 @@ export type UpdateDokumentasiBerandaInput = z.infer<
  */
 export const fotoPathUploadSchema = z
   .string()
-  .regex(
-    /\.(jpg|jpeg|png)$/i,
-    "Foto dokumentasi beranda hanya boleh berformat .jpg atau .png.",
+  .max(255, "Path foto dokumentasi maksimal 255 karakter.")
+  .refine(
+    (val) => isAllowedUploadPhotoPath(val, "dokumentasi", { allowPlaceholder: true }),
+    "Foto dokumentasi beranda hanya boleh berformat .jpg atau .png pada folder resmi.",
   );
 
 // ─── Validasi File Upload Dokumentasi (_Spesifik/Bidan_Layanan.md §4.5, §4.6) ───

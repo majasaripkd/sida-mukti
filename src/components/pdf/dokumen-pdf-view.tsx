@@ -8,6 +8,7 @@ import {
   formatTanggalEkspor,
   STANDAR_MARGIN_PDF,
   sanitizeNik,
+  formatJenisKelaminPdf,
   isTugasKaderDokumen,
   isWargaBelumSkriningDokumen,
   isJadwalPosyanduDokumen,
@@ -338,11 +339,23 @@ export function DokumenPdfView({
                     {row.map((cell, cIdx) => {
                       const colHeader = (dokumen.isi_utama.tipe === "tabel" && dokumen.isi_utama.headers[cIdx]?.trim().toUpperCase()) || "";
                       const isNikCol = colHeader === "NIK";
-                      const displayCell = isNikCol ? sanitizeNik(cell) : cell;
+                      const isJkCol = colHeader === "JENIS KELAMIN" || colHeader === "JK";
+                      const displayCell = isNikCol
+                        ? sanitizeNik(cell)
+                        : isJkCol
+                          ? formatJenisKelaminPdf(cell)
+                          : cell;
                       const align = isTugasKader
                         ? "center"
                         : (dokumen.isi_utama.tipe === "tabel" ? dokumen.isi_utama.alignCols?.[cIdx] || "center" : "center");
                       const isNamaCol = colHeader === "NAMA" || colHeader === "NAMA WARGA";
+                      const isCompactNowrap =
+                        colHeader === "NO" ||
+                        colHeader === "NO." ||
+                        colHeader === "RT/RW" ||
+                        colHeader === "NIK" ||
+                        colHeader === "NO. KK" ||
+                        colHeader === "NO KK";
                       return (
                         <td
                           key={cIdx}
@@ -351,7 +364,7 @@ export function DokumenPdfView({
                             padding: "5px 5px",
                             textAlign: align,
                             verticalAlign: "middle",
-                            whiteSpace: !isNamaCol ? "nowrap" : "normal",
+                            whiteSpace: isCompactNowrap ? "nowrap" : "normal",
                             fontVariantNumeric: !isNamaCol ? "tabular-nums" : "normal",
                             wordBreak: "break-word",
                             overflowWrap: "break-word",

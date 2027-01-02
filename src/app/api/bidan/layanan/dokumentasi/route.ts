@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
+import {
+  detectImageMagicBytes,
+  parseStrictPositiveInt,
+  sanitizeClientErrorMessage,
+} from "@/lib/security";
 import {
   getDokumentasiBerandaList,
   createNewDokumentasi,
@@ -26,6 +31,11 @@ export const runtime = "nodejs";
  * Mengambil seluruh daftar foto dokumentasi beranda secara dinamis (boleh kosong).
  */
 export async function GET() {
+  const authorization = await requireBidanModule();
+  if (authorization instanceof NextResponse) {
+    return authorization;
+  }
+
   try {
     const data = await getDokumentasiBerandaList();
     return NextResponse.json(
@@ -49,20 +59,9 @@ export async function GET() {
  * - Jika `slot_urutan` dikosongkan / mode tambah baru: menambahkan foto baru dengan slot_urutan = MAX + 1.
  */
 export async function POST(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak memperbarui dokumentasi beranda.",
-      },
-      { status: 403 },
-    );
   }
 
   try {
@@ -165,6 +164,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const detectedType = detectImageMagicBytes(buffer);
+    if (!detectedType) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: ERROR_DOKUMENTASI_FORMAT,
+        },
+        { status: 400 },
+      );
+    }
+
     const isCreate = targetSlot === null;
     const saved =
       targetSlot === null
@@ -193,16 +203,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const message =
-      error instanceof Error ? error.message : "Gagal memproses upload foto.";
-    const isSizeError = message.includes(ERROR_DOKUMENTASI_SIZE);
+    const safeError = sanitizeClientErrorMessage(
+      error,
+      "Gagal memproses upload foto.",
+      [ERROR_DOKUMENTASI_SIZE, ERROR_DOKUMENTASI_FORMAT],
+    );
 
     return NextResponse.json(
       {
         success: false,
-        error: isSizeError ? ERROR_DOKUMENTASI_SIZE : message,
+        error: safeError,
       },
-      { status: 400 },
+      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }
@@ -213,20 +225,9 @@ export async function POST(request: NextRequest) {
  * (query string atau JSON body) dan membersihkan file fisiknya secara aman.
  */
 export async function DELETE(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
-  }
-
-  if (authorization.module !== "Bidan") {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "FORBIDDEN",
-        error: "Hanya modul Bidan yang berhak menghapus foto dokumentasi.",
-      },
-      { status: 403 },
-    );
   }
 
   try {
@@ -244,33 +245,28 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    const id = rawId !== null && rawId !== undefined && String(rawId).trim() !== ""
-      ? Number(rawId)
-      : undefined;
+    const id =
+      rawId !== null && rawId !== undefined && String(rawId).trim() !== ""
+        ? parseStrictPositiveInt(String(rawId).trim())
+        : null;
     const slot_urutan =
       rawSlot !== null && rawSlot !== undefined && String(rawSlot).trim() !== ""
-        ? Number(rawSlot)
-        : undefined;
+        ? parseStrictPositiveInt(String(rawSlot).trim(), 32767)
+        : null;
 
-    if (
-      (id === undefined || !Number.isInteger(id) || id <= 0) &&
-      (slot_urutan === undefined || !Number.isInteger(slot_urutan) || slot_urutan <= 0)
-    ) {
+    if (id === null && slot_urutan === null) {
       return NextResponse.json(
         {
           success: false,
           error: "ID atau slot_urutan foto dokumentasi wajib berupa angka positif.",
         },
-        { status: 400 },
+        { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
 
     const deleted = await deleteDokumentasiBeranda({
-      id: id && Number.isInteger(id) && id > 0 ? id : undefined,
-      slot_urutan:
-        slot_urutan && Number.isInteger(slot_urutan) && slot_urutan > 0
-          ? slot_urutan
-          : undefined,
+      id: id ?? undefined,
+      slot_urutan: slot_urutan ?? undefined,
     });
 
     return NextResponse.json(

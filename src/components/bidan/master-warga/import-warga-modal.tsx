@@ -314,7 +314,7 @@ export function ImportWargaModal({
       const res = await fetchClient("/api/bidan/master-warga/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: payloadRows }),
+        body: JSON.stringify({ action: "save", rows: payloadRows }),
         retries: 0,
         timeoutMs: 45_000,
         errorContext: "bidan/import-warga-execute",

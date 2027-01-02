@@ -54,8 +54,21 @@ function getServerSnapshot(): boolean {
   return true;
 }
 
+const MASTER_AUDIO_FETCH_TIMEOUT_MS = 8000;
+
+function createTimeoutAbortController(timeoutMs = MASTER_AUDIO_FETCH_TIMEOUT_MS): {
+  controller: AbortController;
+  clear: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    controller,
+    clear: () => clearTimeout(timer),
+  };
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener(MASTER_AUDIO_EVENT, emitMasterChange);
   window.addEventListener('storage', (e) => {
     if (e.key === MASTER_AUDIO_STORAGE_KEY && e.newValue !== null) {
       const next = e.newValue === 'true';
@@ -149,6 +162,7 @@ export async function ensureMasterAudioEnabledForDesk(): Promise<boolean> {
   const previousState = getMasterAudioSnapshot();
   setMasterAudioLocalState(true, { skipChildReset: true });
 
+  const timeoutGuard = createTimeoutAbortController();
   try {
     const response = await fetch('/api/queue/audio-master-switch', {
       method: 'POST',
@@ -156,6 +170,7 @@ export async function ensureMasterAudioEnabledForDesk(): Promise<boolean> {
         'Content-Type': 'application/json',
       },
       credentials: 'same-origin',
+      signal: timeoutGuard.controller.signal,
       body: JSON.stringify({
         enabled: true,
         isAudioMasterEnabled: true,
@@ -181,6 +196,7 @@ export async function ensureMasterAudioEnabledForDesk(): Promise<boolean> {
     lastMutationTime = Date.now();
     return false;
   } finally {
+    timeoutGuard.clear();
     isMutatingGlobal = false;
   }
 }
@@ -212,6 +228,7 @@ export function useMasterAudio() {
       activeRefreshController.abort();
     }
     const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MASTER_AUDIO_FETCH_TIMEOUT_MS);
     activeRefreshController = controller;
 
     try {
@@ -235,6 +252,7 @@ export function useMasterAudio() {
     } catch {
       // Abaikan kegagalan jaringan atau pembatalan saat fetching latar belakang
     } finally {
+      clearTimeout(timer);
       if (activeRefreshController === controller) {
         activeRefreshController = null;
       }
@@ -260,6 +278,7 @@ export function useMasterAudio() {
     setMasterError(null);
     setIsUpdatingMaster(true);
 
+    const timeoutGuard = createTimeoutAbortController();
     try {
       const response = await fetch('/api/queue/audio-master-switch', {
         method: 'POST',
@@ -267,6 +286,7 @@ export function useMasterAudio() {
           'Content-Type': 'application/json',
         },
         credentials: 'same-origin',
+        signal: timeoutGuard.controller.signal,
         body: JSON.stringify({
           enabled: nextState,
           isAudioMasterEnabled: nextState,
@@ -292,6 +312,7 @@ export function useMasterAudio() {
       setMasterError('Gagal mengubah saklar audio master. Periksa koneksi ke server.');
       lastMutationTime = Date.now();
     } finally {
+      timeoutGuard.clear();
       isMutatingGlobal = false;
       setIsUpdatingMaster(false);
     }

@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, hari_operasional } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
@@ -9,22 +9,14 @@ interface CanonicalAccountInput {
   password: string;
 }
 
-const DEFAULT_INITIAL_CREDENTIALS: Record<string, string> = {
-  INITIAL_BIDAN_EMAIL: "bidan@sehat.id",
-  INITIAL_BIDAN_PASSWORD: "@BidanMjsri17_",
-  INITIAL_MEJA_PENDAFTARAN_EMAIL: "pendaftaran@sehat.id",
-  INITIAL_MEJA_PENDAFTARAN_PASSWORD: "_17KaderPendaftaran@",
-  INITIAL_MEJA_KLUSTER_2_EMAIL: "kia@sehat.id",
-  INITIAL_MEJA_KLUSTER_2_PASSWORD: "_17KaderK2KIA@",
-  INITIAL_MEJA_KLUSTER_3_EMAIL: "dewasalansia@sehat.id",
-  INITIAL_MEJA_KLUSTER_3_PASSWORD: "_17KaderK3DewasaLansia@",
-};
-
 function getRequiredEnvironmentVariable(name: string): string {
-  const value = process.env[name] || DEFAULT_INITIAL_CREDENTIALS[name];
+  const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
+    throw new Error(
+      `Variabel environment wajib belum disetel untuk seed: ${name}. ` +
+        "Setel kredensial kuat melalui file .env / environment sebelum menjalankan seed.",
+    );
   }
 
   return value;
@@ -319,32 +311,60 @@ async function main(): Promise<void> {
   // section Jadwal Posyandu dan Sticky Action Bar dapat diverifikasi end-to-end.
   const existingJadwalCount = await prisma.jadwal_posyandu.count();
   if (existingJadwalCount === 0) {
-    const today = new Date();
-    const d1 = new Date(today);
-    const d2 = new Date(today);
-    d2.setDate(today.getDate() + 3);
-    const d3 = new Date(today);
-    d3.setDate(today.getDate() + 7);
+    const getJakartaDateAndDay = (offsetDays: number) => {
+      const target = new Date();
+      target.setUTCHours(12, 0, 0, 0);
+      target.setUTCDate(target.getUTCDate() + offsetDays);
+      const ymd = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(target);
+      const weekdayId = new Intl.DateTimeFormat("id-ID", {
+        timeZone: "Asia/Jakarta",
+        weekday: "long",
+      })
+        .format(target)
+        .toUpperCase();
+      const HARI_MAP: Record<string, hari_operasional> = {
+        SENIN: hari_operasional.SENIN,
+        SELASA: hari_operasional.SELASA,
+        RABU: hari_operasional.RABU,
+        KAMIS: hari_operasional.KAMIS,
+        JUMAT: hari_operasional.JUMAT,
+        SABTU: hari_operasional.SABTU,
+        MINGGU: hari_operasional.MINGGU,
+      };
+      return {
+        tanggal: new Date(`${ymd}T00:00:00.000Z`),
+        hari: HARI_MAP[weekdayId] ?? hari_operasional.RABU,
+      };
+    };
+
+    const j1 = getJakartaDateAndDay(0);
+    const j2 = getJakartaDateAndDay(3);
+    const j3 = getJakartaDateAndDay(7);
 
     await prisma.jadwal_posyandu.createMany({
       data: [
         {
-          hari: "RABU",
-          tanggal: d1,
+          hari: j1.hari,
+          tanggal: j1.tanggal,
           jam_buka: new Date("1970-01-01T08:00:00Z"),
           jam_tutup: new Date("1970-01-01T12:00:00Z"),
           rw: "01",
         },
         {
-          hari: "SABTU",
-          tanggal: d2,
+          hari: j2.hari,
+          tanggal: j2.tanggal,
           jam_buka: new Date("1970-01-01T08:30:00Z"),
           jam_tutup: new Date("1970-01-01T11:30:00Z"),
           rw: "02",
         },
         {
-          hari: "RABU",
-          tanggal: d3,
+          hari: j3.hari,
+          tanggal: j3.tanggal,
           jam_buka: new Date("1970-01-01T08:00:00Z"),
           jam_tutup: new Date("1970-01-01T11:00:00Z"),
           rw: "03",

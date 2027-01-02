@@ -81,7 +81,15 @@ export async function GET(
   }
 
   try {
-    const data = await getRiwayatKunjunganPerForm(wargaId, kategoriForm);
+    const originCluster =
+      activeModule === "Meja Kluster 2"
+        ? "KLUSTER_2"
+        : activeModule === "Meja Kluster 3"
+          ? "KLUSTER_3"
+          : undefined;
+    const data = await getRiwayatKunjunganPerForm(wargaId, kategoriForm, {
+      originCluster,
+    });
     return NextResponse.json(data, {
       headers: { "Cache-Control": "no-store, max-age=0" },
     });
@@ -89,7 +97,7 @@ export async function GET(
     console.error("Error fetching form visit history:", error);
     return NextResponse.json(
       { message: "Gagal memuat riwayat kunjungan form." },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }

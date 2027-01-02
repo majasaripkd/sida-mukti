@@ -220,7 +220,7 @@ export function buildPosyanduJsonLd(siteUrl: string) {
             "@type": "MedicalTherapy",
             name: "Kluster 3 Dewasa dan Lansia",
             description:
-              "Skrining kesehatan usia produktif (15-59 tahun) dan pemantauan kesehatan lanjut usia (60+ tahun).",
+              "Skrining kesehatan usia produktif (18–59 tahun) dan pemantauan kesehatan lanjut usia (60+ tahun).",
           },
         ],
       },

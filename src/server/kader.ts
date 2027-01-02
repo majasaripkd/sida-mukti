@@ -224,9 +224,12 @@ export async function listKader(
     status_keaktifan_kader: statusKeaktifan,
     nama_kader,
     query,
-    limit = 100,
-    offset = 0,
+    limit: rawLimit = 100,
+    offset: rawOffset = 0,
   } = filter;
+
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 100;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
 
   // Filter status keaktifan: jika "Semua" atau undefined, tampilkan semua
   let statusWhere: status_keaktifan_kader | undefined = undefined;
@@ -266,58 +269,74 @@ export async function updateKader(
 ): Promise<KaderWithDerived> {
   const validated = updateKaderSchema.parse(payload);
 
-  // Jika NIK diperbarui, cek keunikan dengan mengecualikan record sendiri
-  if (validated.nik) {
-    const uniqueness = await checkNikKaderUniqueness(validated.nik, id);
-    if (!uniqueness.isUnique) {
-      throw new Error(uniqueness.message || "NIK sudah terdaftar.");
-    }
-  }
+  const { row, oldFotoProfil } = await prisma.$transaction(
+    async (tx) => {
+      const existingKader = await tx.kader.findUnique({
+        where: { id },
+        select: { id: true, foto_profil: true, rt_rw: true },
+      });
 
-  // Ambil record foto_profil lama & rt_rw lama untuk validasi dan auto-delete
-  const existingKader = await prisma.kader.findUnique({
-    where: { id },
-    select: { foto_profil: true, rt_rw: true },
-  });
+      if (!existingKader) {
+        throw new Error("Data kader tidak ditemukan.");
+      }
 
-  if (validated.rt_rw !== undefined) {
-    await assertRtRwSelectable(validated.rt_rw, {
-      allowExisting: existingKader?.rt_rw ?? null,
-    });
-  }
+      if (validated.nik) {
+        const conflicting = await tx.kader.findFirst({
+          where: {
+            nik: validated.nik,
+            id: { not: id },
+          },
+          select: { id: true },
+        });
+        if (conflicting) {
+          throw new Error("NIK sudah terdaftar.");
+        }
+      }
 
-  const row = await prisma.kader.update({
-    where: { id },
-    data: {
-      ...(validated.nik !== undefined ? { nik: validated.nik ?? null } : {}),
-      ...(validated.nama_kader !== undefined ? { nama_kader: validated.nama_kader } : {}),
-      ...(validated.tanggal_lahir !== undefined
-        ? {
-            tanggal_lahir: validated.tanggal_lahir
-              ? new Date(validated.tanggal_lahir)
-              : null,
-          }
-        : {}),
-      ...(validated.rt_rw !== undefined ? { rt_rw: validated.rt_rw } : {}),
-      ...(validated.no_hp !== undefined ? { no_hp: validated.no_hp } : {}),
-      ...(validated.jabatan !== undefined ? { jabatan: validated.jabatan } : {}),
-      ...(validated.kategori_kader !== undefined
-        ? { kategori_kader: validated.kategori_kader }
-        : {}),
-      ...(validated.foto_profil !== undefined ? { foto_profil: validated.foto_profil } : {}),
-      ...(validated.status_keaktifan_kader !== undefined
-        ? { status_keaktifan_kader: toPrismaStatus(validated.status_keaktifan_kader) }
-        : {}),
+      if (validated.rt_rw !== undefined) {
+        await assertRtRwSelectable(validated.rt_rw, {
+          allowExisting: existingKader.rt_rw,
+          db: tx,
+        });
+      }
+
+      const updated = await tx.kader.update({
+        where: { id },
+        data: {
+          ...(validated.nik !== undefined ? { nik: validated.nik ?? null } : {}),
+          ...(validated.nama_kader !== undefined ? { nama_kader: validated.nama_kader } : {}),
+          ...(validated.tanggal_lahir !== undefined
+            ? {
+                tanggal_lahir: validated.tanggal_lahir
+                  ? new Date(validated.tanggal_lahir)
+                  : null,
+              }
+            : {}),
+          ...(validated.rt_rw !== undefined ? { rt_rw: validated.rt_rw } : {}),
+          ...(validated.no_hp !== undefined ? { no_hp: validated.no_hp } : {}),
+          ...(validated.jabatan !== undefined ? { jabatan: validated.jabatan } : {}),
+          ...(validated.kategori_kader !== undefined
+            ? { kategori_kader: validated.kategori_kader }
+            : {}),
+          ...(validated.foto_profil !== undefined ? { foto_profil: validated.foto_profil } : {}),
+          ...(validated.status_keaktifan_kader !== undefined
+            ? { status_keaktifan_kader: toPrismaStatus(validated.status_keaktifan_kader) }
+            : {}),
+        },
+      });
+
+      return { row: updated, oldFotoProfil: existingKader.foto_profil };
     },
-  });
+    { maxWait: 15000, timeout: 30000 },
+  );
 
   // Auto-Delete: jika foto_profil diubah dan berkas lama berbeda dari foto baru, hapus berkas fisik lama
   if (
     validated.foto_profil !== undefined &&
-    existingKader?.foto_profil &&
-    existingKader.foto_profil !== validated.foto_profil
+    oldFotoProfil &&
+    oldFotoProfil !== validated.foto_profil
   ) {
-    await deleteUploadedFile(existingKader.foto_profil);
+    await deleteUploadedFile(oldFotoProfil);
   }
 
   return withDerivedKader(row);
@@ -371,17 +390,15 @@ export async function softDeleteKader(id: number): Promise<KaderWithDerived> {
  * Riwayat penugasan terkait akan di-set null (onDelete: SetNull) dengan snapshot nama tetap terjaga.
  */
 export async function deleteKader(id: number): Promise<KaderWithDerived> {
-  const existing = await prisma.kader.findUniqueOrThrow({
-    where: { id },
-  });
-
-  if (existing.foto_profil) {
-    await deleteUploadedFile(existing.foto_profil);
-  }
-
   const row = await prisma.kader.delete({
     where: { id },
   });
+
+  if (row.foto_profil) {
+    await deleteUploadedFile(row.foto_profil).catch((err) => {
+      console.warn("[deleteKader] Gagal menghapus file foto lama:", err);
+    });
+  }
 
   return withDerivedKader(row);
 }

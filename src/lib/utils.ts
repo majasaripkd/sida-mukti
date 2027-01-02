@@ -40,28 +40,41 @@ export function isRecordBulanLalu(tanggalKunjungan: string | Date | null | undef
   let visitYear: number;
   let visitMonth: number;
 
+  const jakartaYm = (date: Date): { year: number; month: number } => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+    }).formatToParts(date);
+    return {
+      year: parseInt(parts.find((p) => p.type === "year")?.value ?? "0", 10),
+      month: parseInt(parts.find((p) => p.type === "month")?.value ?? "1", 10) - 1,
+    };
+  };
+
   if (typeof tanggalKunjungan === "string") {
     const parts = tanggalKunjungan.split("-");
     const partYear = parts[0];
     const partMonth = parts[1];
-    if (partYear && partMonth) {
+    if (partYear && partMonth && /^\d{4}$/.test(partYear) && /^\d{2}/.test(partMonth)) {
       visitYear = parseInt(partYear, 10);
-      visitMonth = parseInt(partMonth, 10) - 1; // 0-indexed
+      visitMonth = parseInt(partMonth.slice(0, 2), 10) - 1; // 0-indexed
     } else {
       const d = new Date(tanggalKunjungan);
-      visitYear = d.getFullYear();
-      visitMonth = d.getMonth();
+      if (Number.isNaN(d.getTime())) return false;
+      const ym = jakartaYm(d);
+      visitYear = ym.year;
+      visitMonth = ym.month;
     }
   } else {
-    visitYear = tanggalKunjungan.getFullYear();
-    visitMonth = tanggalKunjungan.getMonth();
+    if (Number.isNaN(tanggalKunjungan.getTime())) return false;
+    const ym = jakartaYm(tanggalKunjungan);
+    visitYear = ym.year;
+    visitMonth = ym.month;
   }
 
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth();
-
-  return visitYear < currentYear || (visitYear === currentYear && visitMonth < currentMonth);
+  const nowYm = jakartaYm(new Date());
+  return visitYear < nowYm.year || (visitYear === nowYm.year && visitMonth < nowYm.month);
 }
 
 /**

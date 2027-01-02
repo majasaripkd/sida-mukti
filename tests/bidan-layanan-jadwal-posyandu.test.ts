@@ -1,11 +1,11 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const origLoad = (Module as any)._load;
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(Module as any)._load = function (request: string, ...args: any[]) {
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";

@@ -1,9 +1,9 @@
 // Mock server-only before loading modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import assert from "node:assert/strict";
@@ -109,7 +109,7 @@ async function runTests() {
   console.log("Test 5: §7.1 — Ketersediaan Web Share API (navigator.share)");
 
   const origNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  function setMockNavigator(val: any) {
+  function setMockNavigator(val: unknown) {
     Object.defineProperty(globalThis, "navigator", {
       value: val,
       configurable: true,
@@ -131,7 +131,7 @@ async function runTests() {
 
     setMockNavigator({
       share: async () => { },
-      canShare: (data: any) => Boolean(data?.files?.length),
+      canShare: (data: { files?: File[] }) => Boolean(data?.files?.length),
     });
     assert.equal(canUseWebShareApi(), true, "canUseWebShareApi bernilai true jika navigator.share tersedia");
     assert.equal(
@@ -152,12 +152,12 @@ async function runTests() {
   // ─── Test 6: §7.1 Eksekusi bagikanDokumenPdfWhatsApp (Web Share API) ───────
   console.log("Test 6: §7.1 — Eksekusi bagikanDokumenPdfWhatsApp via Web Share API");
 
-  let shareCalledWith: any = null;
+  const shareCalledRef = { current: null as { title?: string; files?: File[] } | null };
   let nativeShareTriggered = false;
 
   const mockNavigator = {
-    share: async (data: any) => {
-      shareCalledWith = data;
+    share: async (data: { title?: string; files?: File[] }) => {
+      shareCalledRef.current = data;
     },
     canShare: () => true,
     userAgent: uaAndroid,
@@ -181,12 +181,13 @@ async function runTests() {
     assert.equal(nativeShareTriggered, true, "Callback onNativeShareTriggered terpanggil saat share sheet dipicu");
 
     // Verifikasi objek share yang diteruskan ke navigator.share
+    const shareCalledWith = shareCalledRef.current;
     assert.ok(shareCalledWith, "navigator.share dipanggil");
     assert.equal(shareCalledWith.title, "Jadwal Posyandu RW 01");
     assert.ok(Array.isArray(shareCalledWith.files), "Files dilampirkan sebagai array");
     assert.equal(shareCalledWith.files.length, 1, "Tepat 1 file PDF dilampirkan");
-    assert.equal(shareCalledWith.files[0].name, "Posyandu_Sida_Mukti_RW_01.pdf", "Nama file lampiran canonical");
-    assert.equal(shareCalledWith.files[0].type, "application/pdf", "MIME type lampiran application/pdf");
+    assert.equal(shareCalledWith.files[0]!.name, "Posyandu_Sida_Mukti_RW_01.pdf", "Nama file lampiran canonical");
+    assert.equal(shareCalledWith.files[0]!.type, "application/pdf", "MIME type lampiran application/pdf");
 
     console.log("  ✓ Test 6 passed: Dokumen PDF berhasil dilampirkan langsung ke Web Share API (§7.1)");
   } finally {
@@ -220,7 +221,7 @@ async function runTests() {
   let objectUrlCreated = false;
   let objectUrlRevoked = false;
 
-  const mockAnchor: any = {
+  const mockAnchor: { style: Record<string, string>; _href?: string; _download?: string; click: () => void; href?: string; download?: string } = {
     style: {},
     click: () => {
       clickedDownloadLink = true;
@@ -229,41 +230,51 @@ async function runTests() {
       this._href = val;
     },
     get href() {
-      return this._href;
+      return this._href ?? "";
     },
     set download(val: string) {
       downloadedFilename = val;
       this._download = val;
     },
     get download() {
-      return this._download;
+      return this._download ?? "";
     },
   };
 
-  const savedWindow = (globalThis as any).window;
-  const savedDocument = (globalThis as any).document;
-  const savedUrl = (globalThis as any).URL;
+  const g = globalThis as unknown as {
+    window?: Record<string, unknown>;
+    document?: {
+      createElement: (tag: string) => unknown;
+      body: { appendChild: (el: unknown) => unknown; removeChild: (el: unknown) => unknown };
+    };
+    URL?: typeof URL;
+  };
+  const savedWindow = g.window;
+  const savedDocument = g.document;
+  const savedUrl = g.URL;
 
-  (globalThis as any).window = {};
-  (globalThis as any).document = {
+  g.window = {};
+  g.document = {
     createElement: (tag: string) => {
       if (tag === "a") return mockAnchor;
       return {};
     },
     body: {
-      appendChild: (el: any) => el,
-      removeChild: (el: any) => el,
+      appendChild: (el: unknown) => el,
+      removeChild: (el: unknown) => el,
     },
   };
-  (globalThis as any).URL = {
-    createObjectURL: (blob: any) => {
+  g.URL = {
+    createObjectURL: (blob: unknown) => {
+      void blob;
       objectUrlCreated = true;
       return "blob:mock-pdf-url";
     },
     revokeObjectURL: (url: string) => {
+      void url;
       objectUrlRevoked = true;
     },
-  };
+  } as typeof URL;
 
   try {
     const hasilUnduh = unduhDokumenPdfLokal({
@@ -280,9 +291,9 @@ async function runTests() {
 
     console.log("  ✓ Test 8 passed: File PDF berhasil diunduh secara lokal untuk Bidan (§7.2)");
   } finally {
-    (globalThis as any).window = savedWindow;
-    (globalThis as any).document = savedDocument;
-    (globalThis as any).URL = savedUrl;
+    g.window = savedWindow;
+    g.document = savedDocument;
+    g.URL = savedUrl;
   }
 
   // ─── Test 9: §10 Kepatuhan Canonical Filename pada Alur Download & Distribusi

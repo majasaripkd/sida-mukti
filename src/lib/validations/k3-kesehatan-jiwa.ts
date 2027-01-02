@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getTodayJakartaDateString } from "@/lib/validations/bidan";
 
 /**
  * Zod Schemas — Form Skrining K3: Kesehatan Jiwa
@@ -72,11 +73,8 @@ export const section1KesehatanJiwaSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal harus YYYY-MM-DD.")
     .refine(
       (date) => {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const inputDate = new Date(date);
-        inputDate.setHours(0, 0, 0, 0);
-        return inputDate.getTime() <= today.getTime();
+        const todayYmd = getTodayJakartaDateString();
+        return date <= todayYmd;
       },
       { message: "Tanggal tidak boleh di masa depan." }
     ),
@@ -114,13 +112,13 @@ export const section3KesehatanJiwaSchema = z
     edukasi: z.enum(["Ya", "Tidak"], {
       required_error: "Pilihan edukasi wajib diisi",
     }),
-    edukasi_diberikan: z.string().optional(),
-    alasan_edukasi_tidak_diberikan: z.string().optional(),
+    edukasi_diberikan: z.string().max(1000, "Edukasi maksimal 1000 karakter.").optional(),
+    alasan_edukasi_tidak_diberikan: z.string().max(1000, "Alasan maksimal 1000 karakter.").optional(),
     rujuk: z.enum(["Ya", "Tidak"], {
       required_error: "Pilihan rujuk wajib diisi",
     }),
-    rujukan_diberikan: z.string().optional(),
-    alasan_rujukan_tidak_diberikan: z.string().optional(),
+    rujukan_diberikan: z.string().max(1000, "Rujukan maksimal 1000 karakter.").optional(),
+    alasan_rujukan_tidak_diberikan: z.string().max(1000, "Alasan maksimal 1000 karakter.").optional(),
   })
   .superRefine((data, ctx) => {
     if (data.edukasi === "Ya" && !data.edukasi_diberikan?.trim()) {

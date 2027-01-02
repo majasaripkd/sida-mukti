@@ -5,8 +5,8 @@ import path from "node:path";
 
 let mockedAuthModule: string | null = "Meja Pendaftaran";
 
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, parent: unknown, ...args: unknown[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as any)._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
 
   if (
@@ -29,7 +29,7 @@ const origLoad = (Module as any)._load;
     };
   }
 
-  return origLoad.call(this, request, parent, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import "./safety-sensor";
@@ -456,7 +456,7 @@ test("Penggabungan Antrean Hari Ini + Arsip Pendaftaran Menjadi Data Pendaftaran
       writable: true,
     });
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    (globalThis as any).React = React;
+    (globalThis as unknown as { React: typeof React }).React = React;
 
     const requestedUrls: string[] = [];
     const yesterday = yesterdayDateOnly.toISOString().split("T")[0]!;

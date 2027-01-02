@@ -14,9 +14,30 @@ process.env.TZ = "Asia/Jakarta";
  * - Seluruh endpoint /api/... menggunakan NetworkOnly agar tidak pernah terkena
  *   batas timeout Workbox NetworkFirst (10 detik -> error 'no-response' / 'Failed to fetch')
  *   dan tidak menyajikan data antrean atau mutasi basi dari cache saat offline.
+ * - Rute terproteksi (/bidan, /meja-*, /login, /public-display) dan permintaan RSC (?_rsc=)
+ *   juga dipaksa NetworkOnly agar data medis/sesi tidak pernah tersimpan di Cache Storage.
+ * - Rule bawaan `apis`, `next-data`, `next-image`, `static-data-assets`, dan `cross-origin`
+ *   dikecualikan demi keamanan perangkat bersama.
  * - Caching aset statis (font, gambar, JS/CSS) serta file audio panggilan (/audio/...)
  *   tetap dipertahankan sesuai konfigurasi standar next-pwa.
  */
+const EXCLUDED_WORKBOX_CACHE_NAMES = new Set([
+  "apis",
+  "next-data",
+  "next-image",
+  "static-data-assets",
+  "cross-origin",
+]);
+
+const PROTECTED_PATH_PREFIXES = [
+  "/bidan",
+  "/meja-pendaftaran",
+  "/meja-kluster-2",
+  "/meja-kluster-3",
+  "/login",
+  "/public-display",
+];
+
 const runtimeCaching = [
   {
     urlPattern: ({ url }) =>
@@ -24,9 +45,46 @@ const runtimeCaching = [
     handler: "NetworkOnly",
     method: "GET",
   },
-  ...defaultRuntimeCaching.filter(
-    (entry) => entry?.options?.cacheName !== "apis",
-  ),
+  {
+    urlPattern: ({ url }) => {
+      if (self.origin !== url.origin) return false;
+      if (url.searchParams.has("_rsc")) return true;
+      return PROTECTED_PATH_PREFIXES.some(
+        (prefix) =>
+          url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
+      );
+    },
+    handler: "NetworkOnly",
+    method: "GET",
+  },
+  ...defaultRuntimeCaching
+    .filter(
+      (entry) =>
+        entry?.options?.cacheName !== "apis" &&
+        !EXCLUDED_WORKBOX_CACHE_NAMES.has(entry?.options?.cacheName),
+    )
+    .map((entry) => {
+      if (entry?.options?.cacheName === "others") {
+        return {
+          ...entry,
+          urlPattern: ({ url }) => {
+            if (self.origin !== url.origin) return false;
+            if (url.pathname.startsWith("/api/")) return false;
+            if (url.searchParams.has("_rsc")) return false;
+            if (
+              PROTECTED_PATH_PREFIXES.some(
+                (prefix) =>
+                  url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
+              )
+            ) {
+              return false;
+            }
+            return true;
+          },
+        };
+      }
+      return entry;
+    }),
 ];
 
 const noindexRoutes = [
@@ -40,6 +98,9 @@ const noindexRoutes = [
 
 const nextConfig = {
   turbopack: {},
+  images: {
+    unoptimized: true,
+  },
   env: {
     TZ: "Asia/Jakarta",
   },

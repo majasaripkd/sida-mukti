@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getJumlahSasaranIndividu } from "@/server/data";
 import { getAturanStatusUsiaAktif } from "@/server/status-usia";
-import { requireAuthenticatedModule } from "@/app/api/_authorization";
+import { requireBidanModule } from "@/app/api/_authorization";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -12,7 +12,7 @@ export const runtime = "nodejs";
  * Menyediakan sinkronisasi real-time jumlah 10 Sasaran Individu untuk Card View.
  */
 export async function GET(request: NextRequest) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireBidanModule();
   if (authorization instanceof NextResponse) {
     return authorization;
   }

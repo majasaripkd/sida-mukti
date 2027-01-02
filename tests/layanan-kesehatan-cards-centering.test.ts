@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-(globalThis as any).React = React;
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { ServiceCards } from "../src/components/landing/service-cards";
 import type { layanan_kesehatan } from "@prisma/client";

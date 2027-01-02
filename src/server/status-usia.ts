@@ -977,9 +977,10 @@ export async function simpanAturanStatusUsia(
         };
       }
 
-      // Wajib konfirmasi ganda pada server bila perubahan menyentuh batas lintas-form
+      // Wajib konfirmasi ganda pada server (default fail-closed: true) bila perubahan menyentuh batas lintas-form
+      const requireConfirmation = options.requireCrossFormConfirmation ?? true;
       if (
-        options.requireCrossFormConfirmation &&
+        requireConfirmation &&
         distribusi.dampak_lintas_form.ada_perubahan_lintas_form &&
         options.konfirmasiLintasForm !== true
       ) {

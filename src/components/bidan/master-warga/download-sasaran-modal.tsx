@@ -1093,6 +1093,7 @@ export function DownloadSasaranModal({
         const tgl =
           w.tanggal_lahir
             ? new Date(w.tanggal_lahir).toLocaleDateString("id-ID", {
+              timeZone: "Asia/Jakarta",
               day: "2-digit",
               month: "2-digit",
               year: "numeric",

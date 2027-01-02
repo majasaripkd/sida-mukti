@@ -14,6 +14,7 @@
 import { z } from "zod";
 import { TIMEZONE_CANONICAL } from "@/lib/usia";
 import { sandiBaruSchema } from "@/lib/validations/account";
+import { isAllowedUploadPhotoPath } from "@/lib/security";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -114,12 +115,7 @@ export const fotoProfilBidanSchema = z
   .refine(
     (val) => {
       if (!val) return true;
-      const lower = val.toLowerCase();
-      return (
-        lower.endsWith(".jpg") ||
-        lower.endsWith(".jpeg") ||
-        lower.endsWith(".png")
-      );
+      return isAllowedUploadPhotoPath(val, "bidan");
     },
     { message: ERROR_FOTO_BIDAN_FORMAT }
   )
@@ -180,6 +176,8 @@ export const createBidanSchema = z.object({
     .max(15, "Nomor HP maksimal 15 karakter."),
   email: z
     .string()
+    .trim()
+    .toLowerCase()
     .email("Format email tidak valid.")
     .max(150, "Email maksimal 150 karakter."),
   foto_profil: fotoProfilBidanSchema,
@@ -198,7 +196,7 @@ export const updateBidanSchema = z.object({
   alamat: z.string().min(1, "Alamat wajib diisi.").max(255, "Alamat maksimal 255 karakter.").optional(),
   rt_rw: rtRwBidanSchema.optional(),
   no_hp: z.string().min(1, "Nomor HP wajib diisi.").max(15, "Nomor HP maksimal 15 karakter.").optional(),
-  email: z.string().email("Format email tidak valid.").max(150, "Email maksimal 150 karakter.").optional(),
+  email: z.string().trim().toLowerCase().email("Format email tidak valid.").max(150, "Email maksimal 150 karakter.").optional(),
   foto_profil: fotoProfilBidanSchema,
 });
 
@@ -234,6 +232,7 @@ export const gantiBidanSchema = z
     email: z
       .string()
       .trim()
+      .toLowerCase()
       .email("Format email tidak valid.")
       .max(150, "Email maksimal 150 karakter."),
     foto_profil: fotoProfilBidanSchema,
@@ -250,10 +249,11 @@ export const gantiBidanSchema = z
       .min(
         1,
         "Kata sandi akun saat ini wajib diisi untuk verifikasi serah terima jabatan.",
-      ),
+      )
+      .max(200, "Kata sandi maksimal 200 karakter."),
     ganti_password_baru: z.boolean().optional().default(false),
-    password_baru: z.string().optional(),
-    konfirmasi_password_baru: z.string().optional(),
+    password_baru: z.string().max(200, "Kata sandi baru maksimal 200 karakter.").optional(),
+    konfirmasi_password_baru: z.string().max(200, "Konfirmasi kata sandi baru maksimal 200 karakter.").optional(),
     cabut_push_lama: z.boolean().optional().default(true),
   })
   .superRefine((data, ctx) => {

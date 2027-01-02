@@ -1,9 +1,9 @@
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import test from "node:test";
@@ -47,7 +47,7 @@ test("Bidan Dashboard — Ekspor PDF & Real-Time Update Test Suite", async (t) =
 
   // Mocking helper untuk navigator di lingkungan Node.js
   const origNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  function setMockNavigator(val: any) {
+  function setMockNavigator(val: unknown) {
     Object.defineProperty(globalThis, "navigator", {
       value: val,
       configurable: true,
@@ -147,13 +147,13 @@ test("Bidan Dashboard — Ekspor PDF & Real-Time Update Test Suite", async (t) =
 
     // 3.1 Fallback ketika Web Share API tidak didukung (§8.1 & §9.3)
     setMockNavigator({ share: undefined });
-    let downloadedFile: any = null;
+    const downloadedFileRef = { current: null as { filename: string; data?: unknown } | null };
     try {
       const resNoShare = await distribusikanDokumenPdfWhatsAppWithFallback({
         filename: validFilename,
         data: "<html>Test PDF</html>",
         customDownloader: (params) => {
-          downloadedFile = params;
+          downloadedFileRef.current = params;
           return { success: true, filename: params.filename, blobSize: 100 };
         }
       });
@@ -162,7 +162,7 @@ test("Bidan Dashboard — Ekspor PDF & Real-Time Update Test Suite", async (t) =
       assert.equal(resNoShare.status, "fallback_unduh_berhasil");
       assert.equal(resNoShare.sukses, true);
       assert.ok(resNoShare.instruksiManual);
-      assert.equal(downloadedFile?.filename, validFilename);
+      assert.equal(downloadedFileRef.current?.filename, validFilename);
     } finally {
       restoreNavigator();
     }

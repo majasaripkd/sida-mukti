@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import {
   generateHtmlDokumenPdf,
   generatePdfBinary,
+  isMobileOrTabletDevice,
   unduhDokumenPdfLokal,
   type UkuranKertasPdf,
   type DokumenPdfPosyandu,
@@ -441,8 +442,12 @@ export function JadwalPosyanduTab({
     }
 
     // Fallback jika Web Share API tidak didukung pada browser:
-    // Buka aplikasi WhatsApp di perangkat tanpa menyertakan teks pesan
-    window.location.href = "whatsapp://send";
+    // Buka aplikasi WhatsApp di mobile/tablet atau WhatsApp Web di desktop.
+    if (isMobileOrTabletDevice()) {
+      window.location.href = "whatsapp://send";
+    } else if (typeof window.open === "function") {
+      window.open("https://web.whatsapp.com", "_blank", "noopener,noreferrer");
+    }
   };
 
   const isExportDisabled = jadwalList.length === 0 || isLoading;

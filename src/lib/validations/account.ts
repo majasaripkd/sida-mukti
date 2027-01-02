@@ -76,9 +76,15 @@ export const sandiBaruSchema = z
 export const ubahSandiSchema = z
   .object({
     akunId: z.number().int().positive("ID akun tidak valid."),
-    sandiLama: z.string().min(1, "Sandi lama wajib diisi."),
+    sandiLama: z
+      .string()
+      .min(1, "Sandi lama wajib diisi.")
+      .max(200, "Sandi lama maksimal 200 karakter."),
     sandiBaru: sandiBaruSchema,
-    konfirmasiSandiBaru: z.string().min(1, "Konfirmasi sandi baru wajib diisi."),
+    konfirmasiSandiBaru: z
+      .string()
+      .min(1, "Konfirmasi sandi baru wajib diisi.")
+      .max(PASSWORD_MAX_LENGTH, `Konfirmasi sandi baru maksimal ${PASSWORD_MAX_LENGTH} karakter.`),
   })
   .refine((data) => data.sandiBaru === data.konfirmasiSandiBaru, {
     message: "Konfirmasi sandi baru harus sama persis dengan sandi baru.",

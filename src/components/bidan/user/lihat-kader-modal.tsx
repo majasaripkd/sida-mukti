@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { UserRound } from "lucide-react";
 import type { KaderWithDerived } from "@/server/kader";
+import { isSafeAvatarSrc } from "@/lib/security";
 
 interface LihatKaderModalProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ export function LihatKaderModal({
 
   const tglLahirFormatted = kader.tanggal_lahir
     ? new Date(kader.tanggal_lahir).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "long",
         year: "numeric",
@@ -30,6 +32,7 @@ export function LihatKaderModal({
 
   const createdAtFormatted = kader.created_at
     ? new Date(kader.created_at).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "long",
         year: "numeric",
@@ -40,6 +43,7 @@ export function LihatKaderModal({
 
   const updatedAtFormatted = kader.updated_at
     ? new Date(kader.updated_at).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "long",
         year: "numeric",
@@ -111,9 +115,10 @@ export function LihatKaderModal({
         {/* Header Profil Card dalam Modal */}
         <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-gray-50 border border-gray-100">
           <div className="h-14 w-14 rounded-full bg-white border border-gray-200 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
-            {kader.foto_profil ? (
+            {isSafeAvatarSrc(kader.foto_profil) ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
               <img
-                src={kader.foto_profil}
+                src={kader.foto_profil.trim()}
                 alt={kader.nama_kader}
                 className="h-full w-full object-cover"
               />

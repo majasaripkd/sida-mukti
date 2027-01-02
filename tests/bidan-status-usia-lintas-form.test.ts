@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Mock server-only before loading server modules
 import Module from "node:module";
-const origLoad = (Module as any)._load;
-(Module as any)._load = function (request: string, ...args: any[]) {
+const origLoad = (Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load;
+(Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown })._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "server-only") return {};
-  return origLoad.call(this, request, ...args);
+  return origLoad.call(this, request, parent, isMain);
 };
 
 import "./safety-sensor";
@@ -376,9 +376,9 @@ test("Bidan Status Usia Tahap 2 — Lintas-Form, Kelayakan & Status Medis (sida_
 
     const createdWargaIds: number[] = [];
     let createdRiwayatIds: number[] = [];
-    let createdLogIds: number[] = [];
+    let createdLogIds: bigint[] = [];
     let createdRpId: number | null = null;
-    let createdAntreanId: number | null = null;
+    let createdAntreanId: string | null = null;
     const beforeMaxRiwayat = await prisma.riwayat_aturan_status_usia.findFirst({
       orderBy: { id: "desc" },
       select: { id: true },

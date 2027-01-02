@@ -6,38 +6,53 @@ import {
   setGlobalAudioMasterState,
   setGlobalTvAudioState,
 } from "@/server/queue";
-import { requireAuthenticatedModule } from "../../_authorization";
+import { requireAllowedModules } from "../../_authorization";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const runtime = "nodejs";
 
+const AUDIO_ALLOWED_MODULES = [
+  "Bidan",
+  "Meja Pendaftaran",
+  "Meja Kluster 2",
+  "Meja Kluster 3",
+] as const;
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+
 export async function GET() {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireAllowedModules(AUDIO_ALLOWED_MODULES);
 
   if (authorization instanceof NextResponse) {
     return authorization;
   }
 
-  const [enabled, isTvAudioEnabled] = await Promise.all([
-    getGlobalAudioMasterState(),
-    getGlobalTvAudioState(),
-  ]);
+  try {
+    const [enabled, isTvAudioEnabled] = await Promise.all([
+      getGlobalAudioMasterState(),
+      getGlobalTvAudioState(),
+    ]);
 
-  return NextResponse.json(
-    {
-      enabled,
-      isAudioMasterEnabled: enabled,
-      isTvAudioEnabled,
-    },
-    {
-      headers: { "Cache-Control": "no-store, max-age=0" },
-    },
-  );
+    return NextResponse.json(
+      {
+        enabled,
+        isAudioMasterEnabled: enabled,
+        isTvAudioEnabled,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
+  } catch (error) {
+    console.error("[GET /api/queue/audio-master-switch] Error:", error);
+    return NextResponse.json(
+      { error: "Terjadi gangguan sementara saat memuat status audio." },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
 }
 
 export async function POST(request: Request) {
-  const authorization = await requireAuthenticatedModule();
+  const authorization = await requireAllowedModules(AUDIO_ALLOWED_MODULES);
 
   if (authorization instanceof NextResponse) {
     return authorization;
@@ -118,29 +133,35 @@ export async function POST(request: Request) {
     );
   }
 
-  if (masterCandidate !== null) {
-    await setGlobalAudioMasterState(masterCandidate);
+  try {
+    if (masterCandidate !== null) {
+      await setGlobalAudioMasterState(masterCandidate);
+    }
+
+    if (tvCandidate !== null) {
+      await setGlobalTvAudioState(tvCandidate);
+    }
+
+    const [resultMaster, resultTv] = await Promise.all([
+      getGlobalAudioMasterState(),
+      getGlobalTvAudioState(),
+    ]);
+
+    return NextResponse.json(
+      {
+        success: true,
+        enabled: resultMaster,
+        isAudioMasterEnabled: resultMaster,
+        isTvAudioEnabled: resultTv,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
+  } catch (error) {
+    console.error("[POST /api/queue/audio-master-switch] Error:", error);
+    return NextResponse.json(
+      { error: "Terjadi gangguan sementara saat menyimpan status audio." },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
   }
-
-  if (tvCandidate !== null) {
-    await setGlobalTvAudioState(tvCandidate);
-  }
-
-  const [resultMaster, resultTv] = await Promise.all([
-    getGlobalAudioMasterState(),
-    getGlobalTvAudioState(),
-  ]);
-
-  return NextResponse.json(
-    {
-      success: true,
-      enabled: resultMaster,
-      isAudioMasterEnabled: resultMaster,
-      isTvAudioEnabled: resultTv,
-    },
-    {
-      headers: { "Cache-Control": "no-store, max-age=0" },
-    },
-  );
 }
 

@@ -1,11 +1,7 @@
 import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
 
-import {
-  authConfig,
-  getDestinationForModule,
-  isModuleName,
-} from "@/lib/auth.config";
+import { authConfig, isModuleName } from "@/lib/auth.config";
 
 const { auth } = NextAuth(authConfig);
 
@@ -53,6 +49,7 @@ function buildContentSecurityPolicy(
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: data:",
     `connect-src ${connectSrc}`,
+    "frame-src 'self' https://www.google.com https://maps.google.com",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
@@ -122,6 +119,14 @@ export default auth((request) => {
   }
 
   const userModule = request.auth?.user?.module;
+  const rawAuthIssuedAt = (
+    request.auth?.user as { authIssuedAt?: unknown } | undefined
+  )?.authIssuedAt;
+  const hasValidAuthIssuedAt =
+    typeof rawAuthIssuedAt === "number" && Number.isFinite(rawAuthIssuedAt);
+  const hasValidEdgeSession = Boolean(
+    request.auth?.user && isModuleName(userModule) && hasValidAuthIssuedAt,
+  );
 
   // 2. Tentukan otorisasi modul yang diminta HANYA dari pathname (bukan Referer).
   const modulDariPath = pathname.startsWith("/bidan")
@@ -134,18 +139,15 @@ export default auth((request) => {
           ? "Meja Kluster 3"
           : null;
 
-  // 3. Jika pengguna yang sudah login mengakses /login, arahkan ke modul masing-masing (§12.2, §13.2)
+  // 3. Keputusan redirect "sudah login -> dashboard" hanya dilakukan di Server Component /login
+  // agar dapat memverifikasi pencabutan JWT terhadap database (Edge tidak boleh mengakses Prisma).
   if (pathname === "/login") {
-    if (userModule && isModuleName(userModule)) {
-      return NextResponse.redirect(
-        new URL(getDestinationForModule(userModule), request.nextUrl.origin),
-      );
-    }
     return nextWithCsp();
   }
 
-  // 4. Jika belum login pada rute modul terproteksi, redirect ke /login dengan callbackUrl
-  if (!request.auth?.user) {
+  // 4. Jika belum login atau cookie lama tidak memiliki klaim authIssuedAt valid pada rute modul terproteksi,
+  // redirect ke /login dengan callbackUrl
+  if (!hasValidEdgeSession) {
     if (modulDariPath) {
       const loginUrl = new URL("/login", request.nextUrl.origin);
       const callbackUrl = `${pathname}${request.nextUrl.search}`;

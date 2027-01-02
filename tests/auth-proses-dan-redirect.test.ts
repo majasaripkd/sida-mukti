@@ -292,10 +292,17 @@ console.log("\nTest 6: §5.4, §5.5, §22.2, §24.2 — Isolasi Edge Runtime pad
     "middleware.ts wajib mengecualikan route /public-display dari sesi JWT kader (§1.4, §22.2)",
   );
 
-  // Jika sudah login tetapi membuka /login, middleware me-redirect otomatis
+  // Jika sudah login tetapi membuka /login, middleware meneruskan ke Server Component /login
+  // yang memverifikasi sesi aktif di database lalu mengarahkan ke dashboard modul (§12.2, §13.2)
+  const loginServerPageCode = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(public)/login/page.tsx"),
+    "utf-8",
+  );
   assert.ok(
     middlewareCode.includes('pathname === "/login"') &&
-    middlewareCode.includes("getDestinationForModule"),
+    middlewareCode.includes("return nextWithCsp();") &&
+    loginServerPageCode.includes("verifyActiveSession()") &&
+    loginServerPageCode.includes("getDestinationForModule"),
     "Pengguna login yang membuka /login wajib diarahkan ke dashboard modul (§12.2, §13.2)",
   );
 
@@ -312,7 +319,7 @@ console.log("\nTest 6: §5.4, §5.5, §22.2, §24.2 — Isolasi Edge Runtime pad
 console.log("\nTest 7: §6, §7 & §16 — Elemen Form UI, Enter Key, Loading State, & Non-Disclosure");
 {
   const loginPageCode = fs.readFileSync(
-    path.resolve(process.cwd(), "src/app/(public)/login/page.tsx"),
+    path.resolve(process.cwd(), "src/app/(public)/login/login-client.tsx"),
     "utf-8",
   );
 

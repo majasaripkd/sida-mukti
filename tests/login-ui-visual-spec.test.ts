@@ -5,7 +5,7 @@ import path from "node:path";
 console.log("=== Running Tests: Modul Publik Form Login — UI/UX, Design System, & Visual Transition Specs ===");
 
 const loginPageCode = fs.readFileSync(
-  path.resolve(process.cwd(), "src/app/(public)/login/page.tsx"),
+  path.resolve(process.cwd(), "src/app/(public)/login/login-client.tsx"),
   "utf-8",
 );
 
